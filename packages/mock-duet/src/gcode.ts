@@ -1,6 +1,7 @@
 import type { Machine } from "./machine.ts";
 import { readParams } from "./gcodeParams.ts";
 import { executeM593, executeM955, executeM956, onMove } from "./accelerometer.ts";
+import { moveToMachine, moveToUser } from "./axisPosition.ts";
 
 /**
  * Minimal G-code interpreter — just enough to make an interactive UI feel
@@ -50,7 +51,9 @@ function executeLine(machine: Machine, line: string): string {
 				const v = param(axis.letter);
 				if (v === null) continue;
 				// Modal: in relative mode (G91) the word is a delta, not a target.
-				axis.userPosition = axis.machinePosition = machine.axesRelative ? axis.userPosition + v : v;
+				// Either way it is a USER coordinate — the selected tool's offset
+				// decides where the carriage goes (axisPosition.ts).
+				moveToUser(om, axis, machine.axesRelative ? axis.userPosition + v : v);
 			}
 			const e = param("E");
 			if (e !== null) {
@@ -60,6 +63,35 @@ function executeLine(machine: Machine, line: string): string {
 			}
 			const after = planePosition(machine);
 			onMove(machine, after.x - before.x, after.y - before.y, machine.feedRateMmPerMin / 60);
+			return "";
+		}
+		// G10 is three commands (reference/duet-gcode.md, G10). With neither L
+		// nor P it is a retract; L2/L20 set a workplace origin. Neither is
+		// modelled, so both stay the silent no-ops they were. What is left is
+		// the tool form: axis letters set the tool's offsets, R/S its
+		// temperatures, and one line may carry both.
+		case "G10": {
+			const mode = param("L");
+			const named = param("P");
+			if (mode === null && named === null) return "";
+			if (mode !== null && mode !== 1) return "";
+			// "Tool number (default: current tool)".
+			const tool = om.tools[named ?? om.state.currentTool];
+			if (!tool) return "";
+			const s = param("S"), r = param("R");
+			if (s !== null || r !== null) setToolHeater(machine, tool.number, s, r);
+			let changed = false;
+			om.move.axes.forEach((axis: any, index: number) => {
+				const v = param(axis.letter);
+				if (v === null) return;
+				// Indexed by move.axes index. Nothing else is written: the user
+				// position is a reading of the offset, so it has already moved.
+				tool.offsets[index] = v;
+				changed = true;
+			});
+			// offsets is not in the live projection — the UI learns of it only
+			// by refetching tools, which it does when seqs.tools moves.
+			if (changed) machine.bump("tools");
 			return "";
 		}
 		case "G90": machine.axesRelative = false; return "";
@@ -98,7 +130,8 @@ function executeLine(machine: Machine, line: string): string {
 
 			const homeAxis = (axis: any) => {
 				axis.homed = true;
-				axis.userPosition = axis.machinePosition = axis.min;
+				// An endstop is a physical place: the MACHINE position is min.
+				moveToMachine(axis, axis.min);
 			};
 
 			// Bare G28 homes every axis the model declares. This fallback is
@@ -366,7 +399,7 @@ function parkAtDock(machine: Machine): void {
 	for (const axis of machine.om.move.axes) {
 		if (axis.letter !== "X" && axis.letter !== "Y") continue;
 		if (!axis.homed) continue;
-		axis.userPosition = axis.machinePosition = axis.max;
+		moveToMachine(axis, axis.max);
 	}
 }
 

@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 181 invariants · 154 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 182 invariants · 155 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1007,7 +1007,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 is a branded AxisLetter type mintable only by looking one up in om.move.axes, so a handler can never hold a letter value the model doesn't have; that closes the gap the source scan can only detect after the fact.
 
-`packages/mock-duet/src/gcode.ts:72`
+`packages/mock-duet/src/gcode.ts:104`
 
 ### `mock-duet/mock-state-atomic-replace` — rung 6
 
@@ -1078,6 +1078,16 @@ in the diff that drops it.
 **Why.** the line answers "is the UAT stack up?", and both of its failure modes cost real work: naming a dead worktree sends someone to restart a stack that is already serving, and naming a live process in the WRONG worktree invites tearing down someone else's. Rendering from the raw entries is how the first one happened (GIT_216); an arm with nowhere to put its claimants is how the second stayed invisible (GIT_218). Neither is prevented by construction — what this buys is one place to look
 
 `packages/mock-duet/src/portSlot.ts:141`
+
+### `mock-duet/user-position-is-machine-plus-tool-offset` — rung 6
+
+**Mechanism.** choke-point — `machinePosition` is the ONE stored fact. `bindAxes` replaces each axis's `userPosition` with a getter that computes it from that fact, `state.currentTool` and the tool's `offsets` at the moment it is read, and gives it no setter — so a write to `userPosition` throws a TypeError instead of storing a second number, and selecting a tool, restoring one from disk, starting a job or changing an offset cannot leave a stale user position behind: there is no re-derive step for a caller to leave out. The sole caller of `bindAxes` is the `om` setter on Machine, the only way a model becomes the served model. Writes to `machinePosition` go through `moveToUser` / `moveToMachine` here, held to this file by a source scan (test/axis-position.test.ts) that fails the suite on a position write anywhere else under src
+
+**Why.** #226: every writer set both fields to the same number, so the mock could not tell a UI that renders the user position from one that renders the machine position — the Position card showed the wrong one and UAT on the mock was blind to it. Storing both and re-deriving one "after a tool change" needs every site that changes the tool or an offset to remember the step, and there were already four (T, G10, the job start that selects tool 0, the persisted-state restore)
+
+**Debt — promotion.** promotion to 7 is a typed model: `Om` is `Record<string, any>` (the mock replays captures verbatim), so nothing at compile time stops a handler writing `machinePosition` directly, or replacing `move.axes` with objects that were never bound — the first is caught by the source scan after the fact, the second by nothing. An `Axis` class with a private position, minted only here, closes both.
+
+`packages/mock-duet/src/axisPosition.ts:15`
 
 ## om
 

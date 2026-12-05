@@ -1,6 +1,7 @@
 import { For, Show, createMemo } from "solid-js";
 import { useApp } from "../shell/context.ts";
 import { speedRow } from "../om/speeds.ts";
+import { axisReading } from "../om/position.ts";
 import { speedFlowMode, toggleSpeedFlowMode } from "../shell/speedFlowMode.ts";
 import type { Orientation } from "../shell/panelOrientation.ts";
 
@@ -59,7 +60,7 @@ export function PositionBody(props: { orientation: () => Orientation }) {
 										</Show>
 									</span>
 									<span class="dro-val">
-										{(axis.machinePosition ?? 0).toFixed(2)}<small>mm</small>
+										{axisReading(axis)}<small>mm</small>
 									</span>
 									<span class="homed-tag" classList={{ yes: axis.homed, no: !axis.homed }}>
 										{axis.homed ? "homed" : "unhomed"}
@@ -81,7 +82,7 @@ export function PositionBody(props: { orientation: () => Orientation }) {
 									</Show>
 								</span>
 								<span class="dro-h-val">
-									{(axis.machinePosition ?? 0).toFixed(2)}<small>mm</small>
+									{axisReading(axis)}<small>mm</small>
 								</span>
 							</div>
 						)}

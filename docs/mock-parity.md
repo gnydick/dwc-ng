@@ -34,12 +34,12 @@ An unrecorded gap is the only kind that costs anything.
 
 ## 1. G-code execution — the largest gap, and the one that bites
 
-The mock executes **39** codes. An unhandled code is **not** an error: it returns
+The mock executes **40** codes. An unhandled code is **not** an error: it returns
 an empty reply, so it looks exactly like success and changes nothing
 (`src/gcode.ts`, the `default:` arm). That is the shape of #102, and it is why
 this section leads the file.
 
-**Executed** (`src/gcode.ts`): `G0 G1 G28 G90 G91 M0 M2 M24 M25 M32 M82 M83 M104
+**Executed** (`src/gcode.ts`): `G0 G1 G10 G28 G90 G91 M0 M2 M24 M25 M32 M82 M83 M104
 M106 M107 M109 M112 M114 M115 M118 M120 M121 M140 M190 M220 M221 M291 M292 M486
 M550 M562 M568 M593 M701 M702 M703 M955 M956 M999`, plus `T<n>` — which the
 `case` scan below cannot see, because tool selection is matched by a regexp
@@ -198,6 +198,25 @@ skip a redundant `T` and still have a correct restore.
 
 What it does not model is in § 7: how long a change takes, and every way one
 can fail.
+
+### Tool offsets: user and machine positions differ
+
+Since #226 an axis's `userPosition` is its `machinePosition` plus the selected
+tool's `offsets[<axis index>]`, as on the board (RRF subtracts the offset from
+the requested position). `machinePosition` is the one stored number and
+`userPosition` is computed from it when read (`src/axisPosition.ts`), so the
+two differ whenever a tool with a non-zero offset is selected — on the bundled
+toolchanger capture, T0 puts X 40.273 mm apart. With no tool selected they are
+equal.
+
+- `G0`/`G1` words are user coordinates. `G28` homes to MACHINE `min`. A tool
+  change parks in machine coordinates.
+- `G10 P<n> X.. Y..` (and `L1`) sets a tool's offsets and bumps `seqs.tools`.
+  `G10 P<n> R.. S..` sets its temperatures, like `M568`.
+- NOT modelled: workplace offsets (`G10 L2`/`L20`, `G54`–`G59`,
+  `workplaceOffsets`), babystepping, bed compensation and axis mapping — all of
+  which also separate the two positions on a real board. `G10` with no `P` and
+  no `L` (retract) is a silent no-op.
 
 **Combinations are legal and are the interesting cases** — an unidentified
 four-tool machine with a seeded config is one call, and the flags read no state
