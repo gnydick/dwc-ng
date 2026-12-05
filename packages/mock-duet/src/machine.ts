@@ -2,6 +2,7 @@ import { createBaseModel, stripIdentity, POLLED_KEYS, AMBIENT, type Om } from ".
 import { VirtualSD, type ConfigSeedVersion } from "./files.ts";
 import { executeGCode } from "./gcode.ts";
 import { AccelBank, advanceCaptures } from "./accelerometer.ts";
+import { bindAxes, moveToUser } from "./axisPosition.ts";
 import type { Scenario, ScenarioEvent } from "./scenarios/types.ts";
 
 /**
@@ -14,7 +15,20 @@ import type { Scenario, ScenarioEvent } from "./scenarios/types.ts";
  * volChanges), resets. The reply counter bumps once per completed G-code.
  */
 export class Machine {
-	om: Om;
+	/**
+	 * The served model. Assigning one is the only way a model becomes the
+	 * served model, and the setter binds its axes (axisPosition.ts) — so a
+	 * fresh clone after a reset derives its user positions exactly like the
+	 * first one, with no second step to remember.
+	 */
+	#om!: Om;
+	get om(): Om {
+		return this.#om;
+	}
+	set om(model: Om) {
+		bindAxes(model);
+		this.#om = model;
+	}
 	sd: VirtualSD;
 	seqs: Record<string, number> = {};
 	volSeqs: number[];
@@ -258,9 +272,11 @@ export class Machine {
 		const t = this.now / 1000;
 		const prevX = x.machinePosition ?? 0;
 		const prevY = y.machinePosition ?? 0;
-		x.userPosition = x.machinePosition = Math.round((110 + 80 * Math.sin(t / 3)) * 1000) / 1000;
-		y.userPosition = y.machinePosition = Math.round((95 + 70 * Math.cos(t / 4)) * 1000) / 1000;
-		z.userPosition = z.machinePosition = Math.round(job.layer * job.file.layerHeight * 1000) / 1000;
+		// The path a job's G-code describes is in USER coordinates: the nozzle
+		// goes there, and the carriage goes wherever the tool's offset puts it.
+		moveToUser(this.om, x, Math.round((110 + 80 * Math.sin(t / 3)) * 1000) / 1000);
+		moveToUser(this.om, y, Math.round((95 + 70 * Math.cos(t / 4)) * 1000) / 1000);
+		moveToUser(this.om, z, Math.round(job.layer * job.file.layerHeight * 1000) / 1000);
 
 		this.advanceCurrentMove(ms, x.machinePosition - prevX, y.machinePosition - prevY);
 

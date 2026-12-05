@@ -1,7 +1,9 @@
 import { For, Show, createMemo } from "solid-js";
 import { useApp } from "../shell/context.ts";
 import { speedRow } from "../om/speeds.ts";
+import { POSITION_FRAMES, axisReading } from "../om/position.ts";
 import { speedFlowMode, toggleSpeedFlowMode } from "../shell/speedFlowMode.ts";
+import { positionFrame, togglePositionFrame } from "../shell/positionFrame.ts";
 import type { Orientation } from "../shell/panelOrientation.ts";
 
 /**
@@ -59,7 +61,7 @@ export function PositionBody(props: { orientation: () => Orientation }) {
 										</Show>
 									</span>
 									<span class="dro-val">
-										{(axis.machinePosition ?? 0).toFixed(2)}<small>mm</small>
+										{axisReading(axis, positionFrame())}<small>mm</small>
 									</span>
 									<span class="homed-tag" classList={{ yes: axis.homed, no: !axis.homed }}>
 										{axis.homed ? "homed" : "unhomed"}
@@ -81,7 +83,7 @@ export function PositionBody(props: { orientation: () => Orientation }) {
 									</Show>
 								</span>
 								<span class="dro-h-val">
-									{(axis.machinePosition ?? 0).toFixed(2)}<small>mm</small>
+									{axisReading(axis, positionFrame())}<small>mm</small>
 								</span>
 							</div>
 						)}
@@ -116,5 +118,26 @@ export function PositionBody(props: { orientation: () => Orientation }) {
 				</For>
 			</div>
 		</Show>
+	);
+}
+
+/**
+ * The header chip that switches every Position card between user and machine
+ * coordinates (#228). It reads the same frame signal the values above print
+ * in, and its text, title and accessible name come from that frame's row in
+ * om/position.ts — so the chip cannot say one frame while the card shows the
+ * other. Rendered in the card's header by the registry (compose/cards.tsx).
+ */
+export function PositionFrameChip() {
+	return (
+		<button
+			type="button"
+			class="frame-chip"
+			onClick={togglePositionFrame}
+			title={POSITION_FRAMES[positionFrame()].says}
+			aria-label={POSITION_FRAMES[positionFrame()].says}
+		>
+			{POSITION_FRAMES[positionFrame()].chip}
+		</button>
 	);
 }

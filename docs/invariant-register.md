@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 181 invariants · 154 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 183 invariants · 156 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1007,7 +1007,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 is a branded AxisLetter type mintable only by looking one up in om.move.axes, so a handler can never hold a letter value the model doesn't have; that closes the gap the source scan can only detect after the fact.
 
-`packages/mock-duet/src/gcode.ts:72`
+`packages/mock-duet/src/gcode.ts:104`
 
 ### `mock-duet/mock-state-atomic-replace` — rung 6
 
@@ -1079,6 +1079,16 @@ in the diff that drops it.
 
 `packages/mock-duet/src/portSlot.ts:141`
 
+### `mock-duet/user-position-is-machine-plus-tool-offset` — rung 6
+
+**Mechanism.** choke-point — `machinePosition` is the ONE stored fact. `bindAxes` replaces each axis's `userPosition` with a getter that computes it from that fact, `state.currentTool` and the tool's `offsets` at the moment it is read, and gives it no setter — so a write to `userPosition` throws a TypeError instead of storing a second number, and selecting a tool, restoring one from disk, starting a job or changing an offset cannot leave a stale user position behind: there is no re-derive step for a caller to leave out. The sole caller of `bindAxes` is the `om` setter on Machine, the only way a model becomes the served model. Writes to `machinePosition` go through `moveToUser` / `moveToMachine` here, held to this file by a source scan (test/axis-position.test.ts) that fails the suite on a position write anywhere else under src
+
+**Why.** #226: every writer set both fields to the same number, so the mock could not tell a UI that renders the user position from one that renders the machine position — the Position card showed the wrong one and UAT on the mock was blind to it. Storing both and re-deriving one "after a tool change" needs every site that changes the tool or an offset to remember the step, and there were already four (T, G10, the job start that selects tool 0, the persisted-state restore)
+
+**Debt — promotion.** promotion to 7 is a typed model: `Om` is `Record<string, any>` (the mock replays captures verbatim), so nothing at compile time stops a handler writing `machinePosition` directly, or replacing `move.axes` with objects that were never bound — the first is caught by the source scan after the fact, the second by nothing. An `Axis` class with a private position, minted only here, closes both.
+
+`packages/mock-duet/src/axisPosition.ts:15`
+
 ## om
 
 ### `om/a-machine-swap-flushes-the-outgoing-machine-first` — rung 6
@@ -1126,6 +1136,14 @@ in the diff that drops it.
 **Debt — promotion.** two routes in means the gate is not a gate, and om/speeds.ts re-parses currentMove at the point of DISPLAY to cover the ungated one — a second mechanism for the same property, i.e. the drift hazard. CORRECTED 2026-08-01. This used to say "promote by routing both through one entry that brands what it produces". Following that literally would have introduced a bug, measured rather than reasoned about: this function FILLS IN defaults for absent arrays, so conforming a PARTIAL patch invents them. conformModelKey("heat", { heaters: [...] }) returns that patch plus bedHeaters: [] and chamberHeaters: [], and deep-merging those empties over the store wipes the real lists — on this machine the bed heater would vanish from the UI mid-print. Pinned by test/om-conform.test.ts. The two routes are not one operation with two callers. A wholesale subtree may be completed from defaults because it IS the whole truth; a live patch may never be, because absence there means "unchanged", not "empty". The real promotion is a conform that distinguishes the two — filling only on replacement — and only then can both share an entry. Until that exists, speeds.ts's second parse is load bearing and must not be deleted as redundant.
 
 `packages/ui/src/om/types.ts:513`
+
+### `om/position-frame-is-one-row` — rung 7
+
+**Mechanism.** the TYPE is the mechanism — `POSITION_FRAMES` is a `Record<PositionFrame, FrameRow>`, so a frame without a field, a chip label, a title and a next frame does not compile, and `axisReading`, the chip and the toggle all index that one table by the one frame signal. There is no second place that maps a frame to a field or to a label for the two to disagree in
+
+**Why.** #228 added a second frame to a card that #226 had just corrected for showing the wrong one. A chip reading "USER" over machine numbers is that same defect with a label vouching for it, and with the field chosen in the card body and the label chosen in the header it is one edit away
+
+`packages/ui/src/om/position.ts:16`
 
 ## shaping
 
@@ -1629,7 +1647,7 @@ in the diff that drops it.
 
 **Debt — promotion.** ONLY WHAT THE STYLESHEET CAN SAY. The predicate reads app.css text, so it does not see a height arriving from an inline style, from a `classList` addition, or from a JS-set custom property, and it does not resolve specificity — a floor declared in a rule that loses the cascade reads as present. It also cannot distinguish a flex COLUMN item, where the collapse actually happens, from a flex ROW item, where the fixed height is the cross size and the block axis was never at risk; both are required to declare the floor, which is conservative in the right direction but is the reason `.color-clash` and `.accel-status` carry a min-height equal to their own height rather than a measured one. Promote by making the guard travel with the geometry instead of beside it: ONE shared declaration that every fixed-height clipped row extends, so the floor is not something a new row can be written without, and this scan becomes structurally unnecessary rather than merely green
 
-`packages/ui/src/app.css:5213`
+`packages/ui/src/app.css:5242`
 
 ### `ui/heavy-libraries-stay-behind-a-dynamic-import` — rung 4
 

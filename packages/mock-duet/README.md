@@ -87,7 +87,7 @@ trigger DWC uses to re-authenticate. Sessions expire after `sessionTimeout`
 kills all sessions.
 
 The G-code interpreter covers what an interactive UI exercises: `M104/M109`,
-`M140/M190`, `M568`, `M106/M107`, `G0/G1`, `G28`, `T<n>`, `M114`, `M115`,
+`M140/M190`, `M568`, `M106/M107`, `G0/G1`, `G10` (tool offsets), `G28`, `T<n>`, `M114`, `M115`,
 `M32`, `M24/M25`, `M0/M2`, `M112/M999`, `M550`. Everything else succeeds
 silently with an empty reply, like most codes on a real board.
 

@@ -51,10 +51,20 @@ const DRIVE: Record<string, { stepsPerMm: number; micro: number }> = {
 	C: { stepsPerMm: 100, micro: 8 },
 };
 
+/**
+ * How far the bench's machine position sits from its user position, per axis —
+ * T0's tool offsets on the same toolchanger capture. Without a difference the
+ * Position card's USER / MACH chip (#228) would change its own label and no
+ * number, which demonstrates nothing. `position` stays the USER position, so
+ * every scenario that states one still reads as written in the default frame.
+ */
+const FRAME_OFFSET: Record<string, number> = { X: 40.273, Y: -2.935, Z: -1.05 };
+
 const axis = (letter: string, position: number, homed = true, visible = true): Axis => {
 	const drive = DRIVE[letter] ?? { stepsPerMm: 80, micro: 16 };
+	const machinePosition = Math.round((position - (FRAME_OFFSET[letter] ?? 0)) * 1000) / 1000;
 	return {
-		letter, homed, machinePosition: position, userPosition: position,
+		letter, homed, machinePosition, userPosition: position,
 		min: 0, max: 320, babystep: 0, visible,
 		stepsPerMm: drive.stepsPerMm,
 		microstepping: { value: drive.micro, interpolated: true },
