@@ -727,3 +727,194 @@ test("the same machine re-resolved during a save is not a change", async () => {
 		dispose();
 	});
 });
+
+// --- review round: suspicions, each reproduced before any code changed ----------
+
+const ROTATED = { col: 0, row: 0, colSpan: 156, rowSpan: 103, orientation: "vertical" as const };
+
+// Finding 1. The reader of the file keeps four numbers of a placement and drops
+// `orientation` (config/parse.ts asSlotRect). A decision that compares what
+// this browser holds in memory against what the reader made of the file is
+// then comparing two different shapes of the same value.
+
+test("a rotated card saved in this session, then Reset everything: its placement leaves the file", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		store.setScreenCard("machine", "position", ROTATED);
+		await store.saveToMachine(card.conn);
+		assert.deepEqual(card.file().overlay.screens.layouts.machine.position, ROTATED, "fixture: saved with its orientation");
+
+		store.resetAll();
+		await store.saveToMachine(card.conn);
+
+		assert.equal(card.file().overlay.screens, undefined, "reset means gone from the card too");
+		dispose();
+	});
+});
+
+test("a rotated card taken off a custom screen, and then the screen deleted: nothing of either stays", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		const screen = store.addScreen("Mine");
+		store.setScreenCard(screen, "position", ROTATED);
+		store.setScreenCard(screen, "console", { col: 0, row: 200, colSpan: 156, rowSpan: 50 });
+		await store.saveToMachine(card.conn);
+
+		store.setScreenCard(screen, "position", null);
+		await store.saveToMachine(card.conn);
+		assert.deepEqual(Object.keys(card.file().overlay.screens.custom[screen].cards), ["console"], "the rotated placement is removed");
+
+		store.setScreenCard(screen, "position", ROTATED);
+		await store.saveToMachine(card.conn);
+		store.removeScreen(screen);
+		await store.saveToMachine(card.conn);
+		assert.equal(card.file().overlay.screens, undefined, "no nameless stub of the deleted screen");
+		dispose();
+	});
+});
+
+test("a deleted custom card that was placed rotated leaves no orphan placement", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		const id = store.addCustomCard("Mine", "spec");
+		store.setScreenCard("machine", id, ROTATED);
+		await store.saveToMachine(card.conn);
+
+		store.removeCustomCard(id);
+		// Save's first step, with the card gone: the record no longer names it.
+		store.replaceAllScreenCards("machine", {});
+		await store.saveToMachine(card.conn);
+
+		assert.equal(card.file().overlay.cards, undefined);
+		assert.equal(card.file().overlay.screens, undefined, "its placement went with it");
+		dispose();
+	});
+});
+
+test("after a reload, a rotated card this browser did not move is not this browser's edit", async () => {
+	await inBrowser(async () => {
+		const first = boot("A");
+		const card = sdCard(null);
+		first.store.setScreenCard("machine", "position", ROTATED);
+		await first.store.saveToMachine(card.conn);
+		first.dispose();
+
+		const { store, dispose } = boot("A");
+		await store.loadFromMachine(card.conn);
+		// Another browser moves the card and saves.
+		const theirs = card.file();
+		theirs.overlay.screens.layouts.machine.position = { ...ROTATED, row: 400 };
+		card.put(theirs);
+
+		// This browser changes a colour. Save's first step re-captures the
+		// layout from the canvas, which still knows the card is rotated.
+		store.setThermalColors({ hot: "#ff0000" });
+		store.replaceAllScreenCards("machine", { position: ROTATED });
+		await store.saveToMachine(card.conn);
+
+		assert.deepEqual(card.file().overlay.screens.layouts.machine.position, { ...ROTATED, row: 400 }, "their move stands");
+		dispose();
+	});
+});
+
+// Finding 3.
+
+test("an edit made while the upload is running is still unsaved afterwards", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		store.setAxisRole("C", "Coupler");
+		const upload = card.conn.upload.bind(card.conn);
+		let editDuringUpload = (): void => store.setAxisRole("U", "typed during the upload");
+		(card.conn as { upload: Connector["upload"] }).upload = async (path, body) => {
+			editDuringUpload();
+			editDuringUpload = () => undefined;
+			return upload(path, body);
+		};
+
+		await store.saveToMachine(card.conn);
+
+		assert.equal(card.file().overlay.axisRoles.U, undefined, "fixture: the late edit is not on the card");
+		assert.equal(store.dirty, true, "so it is not saved, and must not be shown as saved");
+
+		// Control: with nothing edited during the upload, the same save clears the flag.
+		await store.saveToMachine(card.conn);
+		assert.equal(store.dirty, false);
+		assert.equal(card.file().overlay.axisRoles.U, "typed during the upload");
+		dispose();
+	});
+});
+
+test("a card dragged while the upload is running is still unsaved afterwards", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		store.setAxisRole("C", "Coupler");
+		const upload = card.conn.upload.bind(card.conn);
+		(card.conn as { upload: Connector["upload"] }).upload = async (path, body) => {
+			// A layout edit changes no overlay key: it only reports itself.
+			store.markLayoutDirty();
+			return upload(path, body);
+		};
+
+		await store.saveToMachine(card.conn);
+
+		assert.equal(store.dirty, true);
+		dispose();
+	});
+});
+
+// Minor findings.
+
+test("an upload that fails leaves no backup row and no 'Saved as'", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		store.setAxisRole("C", "Coupler");
+		(card.conn as { upload: Connector["upload"] }).upload = async () => { throw new Error("HTTP 503"); };
+
+		await assert.rejects(store.saveToMachine(card.conn, "will not happen"), /503/);
+
+		assert.equal(store.snapshots.length, 0, "no backup of a save that did not happen");
+		assert.equal(store.lastSaved, null);
+		assert.equal(store.dirty, true);
+		dispose();
+	});
+});
+
+test("the backup of a save is of what was saved, not of an edit made during the upload", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		store.setThermalColors({ hot: "#ff0000" });
+		const upload = card.conn.upload.bind(card.conn);
+		(card.conn as { upload: Connector["upload"] }).upload = async (path, body) => {
+			store.setThermalColors({ hot: "#00ff00" });
+			return upload(path, body);
+		};
+
+		await store.saveToMachine(card.conn, "red");
+
+		assert.equal(store.snapshots[0]!.label, "red");
+		assert.equal(store.snapshots[0]!.overlay.thermalColors?.hot, "#ff0000");
+		dispose();
+	});
+});
+
+test("the damaged-file refusal says what to do about it", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		store.setThermalColors({ hot: "#ff0000" });
+		const card = sdCard(null);
+		card.state.text = "{ not json";
+
+		await assert.rejects(
+			store.saveToMachine(card.conn),
+			(err: Error) => /not saved/.test(err.message) && err.message.includes(CONFIG_FILE) && /System/.test(err.message),
+		);
+		dispose();
+	});
+});

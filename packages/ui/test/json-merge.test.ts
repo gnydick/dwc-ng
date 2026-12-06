@@ -110,3 +110,18 @@ test("a one-value record we removed is removed even when theirs carries fields w
 	const understood = { rects: { a: { x: 1 } } };
 	assert.deepEqual(applyEdits(base, {}, theirs, { understood, oneValue: rectIsOne }), {});
 });
+
+test("ours is compared as understood too: a difference the reader cannot see is not an edit", () => {
+	// Our copy holds `turn`, which the reader drops. The base has been through
+	// the reader. Unread, `ours.a` would look changed and overwrite their move.
+	const base = { rects: { a: { x: 1 } } };
+	const ours = { rects: { a: { x: 1, turn: "v" } } };
+	const oursUnderstood = { rects: { a: { x: 1 } } };
+	const theirs = { rects: { a: { x: 5 } } };
+	assert.deepEqual(applyEdits(base, ours, theirs, { oursUnderstood, oneValue: rectIsOne }), theirs);
+	// Control: without the option the same inputs write ours.
+	assert.deepEqual(applyEdits(base, ours, theirs, { oneValue: rectIsOne }), ours);
+	// And a change the reader CAN see is still written, whole and as it is.
+	const moved = { rects: { a: { x: 2, turn: "v" } } };
+	assert.deepEqual(applyEdits(base, moved, theirs, { oursUnderstood: { rects: { a: { x: 2 } } }, oneValue: rectIsOne }), moved);
+});

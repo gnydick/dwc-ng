@@ -37,7 +37,7 @@ import { FileNotFoundError, isPlainObject, safeEntries, type Connector } from "@
 import { applyEdits } from "../util/jsonMerge.ts";
 import type { IdentifiedMachine } from "./machineId.ts";
 import { stampMachineOverlay } from "./migrateStorage.ts";
-import { readOverlayPayload, type OverlayPayload } from "./parse.ts";
+import { parseOverlay, readOverlayPayload, type OverlayPayload } from "./parse.ts";
 import {
 	CONFIG_FILE, CONFIG_VERSION, isCustomCardId, joinOverlay, splitOverlay,
 	type ConfigOverlay, type DeepPartial, type MachineConfig, type PersonConfig,
@@ -97,7 +97,10 @@ export async function readBackConfigFile(connector: Connector): Promise<ReadBack
 	if (text.trim() === "") return new ReadBack(null);
 	const file = readOverlayPayload(text);
 	if (file === null) {
-		throw new ConfigSaveRefused("The saved layout on the printer cannot be read (damaged, or from a newer version) — not saved.");
+		throw new ConfigSaveRefused(
+			"The saved layout on the printer cannot be read (damaged, or from a newer version) — not saved. "
+			+ `Fix or delete ${CONFIG_FILE} in System files, then save again.`,
+		);
 	}
 	return new ReadBack(file);
 }
@@ -148,6 +151,16 @@ const isOneValue = (path: readonly string[]): boolean =>
  * section, a field inside a known one, a field beside `version` — is carried
  * through as it is, and a known key this browser removed is still removed.
  *
+ * Every DECISION is made between three values that came out of the same
+ * reader (`parseOverlay`): the base, this browser's overlay, and the file.
+ * The base and the overlay are this browser's own data, but they are not in
+ * the reader's shape — the overlay in memory can hold what the reader drops
+ * (a placement's `orientation`, config/parse.ts `asSlotRect`), and a base
+ * taken in this session is a copy of it while one restored after a reload
+ * has been through the reader. Comparing across that difference turned a
+ * removal into "they changed it" and an untouched card into "our edit".
+ * What is WRITTEN is still the overlay as it is, and the file as it is.
+ *
  * It does not ask who the file was written for: settings files are portable
  * (Gabe, 2026-12-06), so a file stamped for another machine is merged into
  * like any other. The result is stamped with the machine that wrote it.
@@ -163,7 +176,8 @@ export function mintConfigDocument(readBack: ReadBack, edits: SaveEdits): Config
 	const file = readBack.file;
 	if (file === null) return seal(edits.local, {});
 
-	const merged = applyEdits(joinOverlay(edits.base.machine, edits.base.person), edits.local, file.raw, {
+	const merged = applyEdits(parseOverlay(joinOverlay(edits.base.machine, edits.base.person)), edits.local, file.raw, {
+		oursUnderstood: parseOverlay(edits.local),
 		understood: file.known,
 		oneValue: isOneValue,
 	});

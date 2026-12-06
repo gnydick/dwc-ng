@@ -331,6 +331,15 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	// the strength of incidental boot ordering.
 	const cached = loadPersonCache();
 	let overlay: ConfigOverlay = joinOverlay({}, cached?.person ?? {});
+	/**
+	 * Counts every change to what Save would write: each `commit` (the overlay)
+	 * and each reported layout edit (geometry, which lives in the canvas store
+	 * and changes no overlay key). A save notes the count when it takes its
+	 * copy and compares after the upload, so "did anything change meanwhile"
+	 * has one answer for both kinds. A plain number, deliberately: comparing
+	 * `overlay` by identity would miss the layout edits entirely.
+	 */
+	let changes = 0;
 	const [config, setConfig] = createStore<UiConfig>(effective(overlay));
 	const [meta, setMeta] = createStore<{
 		dirty: boolean; snapshots: ConfigSnapshot[]; droppedMachineSections: readonly string[];
@@ -508,6 +517,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 */
 	const commit = (next: ConfigOverlay, dirty: boolean, fromCard: "neither" | "machine" | "person" | "both"): void => {
 		overlay = next;
+		changes++;
 		if (fromCard !== "neither") {
 			const taken = structuredClone(splitOverlay(next));
 			if (fromCard !== "person") baseMachine = taken.machine;
@@ -627,17 +637,62 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 * unsaved. `saved`, not `overlay`: an edit made while the upload was in
 	 * flight is not on the card, and must still read as an edit next time.
 	 */
-	const markSaved = (saved: ConfigOverlay): void => {
+	const markSaved = (saved: ConfigOverlay, savedAt: number): void => {
 		const written = structuredClone(splitOverlay(saved));
 		baseMachine = written.machine;
 		basePerson = written.person;
-		markDirty(false);
+		// Clean only if nothing has changed since `saved` was taken. Otherwise
+		// the flag stays up: showing that later work as saved is how it gets
+		// lost — the next clean load takes the card's copy over it.
+		markDirty(changes !== savedAt);
 	};
 
 	const apply = (mutate: (draft: ConfigOverlay) => void): void => {
 		const next = structuredClone(overlay);
 		mutate(next);
 		commit(prune(next) ?? {}, true, "neither");
+	};
+
+	/**
+	 * The body of `store.snapshot` (see sole-snapshot-producer on it): a backup
+	 * of `of`. Two callers, both in this closure — `snapshot`, of the live
+	 * overlay, and saveToMachine, of the exact overlay it uploaded, which by
+	 * the time the upload returns may no longer be the live one.
+	 */
+	const takeSnapshot = (label: string, of: ConfigOverlay): void => {
+		// The sole place a snapshot is created, so the label rule lives here
+		// and nowhere else: trim, fall back when blank, cap the length. A
+		// future caller inherits the guarantee without having to know it
+		// exists — see MAX_LABEL_LEN.
+		const clean = label.trim().slice(0, MAX_LABEL_LEN) || DEFAULT_SNAPSHOT_LABEL;
+		// Split exactly like the live overlay (Ruling 17, types.ts splitOverlay)
+		// — the person half is all that ever reaches meta.snapshots, which is
+		// and so all that this function ever CONTRIBUTES to the
+		// origin-global cache below.
+		const { machine, person } = splitOverlay(of);
+		const id = mintSnapshotId();
+		const taken: ConfigSnapshot = { id, takenAt: Date.now(), label: clean, overlay: structuredClone(person) };
+		setMeta("snapshots", snapshots => [...snapshots, taken].slice(-MAX_SNAPSHOTS));
+		// Recorded HERE, in the sole snapshot producer, and from `taken` —
+		// so the name the operator is shown is the name that went into the
+		// list, trimming and blank-fallback included. Reporting the raw
+		// argument would name a row that does not exist.
+		setMeta("lastSaved", { id, label: clean });
+		// The machine half goes behind whichever machine is CURRENTLY
+		// connected, in that machine's own store — never here, and never
+		// under `id` alone without one. No machine identified means nothing
+		// to attribute it to, so nothing is written: exactly writeMachineOverlay's
+		// own null-skip, applied to snapshots instead of the live overlay.
+		const handle = machineStore();
+		if (handle !== null) {
+			const existing = parseMachineSnapshots(handle.get("snapshots"));
+			writeMachineSnapshots(handle, [...existing, { id, overlay: structuredClone(machine) }].slice(-MAX_SNAPSHOTS));
+		}
+		// Persist the new backup immediately — the whole point is that it
+		// outlives the session that took it. `taken` is the ONE entry this
+		// call contributes; everything else in the stored history belongs
+		// to whoever wrote it and is preserved by writePersonCache's merge.
+		persistCache([taken]);
 	};
 
 	const store: ConfigStore = {
@@ -649,6 +704,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// geometry is read out of the canvas store when Save runs; all that
 			// is needed now is for Save to be reachable, and for a reload to
 			// know the work is unsaved.
+			changes++;
 			if (meta.dirty) return;
 			markDirty(true);
 		},
@@ -922,7 +978,8 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		 * @rung 6  choke-point — the one place a ConfigSnapshot is appended, so
 		 *          trim / default-when-blank / cap and the MAX_SNAPSHOTS eviction
 		 *          are applied to every backup that exists. revert() only READS
-		 *          the arrays; saveToMachine takes its backup by calling this
+		 *          the arrays; saveToMachine takes its backup through the same
+		 *          body (`takeSnapshot`), once its upload has succeeded
 		 * @why a blank name renders as an unlabelled row in Saved versions, and
 		 *      the operator reverts by reading those names — ten rows of "saved"
 		 *      is the state this replaced. Uncapped, one pasted paragraph makes
@@ -933,39 +990,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		 *       elsewhere cannot be pushed at all rather than merely not being.
 		 */
 		snapshot(label) {
-			// The sole place a snapshot is created, so the label rule lives here
-			// and nowhere else: trim, fall back when blank, cap the length. A
-			// future caller inherits the guarantee without having to know it
-			// exists — see MAX_LABEL_LEN.
-			const clean = label.trim().slice(0, MAX_LABEL_LEN) || DEFAULT_SNAPSHOT_LABEL;
-			// Split exactly like the live overlay (Ruling 17, types.ts splitOverlay)
-			// — the person half is all that ever reaches meta.snapshots, which is
-			// and so all that this function ever CONTRIBUTES to the
-			// origin-global cache below.
-			const { machine, person } = splitOverlay(overlay);
-			const id = mintSnapshotId();
-			const taken: ConfigSnapshot = { id, takenAt: Date.now(), label: clean, overlay: structuredClone(person) };
-			setMeta("snapshots", snapshots => [...snapshots, taken].slice(-MAX_SNAPSHOTS));
-			// Recorded HERE, in the sole snapshot producer, and from `taken` —
-			// so the name the operator is shown is the name that went into the
-			// list, trimming and blank-fallback included. Reporting the raw
-			// argument would name a row that does not exist.
-			setMeta("lastSaved", { id, label: clean });
-			// The machine half goes behind whichever machine is CURRENTLY
-			// connected, in that machine's own store — never here, and never
-			// under `id` alone without one. No machine identified means nothing
-			// to attribute it to, so nothing is written: exactly writeMachineOverlay's
-			// own null-skip, applied to snapshots instead of the live overlay.
-			const handle = machineStore();
-			if (handle !== null) {
-				const existing = parseMachineSnapshots(handle.get("snapshots"));
-				writeMachineSnapshots(handle, [...existing, { id, overlay: structuredClone(machine) }].slice(-MAX_SNAPSHOTS));
-			}
-			// Persist the new backup immediately — the whole point is that it
-			// outlives the session that took it. `taken` is the ONE entry this
-			// call contributes; everything else in the stored history belongs
-			// to whoever wrote it and is preserved by writePersonCache's merge.
-			persistCache([taken]);
+			takeSnapshot(label, overlay);
 		},
 		/*
 		 * @invariant revert-machine-half-scoped-to-current-machine
@@ -1078,11 +1103,6 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		async saveToMachine(connector, label) {
 			const handle = machineStore();
 			if (handle === null) return;
-			// The snapshot is taken from the overlay BEING saved, so the name
-			// describes exactly the state that went to the card. The label is
-			// local-only — it never reaches the payload below, so a named save
-			// and an unnamed one upload identical bytes.
-			//
 			// Read what is on the card FIRST (#198). A failed read throws
 			// ConfigSaveRefused out of here before anything below runs: no
 			// backup row, no upload, and `dirty` left exactly as it was.
@@ -1098,10 +1118,10 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			if (!stillThisMachine()) {
 				throw new ConfigSaveRefused("The connected machine changed during the save — not saved, try again.");
 			}
-			// From here to the upload call there is no await: the overlay
-			// minted from, the one the backup is taken of, and the one recorded
-			// as saved are the same value.
+			// The overlay minted from, the one the backup is taken of, and the
+			// one recorded as saved are the same value: this one.
 			const saving = overlay;
+			const savingAt = changes;
 			// Whoever the file on the card was written for, it is merged into
 			// (Gabe, 2026-12-06: settings files are portable) and the result is
 			// stamped with THIS machine — the one that wrote it.
@@ -1110,7 +1130,6 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 				base: { machine: baseMachine, person: basePerson },
 				machine: handle.id,
 			});
-			store.snapshot(label ?? "");
 			await uploadConfigDocument(connector, document);
 			// The file is written. But if the machine changed during the upload,
 			// the base in memory is now the NEW machine's and `saving` is not
@@ -1118,7 +1137,13 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// Save read every key of this one as a removal. Leave the new
 			// machine's state alone; it stays unsaved, which is true of it.
 			if (!stillThisMachine()) return;
-			markSaved(saving);
+			// The backup is taken only now, of the overlay that went to the
+			// card: a save that failed leaves no row and no "Saved as", and the
+			// name describes exactly the state that was written. The label is
+			// local-only — it never reached the document, so a named save and
+			// an unnamed one upload identical bytes.
+			takeSnapshot(label ?? "", saving);
+			markSaved(saving, savingAt);
 		},
 
 		/*

@@ -19,14 +19,18 @@
  * one value, compared with `jsonEqual` and replaced whole. An object our edits
  * leave with no keys is dropped rather than written as `{}`.
  *
- * Two options, for a caller whose reader does not understand all of `theirs`:
+ * Options, for a caller whose reader does not understand all of a document:
  *  - `oneValue(path)` — true for an object that is ONE value (a rectangle, a
  *    reference): never walked, so two sides can never be mixed inside it;
  *  - `understood` — `theirs` as the caller's reader understands it (same
  *    shape, minus what the reader dropped). Every DECISION compares against
  *    it; every value WRITTEN from their side is taken from `theirs` itself.
  *    That is what lets a field we cannot read ride through untouched without
- *    making a value we removed look "changed by them".
+ *    making a value we removed look "changed by them";
+ *  - `oursUnderstood` — the same for `ours`, when our own copy can hold what
+ *    the reader drops. With both given, and `base` passed in the reader's
+ *    form too, every comparison is between values the SAME reader produced.
+ *    A difference the reader cannot see is then not an edit: theirs stands.
  *
  * Generic on purpose: nothing here knows what the document is for. The config
  * save (config/saveDocument.ts) is its first caller.
@@ -37,6 +41,7 @@ type JsonRecord = Record<string, unknown>;
 
 export interface ApplyEditsOptions {
 	readonly understood?: JsonRecord;
+	readonly oursUnderstood?: JsonRecord;
 	readonly oneValue?: (path: readonly string[]) => boolean;
 }
 
@@ -63,27 +68,29 @@ const asRecord = (value: Slot): JsonRecord => (isPlainObject(value) ? value : {}
 
 type OneValue = (path: readonly string[]) => boolean;
 
-function mergeSlot(base: Slot, ours: Slot, theirs: Slot, understood: Slot, path: readonly string[], oneValue: OneValue): Slot {
+/** One side of the merge: the value as it is, and as the reader understands it. */
+interface Side { readonly raw: Slot; readonly read: Slot }
+const child = (side: Side, key: string): Side => ({ raw: slot(asRecord(side.raw), key), read: slot(asRecord(side.read), key) });
+
+function mergeSlot(base: Slot, ours: Side, theirs: Side, path: readonly string[], oneValue: OneValue): Slot {
 	// Never ours: not something we held, not something we ever agreed on.
-	if (ours === ABSENT && base === ABSENT) return theirs;
+	if (ours.read === ABSENT && base === ABSENT) return theirs.raw;
 	// Walk when there is an object on at least one side and nothing but
 	// objects-or-absence on both: a missing side is an empty record there.
-	if (!oneValue(path) && walkable(ours) && walkable(theirs)) {
-		const merged = mergeRecords(asRecord(base), asRecord(ours), asRecord(theirs), asRecord(understood), path, oneValue);
+	if (!oneValue(path) && walkable(ours.raw) && walkable(theirs.raw)) {
+		const merged = mergeRecords(asRecord(base), ours, theirs, path, oneValue);
 		return safeEntries(merged).length > 0 ? merged : ABSENT;
 	}
-	if (jsonEqual(ours, base)) return theirs;             // not our edit: theirs stands, as written
-	if (ours !== ABSENT) return ours;                     // we changed or added it
-	return jsonEqual(understood, base) ? ABSENT : theirs; // we removed it, unless they changed it since
+	if (jsonEqual(ours.read, base)) return theirs.raw;            // not our edit: theirs stands, as written
+	if (ours.read !== ABSENT) return ours.raw;                    // we changed or added it
+	return jsonEqual(theirs.read, base) ? ABSENT : theirs.raw;    // we removed it, unless they changed it since
 }
 
-function mergeRecords(
-	base: JsonRecord, ours: JsonRecord, theirs: JsonRecord, understood: JsonRecord, path: readonly string[], oneValue: OneValue,
-): JsonRecord {
+function mergeRecords(base: JsonRecord, ours: Side, theirs: Side, path: readonly string[], oneValue: OneValue): JsonRecord {
 	const out: JsonRecord = {};
-	const keys = new Set([...safeEntries(ours), ...safeEntries(theirs)].map(([key]) => key));
+	const keys = new Set([...safeEntries(asRecord(ours.raw)), ...safeEntries(asRecord(theirs.raw))].map(([key]) => key));
 	for (const key of keys) {
-		const merged = mergeSlot(slot(base, key), slot(ours, key), slot(theirs, key), slot(understood, key), [...path, key], oneValue);
+		const merged = mergeSlot(slot(base, key), child(ours, key), child(theirs, key), [...path, key], oneValue);
 		// Cloned so the result never shares an object with an input.
 		if (merged !== ABSENT) out[key] = structuredClone(merged);
 	}
@@ -91,5 +98,11 @@ function mergeRecords(
 }
 
 export function applyEdits(base: JsonRecord, ours: JsonRecord, theirs: JsonRecord, options: ApplyEditsOptions = {}): JsonRecord {
-	return mergeRecords(base, ours, theirs, options.understood ?? theirs, [], options.oneValue ?? (() => false));
+	return mergeRecords(
+		base,
+		{ raw: ours, read: options.oursUnderstood ?? ours },
+		{ raw: theirs, read: options.understood ?? theirs },
+		[],
+		options.oneValue ?? (() => false),
+	);
 }
