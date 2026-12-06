@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 186 invariants · 159 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 187 invariants · 160 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -135,7 +135,7 @@ in the diff that drops it.
 
 **Why.** a delete that removes a card from every screen at once is exactly the action whose scope the operator must see before confirming — "delete this card?" cannot precede stripping it from screens they forgot it was on. The plan freezes usage at arm time; the studio is modal over composition edits, so the frozen report cannot go stale between the two clicks
 
-`packages/ui/src/compose/screens.ts:555`
+`packages/ui/src/compose/screens.ts:596`
 
 ### `compose/composition-degrades-per-slot` — rung 6
 
@@ -250,6 +250,14 @@ in the diff that drops it.
 **Why.** a screen holding an id nothing renders is a hole the user cannot fill or remove; deriving the type from the registry means the set of legal ids and the set of rendered cards are ONE fact
 
 `packages/ui/src/compose/defs.ts:10`
+
+### `compose/save-captures-only-moved-cards` — rung 6
+
+**Mechanism.** choke-point — this is the only function that copies canvas geometry into the overlay at Save, and it writes a card's rect only when it differs from the rect the merged composition already gives that card (its saved rect, else its coded spot). Not rung 7: the store's `replaceAllScreenCards` still takes a bare record, so a new caller could write resolved rects again — the same debt screen-layout-two-tier already files against that method
+
+**Why.** Save applies this browser's edits to the file on the card (#198), and an edit is "differs from the save base". A rect copied from the canvas that no gesture produced differed from a base that had no rect, so a browser that moved nothing reverted a card another browser had moved @limit value equality only (Gabe, 2026-12-06). A card pushed aside by a neighbour's drag differs from its resolved rect and IS written; and a saved card dragged back to its coded spot is written at that spot, not un-saved. Both finer points stay on #146
+
+`packages/ui/src/compose/screens.ts:492`
 
 ### `compose/services-die-with-their-screen` — rung 7
 
