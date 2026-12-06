@@ -840,6 +840,8 @@ export function SavedVersionsBody() {
 export function ConfigSaveBody() {
 	const app = useApp();
 	const [saveError, setSaveError] = createSignal<string | null>(null);
+	// What a save that DID write has to say — see SaveResult.note.
+	const [saveNote, setSaveNote] = createSignal<string | null>(null);
 	// Armed = the name field is open and nothing has been saved yet. Clicking
 	// "Save to machine" arms; the second click (or Enter) is what actually
 	// writes. Same two-step shape as the file browser's rename and armed
@@ -855,6 +857,7 @@ export function ConfigSaveBody() {
 
 	const save = (): void => {
 		setSaveError(null);
+		setSaveNote(null);
 		// Fold every screen's current local geometry into the overlay first, so
 		// the SD copy carries screens AND layouts (they seed any new browser).
 		// Deliberately at SAVE time, not at arm time: geometry changed while the
@@ -862,9 +865,10 @@ export function ConfigSaveBody() {
 		captureScreenGeometry(app.config, machineStoreFor(app.machineId()));
 		// A blank name is not an error — snapshot() falls back to "saved", so
 		// the prompt can never block a save.
-		void app.config.saveToMachine(app.connector, label()).catch((err: unknown) => {
-			setSaveError(err instanceof Error ? err.message : String(err));
-		});
+		void app.config.saveToMachine(app.connector, label()).then(
+			result => setSaveNote(result.note),
+			(err: unknown) => setSaveError(err instanceof Error ? err.message : String(err)),
+		);
 		disarm();
 	};
 
@@ -902,6 +906,9 @@ export function ConfigSaveBody() {
 				}
 			>
 				{msg => <span class="hint unsaved">Save failed: {msg()}</span>}
+			</Show>
+			<Show when={saveNote()}>
+				{note => <span class="hint unsaved">{note()}</span>}
 			</Show>
 			<Show
 				when={armed()}

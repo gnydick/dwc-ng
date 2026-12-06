@@ -149,102 +149,195 @@ test("dirty-guard route, person half withheld: Save keeps the definition AND the
 	});
 });
 
-// Files are portable (Gabe, 2026-12-06): Save never refuses because the file was
-// written for another board. It merges into whatever file is on the card. The
-// LOAD side still holds such a file for Adopt or Clear — that is #230, not here.
+// A file written for another board (Gabe, 2026-12-06): "Personal settings travel
+// freely. Machine settings from another board are used only after you press
+// Adopt. Save keeps the other board's machine part untouched and does not
+// claim it."
 
-test("claimed route: Save merges into the other board's file and keeps the machine half it never loaded", async () => {
+/** The seeded file, plus a field in its machine half that this build does not know. */
+const otherBoardsFile = (stamp: string | null = "b.OTHER"): CardFile => {
+	const file = seededFor("x");
+	if (stamp === null) delete file.machineId; else file.machineId = stamp;
+	file.overlay.bed = { futureKnob: 7 };
+	return file;
+};
+/** The machine part of a file's overlay, as written. */
+const machinePart = (file: CardFile): unknown => ({
+	axisRoles: file.overlay.axisRoles,
+	bed: file.overlay.bed,
+	layouts: file.overlay.screens?.layouts,
+});
+
+test("another board's file, no Adopt and no Clear: Save merges the personal half, keeps the machine half and the stamp, and says so", async () => {
 	await inBrowser(async () => {
 		const { store, dispose } = boot("A");
-		const card = sdCard(seededFor("b.OTHER"));
+		const card = sdCard(otherBoardsFile());
+		const before = machinePart(card.file());
 		await store.loadFromMachine(card.conn);
 		const claimed = (): unknown => store.meta.claimedProfile;
 		assert.notEqual(claimed(), null, "fixture: the file loaded CLAIMED");
-		assert.equal(store.config.axisRoles.U, undefined, "fixture: its machine half is not in memory");
 		store.setAxisRole("C", "Coupler");
+		store.setThermalColors({ hot: "#ff0000" });
 
-		await store.saveToMachine(card.conn);
+		const result = await store.saveToMachine(card.conn);
 
 		const saved = card.file();
 		assert.equal(card.state.uploads.length, 1, "not refused");
-		assert.deepEqual(saved.overlay.axisRoles, { U: "Z motor 1", C: "Coupler" }, "their role kept, ours added");
-		assert.deepEqual(saved.overlay.screens.layouts.machine[SEED_CARD], RECT, "the placement never loaded is kept");
+		assert.equal(saved.machineId, "b.OTHER", "the file still belongs to the other board");
+		assert.deepEqual(machinePart(saved), before, "its machine half is exactly as it was read");
+		assert.equal(saved.overlay.thermalColors.hot, "#ff0000", "this browser's personal edit is written");
+		assert.equal(saved.overlay.macros.autoConfirmRun, true, "a personal key of the file is kept");
 		assert.deepEqual(saved.overlay.cards[SEED_CARD], { name: "Beeper", spec: "beep" });
-		assert.equal(saved.machineId, "b.A", "the file is stamped with the board that wrote it");
-		assert.equal(store.dirty, false);
-		assert.equal(store.config.axisRoles.U, undefined, "Save does not adopt: memory is as it was");
+		assert.match(result.note ?? "", /another board/);
+		assert.match(result.note ?? "", /Adopt or Clear/);
+		assert.equal(store.config.axisRoles.C, "Coupler", "this board's own machine edit is still in effect here");
+		assert.equal(store.config.axisRoles.U, undefined, "Save does not adopt");
+		assert.notEqual(claimed(), null, "the claim is still there to rule on");
 		dispose();
 	});
 });
 
-test("claimed route: Clear discards the claim in this browser, and Save still keeps the file's keys", async () => {
+test("after that Save, the next clean load on this board still holds the file for Adopt or Clear", async () => {
 	await inBrowser(async () => {
+		const first = boot("A");
+		const card = sdCard(otherBoardsFile());
+		await first.store.loadFromMachine(card.conn);
+		first.store.setAxisRole("C", "Coupler");
+		first.store.setThermalColors({ hot: "#ff0000" });
+		await first.store.saveToMachine(card.conn);
+		assert.equal(first.store.dirty, false, "fixture: the next load is a clean one");
+		first.dispose();
+
 		const { store, dispose } = boot("A");
-		const card = sdCard(seededFor("b.OTHER"));
 		await store.loadFromMachine(card.conn);
-		store.setAxisRole("C", "Coupler");
-		store.clearClaimedProfile();
-
-		await store.saveToMachine(card.conn);
-
-		const saved = card.file();
-		assert.deepEqual(saved.overlay.axisRoles, { U: "Z motor 1", C: "Coupler" });
-		assert.deepEqual(saved.overlay.screens.layouts.machine[SEED_CARD], RECT);
+		assert.notEqual(store.meta.claimedProfile, null, "still claimed");
+		assert.equal(store.config.axisRoles.U, undefined, "the other board's machine half is NOT in effect");
+		assert.equal(store.config.axisRoles.C, "Coupler", "this board's own machine setting is, from its local store");
+		assert.equal(store.config.thermalColors.hot, "#ff0000", "the personal half travelled");
+		assert.equal(card.file().machineId, "b.OTHER");
 		dispose();
 	});
 });
 
-test("claimed route: after Adopt, Save writes the adopted profile under this machine's stamp", async () => {
-	await inBrowser(async () => {
-		const { store, dispose } = boot("A");
-		const card = sdCard(seededFor("b.OTHER"));
-		await store.loadFromMachine(card.conn);
-		store.adoptClaimedProfile();
-
-		await store.saveToMachine(card.conn);
-
-		const saved = card.file();
-		assert.equal(saved.machineId, "b.A");
-		assert.equal(saved.overlay.axisRoles.U, "Z motor 1");
-		assert.deepEqual(saved.overlay.screens.layouts.machine[SEED_CARD], RECT);
-		dispose();
-	});
-});
-
-test("another board's file the load never showed: Save merges, and raises nothing", async () => {
+test("another board's file the load never showed: Save keeps its machine half, and raises the claim so it can be ruled on", async () => {
 	await inBrowser(async () => {
 		const { store, dispose } = boot("A");
 		store.setThermalColors({ hot: "#ff0000" });
 		store.setAxisRole("C", "Coupler");
-		const card = sdCard(seededFor("b.OTHER"));
+		const card = sdCard(otherBoardsFile());
+		const before = machinePart(card.file());
 		await store.loadFromMachine(card.conn);
-		const claimed = (): unknown => store.meta.claimedProfile;
+		const claimed = (): { writtenFor: string | null } | null => store.meta.claimedProfile;
 		assert.equal(claimed(), null, "fixture: the dirty guard returned before any claim was raised");
 
-		await store.saveToMachine(card.conn);
+		const result = await store.saveToMachine(card.conn);
 
-		assert.equal(card.state.uploads.length, 1);
-		assert.deepEqual(card.file().overlay.axisRoles, { U: "Z motor 1", C: "Coupler" });
-		assert.equal(claimed(), null, "Save is not the load: it raises no claim");
+		assert.deepEqual(machinePart(card.file()), before);
+		assert.equal(card.file().machineId, "b.OTHER");
+		assert.match(result.note ?? "", /Adopt or Clear/);
+		assert.equal(claimed()?.writtenFor, "b.OTHER", "Adopt and Clear are now on offer");
 		dispose();
 	});
 });
 
-test("after a Save over another board's file, the next clean load on this board uses the merged file", async () => {
+test("another board's file, after Adopt: Save writes the adopted profile under this board's stamp", async () => {
 	await inBrowser(async () => {
-		const first = boot("A");
-		const card = sdCard(seededFor("b.OTHER"));
-		await first.store.loadFromMachine(card.conn);
-		first.store.setAxisRole("C", "Coupler");
-		await first.store.saveToMachine(card.conn);
-		first.dispose();
-
-		// The stamp now names this board, so the load side has nothing to hold.
 		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile());
 		await store.loadFromMachine(card.conn);
-		assert.equal(store.meta.claimedProfile, null);
-		assert.equal(store.config.axisRoles.U, "Z motor 1", "the other board's machine half is now in effect here");
-		assert.equal(store.config.axisRoles.C, "Coupler");
+		store.adoptClaimedProfile();
+		store.setAxisRole("C", "Coupler");
+
+		const result = await store.saveToMachine(card.conn);
+
+		const saved = card.file();
+		assert.equal(saved.machineId, "b.A");
+		assert.deepEqual(saved.overlay.axisRoles, { U: "Z motor 1", C: "Coupler" });
+		assert.deepEqual(saved.overlay.screens.layouts.machine[SEED_CARD], RECT);
+		assert.equal(saved.overlay.bed.futureKnob, 7, "a field this build does not know is kept");
+		assert.equal(result.note, null);
+
+		const next = boot("A");
+		await next.store.loadFromMachine(card.conn);
+		assert.equal(next.store.meta.claimedProfile, null);
+		assert.equal(next.store.config.axisRoles.U, "Z motor 1");
+		next.dispose();
+		dispose();
+	});
+});
+
+test("another board's file, after Clear: this board's machine half replaces the file's, under this board's stamp", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile());
+		await store.loadFromMachine(card.conn);
+		store.clearClaimedProfile();
+		store.setAxisRole("C", "Coupler");
+
+		const result = await store.saveToMachine(card.conn);
+
+		const saved = card.file();
+		assert.equal(saved.machineId, "b.A");
+		assert.deepEqual(saved.overlay.axisRoles, { C: "Coupler" }, "the other board's role is gone, ours is there");
+		assert.equal(saved.overlay.screens, undefined, "and so is its layout");
+		assert.equal(saved.overlay.macros.autoConfirmRun, true, "the personal half is merged, not replaced");
+		assert.deepEqual(saved.overlay.cards[SEED_CARD], { name: "Beeper", spec: "beep" });
+		assert.equal(result.note, null);
+		dispose();
+	});
+});
+
+test("a ruling is about the file it was made on: a third board's file is kept", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile());
+		await store.loadFromMachine(card.conn);
+		store.clearClaimedProfile();
+		store.setAxisRole("C", "Coupler");
+		card.put(otherBoardsFile("b.THIRD"));
+		const before = machinePart(card.file());
+
+		const result = await store.saveToMachine(card.conn);
+
+		assert.equal(card.file().machineId, "b.THIRD");
+		assert.deepEqual(machinePart(card.file()), before);
+		assert.match(result.note ?? "", /another board/);
+		dispose();
+	});
+});
+
+test("a file with no stamp and no ruling: Save writes nothing; after Clear it writes under this board's stamp", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile(null));
+		await store.loadFromMachine(card.conn);
+		const claimed = (): unknown => store.meta.claimedProfile;
+		assert.notEqual(claimed(), null, "fixture: a v3 file with no stamp loads CLAIMED");
+		store.setThermalColors({ hot: "#ff0000" });
+
+		await assert.rejects(store.saveToMachine(card.conn), /Adopt or Clear/);
+		assert.equal(card.state.uploads.length, 0, "there is no stamp to keep, and none may be invented");
+		assert.equal(store.dirty, true);
+
+		store.clearClaimedProfile();
+		await store.saveToMachine(card.conn);
+		assert.equal(card.file().machineId, "b.A");
+		assert.equal(card.file().overlay.thermalColors.hot, "#ff0000");
+		dispose();
+	});
+});
+
+test("this board's own file: the machine edit is written and nothing is said", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile("b.A"));
+		await store.loadFromMachine(card.conn);
+		store.setAxisRole("C", "Coupler");
+
+		const result = await store.saveToMachine(card.conn);
+
+		assert.deepEqual(card.file().overlay.axisRoles, { U: "Z motor 1", C: "Coupler" });
+		assert.equal(result.note, null);
 		dispose();
 	});
 });

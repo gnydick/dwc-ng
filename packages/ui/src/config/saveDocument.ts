@@ -36,7 +36,7 @@
 import { FileNotFoundError, isPlainObject, safeEntries, type Connector } from "@dwc-ng/connector";
 import { applyEdits } from "../util/jsonMerge.ts";
 import type { IdentifiedMachine } from "./machineId.ts";
-import { stampMachineOverlay } from "./migrateStorage.ts";
+import { readStampedMachineOverlay, stampMachineOverlay } from "./migrateStorage.ts";
 import { parseOverlay, readOverlayPayload, type OverlayPayload } from "./parse.ts";
 import {
 	CONFIG_FILE, CONFIG_VERSION, isCustomCardId, joinOverlay, splitOverlay,
@@ -60,9 +60,17 @@ class ReadBack {
 
 class ConfigDocument {
 	readonly #text: string;
-	constructor(text: string) { this.#text = text; }
+	readonly #keptFor: string | null;
+	constructor(text: string, keptFor: string | null) { this.#text = text; this.#keptFor = keptFor; }
 	/** The exact bytes that go to the card. */
 	get text(): string { return this.#text; }
+	/**
+	 * `null` — the document carries this browser's machine half, under the
+	 * connected machine's stamp. Otherwise the stamp of the OTHER board whose
+	 * machine half and stamp this document carries unchanged: this browser's
+	 * machine half is not in it.
+	 */
+	get machineHalfKeptFor(): string | null { return this.#keptFor; }
 }
 
 // Types only: the constructors stay inside this module.
@@ -115,8 +123,51 @@ export interface SaveEdits {
 	 * in neither is one it never held.
 	 */
 	readonly base: { readonly machine: DeepPartial<MachineConfig>; readonly person: DeepPartial<PersonConfig> };
-	/** The connected machine: the stamp the document is written under. */
+	/** The connected machine: the stamp the document is written under, unless
+	 *  the file belongs to another board and has not been ruled on. */
 	readonly machine: IdentifiedMachine;
+	/** What the operator decided, in this session, about another board's file. */
+	readonly ruling: OtherBoardRuling | null;
+}
+
+/**
+ * The operator's Adopt or Clear of a file written for another board.
+ * `writtenFor` is that file's stamp (`null` — it had none): a ruling is about
+ * the file it was made on, and says nothing about a different board's file
+ * found on the card later.
+ */
+export interface OtherBoardRuling {
+	readonly writtenFor: string | null;
+	readonly kind: "adopt" | "clear";
+}
+
+/** A file on the card whose machine half is not the connected machine's. */
+export interface OtherBoardsFile {
+	/** Its stamp; `null` — a current-version file with no stamp at all. */
+	readonly writtenFor: string | null;
+	/** Its machine half, as this build understands it. Not in effect. */
+	readonly machine: DeepPartial<MachineConfig>;
+}
+
+/** What the operator decided about THIS file, or `null` — nothing: a ruling
+ *  made on a file with a different stamp does not apply. */
+export function rulingOn(file: OtherBoardsFile, ruling: OtherBoardRuling | null): "adopt" | "clear" | null {
+	return ruling !== null && ruling.writtenFor === file.writtenFor ? ruling.kind : null;
+}
+
+/**
+ * Is the file that was read back written for another board? Decided by
+ * `readStampedMachineOverlay` — the same function the load asks — so Save and
+ * load cannot disagree about whose file it is. `null` — no file, this board's
+ * own file, or a pre-v3 file (which never had a stamp, and is this board's by
+ * having been read off its card).
+ */
+export function otherBoardsFile(readBack: ReadBack, machine: IdentifiedMachine): OtherBoardsFile | null {
+	const file = readBack.file;
+	if (file === null) return null;
+	const stamped = readStampedMachineOverlay(file.envelope, machine, file.version);
+	if (!stamped.claimed) return null;
+	return { writtenFor: stamped.writtenFor, machine: splitOverlay(file.known).machine };
 }
 
 /**
@@ -161,30 +212,82 @@ const isOneValue = (path: readonly string[]): boolean =>
  * removal into "they changed it" and an untouched card into "our edit".
  * What is WRITTEN is still the overlay as it is, and the file as it is.
  *
- * It does not ask who the file was written for: settings files are portable
- * (Gabe, 2026-12-06), so a file stamped for another machine is merged into
- * like any other. The result is stamped with the machine that wrote it.
+ * A file written for ANOTHER board (Gabe, 2026-12-06: "Personal settings
+ * travel freely. Machine settings from another board are used only after you
+ * press Adopt. Save keeps the other board's machine part untouched and does
+ * not claim it."):
+ *
+ *  - not ruled on in this session — only the PERSONAL half of this browser
+ *    takes part in the merge. Every machine key is then one this browser
+ *    "never held", so the file's machine half comes out exactly as written,
+ *    and the document keeps the FILE's stamp. The next load on this board
+ *    still finds another board's file;
+ *  - Adopted — the machine half in memory was taken from that file, so the
+ *    ordinary merge applies, under this board's stamp;
+ *  - Cleared — the base of the machine half is the file's own machine half,
+ *    so everything of it that this board does not hold is removed and what
+ *    this board holds is written: this board's machine half replaces it,
+ *    under this board's stamp.
+ *
+ * @invariant save-never-claims-another-boards-machine-half
+ * @rung 7  sole-constructor type — the stamp a ConfigDocument is sealed with
+ *          is chosen in this function and nowhere else, and it is this
+ *          board's only on the branches where the machine half written is
+ *          this board's (its own file, no file, Adopted, Cleared). On the one
+ *          remaining branch the machine half of `local` is not an input to
+ *          the merge at all and the stamp is the file's. Both are `string`
+ *          by type: there is no branch that seals without one, and a file
+ *          with no stamp to keep is refused rather than given this board's.
+ *          SCOPE: that a ruling passed in is one the operator really made is
+ *          the caller's (config/store.ts, the one caller) — a plain value
+ * @why the machine half holds the motion envelope, "the box the head is
+ *      driven inside". A Save that merged into another board's file and
+ *      stamped it for this board put that board's envelope in effect here on
+ *      the next load, with nobody having pressed Adopt
  *
  * No file: nothing to keep; the document is `local`.
  */
 export function mintConfigDocument(readBack: ReadBack, edits: SaveEdits): ConfigDocument {
-	const { machineId } = stampMachineOverlay(splitOverlay(edits.local).machine, edits.machine);
-	const seal = (overlay: Record<string, unknown>, beside: Record<string, unknown>): ConfigDocument =>
+	const thisBoard = stampMachineOverlay(splitOverlay(edits.local).machine, edits.machine).machineId;
+	const seal = (overlay: Record<string, unknown>, beside: Record<string, unknown>, stamp: string, keptFor: string | null): ConfigDocument =>
 		// Ours last: nothing found beside them in the file can stand in for
 		// the version, the stamp or the overlay.
-		new ConfigDocument(JSON.stringify({ ...beside, version: CONFIG_VERSION, machineId, overlay }, null, "\t"));
+		new ConfigDocument(JSON.stringify({ ...beside, version: CONFIG_VERSION, machineId: stamp, overlay }, null, "\t"), keptFor);
 	const file = readBack.file;
-	if (file === null) return seal(edits.local, {});
+	if (file === null) return seal(edits.local, {}, thisBoard, null);
 
-	const merged = applyEdits(parseOverlay(joinOverlay(edits.base.machine, edits.base.person)), edits.local, file.raw, {
-		oursUnderstood: parseOverlay(edits.local),
+	const other = otherBoardsFile(readBack, edits.machine);
+	const ruled = other === null ? null : rulingOn(other, edits.ruling);
+	let local = edits.local;
+	let baseMachine = edits.base.machine;
+	let stamp = thisBoard;
+	let keptFor: string | null = null;
+	if (other !== null && ruled === "clear") {
+		baseMachine = other.machine;
+	} else if (other !== null && ruled === null) {
+		if (other.writtenFor === null) {
+			// No stamp to keep, and this board's would put the file's machine
+			// half in effect here on the next load. Nothing is written.
+			throw new ConfigSaveRefused(MACHINE_HALF_UNRULED + " Not saved.");
+		}
+		local = joinOverlay({}, splitOverlay(edits.local).person);
+		baseMachine = {};
+		stamp = keptFor = other.writtenFor;
+	}
+
+	const merged = applyEdits(parseOverlay(joinOverlay(baseMachine, edits.base.person)), local, file.raw, {
+		oursUnderstood: parseOverlay(local),
 		understood: file.known,
 		oneValue: isOneValue,
 	});
 	const beside: Record<string, unknown> = {};
 	for (const [key, value] of safeEntries(file.envelope)) beside[key] = value;
-	return seal(keepPlacementsOfUnseenCards(merged, edits.local, file.raw), beside);
+	return seal(keepPlacementsOfUnseenCards(merged, local, file.raw), beside, stamp, keptFor);
 }
+
+const MACHINE_HALF_UNRULED = "The settings on the card belong to another board — Adopt or Clear first.";
+/** What a save that kept another board's machine half tells the operator. */
+export const MACHINE_SETTINGS_NOT_SAVED = "Machine settings were not saved. " + MACHINE_HALF_UNRULED;
 
 /**
  * The ONE upload of CONFIG_FILE. Takes a minted document and nothing else.

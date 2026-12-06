@@ -19,7 +19,10 @@ import {
 	migrateLegacySnapshots, migratePersonCacheToV3, overlaySectionNames, readAndClearLegacyPersonCache,
 	readStampedMachineOverlay,
 } from "./migrateStorage.ts";
-import { ConfigSaveRefused, mintConfigDocument, readBackConfigFile, uploadConfigDocument } from "./saveDocument.ts";
+import {
+	ConfigSaveRefused, MACHINE_SETTINGS_NOT_SAVED, mintConfigDocument, otherBoardsFile, readBackConfigFile, rulingOn,
+	uploadConfigDocument, type OtherBoardRuling, type OtherBoardsFile,
+} from "./saveDocument.ts";
 
 /**
  * What a caller may change about the shaping section. `envelope` is declared
@@ -45,6 +48,15 @@ export interface ShapingPatch {
  * declaring its own, so a shape change here is a compile error there too,
  * not merely a review risk.
  */
+/** What a save that wrote the file has to tell the operator. */
+export interface SaveResult {
+	/**
+	 * `null` — everything was saved. Otherwise one line: the file on the card
+	 * belongs to another board, so only the personal settings were saved.
+	 */
+	readonly note: string | null;
+}
+
 export interface ClaimedProfile {
 	readonly writtenFor: string | null;
 	readonly sections: readonly string[];
@@ -75,7 +87,7 @@ export interface ConfigStore {
 	/**
 	 * Apply a claimed profile's machine half and clear the claim. A no-op when
 	 * nothing is claimed. The ONLY place the private pending overlay (set by
-	 * loadFromMachine) is read back out — see ClaimedProfile's doc comment.
+	 * loadFromMachine, or by a Save that finds such a file) is read back out — see ClaimedProfile's doc comment.
 	 */
 	adoptClaimedProfile(): void;
 	/** Discard a claimed profile without applying it. A no-op when nothing is
@@ -295,7 +307,7 @@ export interface ConfigStore {
 	 * say what a revert would restore rather than ten rows of "saved". It is
 	 * local-only: the uploaded payload is byte-identical with or without it.
 	 */
-	saveToMachine(connector: Connector, label?: string): Promise<void>;
+	saveToMachine(connector: Connector, label?: string): Promise<SaveResult>;
 	/** Load the overlay: SD card first, local cache as fallback. */
 	loadFromMachine(connector: Connector): Promise<void>;
 }
@@ -412,6 +424,24 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 *      construction rather than by a caller remembering to check a flag
 	 */
 	let pendingClaimOverlay: DeepPartial<MachineConfig> | null = null;
+
+	/**
+	 * The operator's Adopt or Clear of another board's file, in this session.
+	 * Save reads it (config/saveDocument.ts mintConfigDocument); without one, a
+	 * Save leaves that file's machine half and stamp alone. Set only by
+	 * `adoptClaimedProfile` and `clearClaimedProfile`, and dropped wherever a
+	 * claim is raised or dropped: a ruling answers one claim.
+	 */
+	let ruling: OtherBoardRuling | null = null;
+
+	/** Another board's file is on the card: hold its machine half for Adopt or
+	 *  Clear. The one place a claim is raised — by the load, and by a Save that
+	 *  finds such a file the load never showed. */
+	const raiseClaim = (file: OtherBoardsFile): void => {
+		pendingClaimOverlay = file.machine;
+		ruling = null;
+		setMeta("claimedProfile", { writtenFor: file.writtenFor, sections: overlaySectionNames(file.machine) });
+	};
 
 	/**
 	 * Each half of the overlay AS IT WAS when this browser last took that half
@@ -584,6 +614,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		const { person } = splitOverlay(overlay);
 		commit(joinOverlay(machine, person), meta.dirty, "neither");
 		pendingClaimOverlay = null;
+		ruling = null;
 		setMeta("claimedProfile", null);
 		setMeta("revertNotice", null);
 	};
@@ -637,9 +668,11 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 * unsaved. `saved`, not `overlay`: an edit made while the upload was in
 	 * flight is not on the card, and must still read as an edit next time.
 	 */
-	const markSaved = (saved: ConfigOverlay, savedAt: number): void => {
+	const markSaved = (saved: ConfigOverlay, savedAt: number, machineHalfWritten: boolean): void => {
 		const written = structuredClone(splitOverlay(saved));
-		baseMachine = written.machine;
+		// A machine half that was not written is not on the card: its base
+		// stays what it was.
+		if (machineHalfWritten) baseMachine = written.machine;
 		basePerson = written.person;
 		// Clean only if nothing has changed since `saved` was taken. Otherwise
 		// the flag stays up: showing that later work as saved is how it gets
@@ -751,10 +784,12 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// "machine": this half was just taken from the file, by an explicit
 			// act — so a key of it removed afterwards is a removal Save honours.
 			commit(joinOverlay(pendingClaimOverlay, person), true, "machine");
+			ruling = { writtenFor: meta.claimedProfile?.writtenFor ?? null, kind: "adopt" };
 			pendingClaimOverlay = null;
 			setMeta("claimedProfile", null);
 		},
 		clearClaimedProfile() {
+			if (meta.claimedProfile !== null) ruling = { writtenFor: meta.claimedProfile.writtenFor, kind: "clear" };
 			pendingClaimOverlay = null;
 			setMeta("claimedProfile", null);
 		},
@@ -1086,7 +1121,11 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		 *          mintConfigDocument, the sole producer of one, takes an
 		 *          IdentifiedMachine and stamps the document with it. A document
 		 *          without a stamp cannot be built, so it cannot be uploaded
-		 *          through this route (#198). It stays at 6 because "the only
+		 *          through this route (#198). The stamp is this machine's, or
+		 *          — for another board's file the operator has not ruled on,
+		 *          whose machine half the document carries unchanged — that
+		 *          file's own; a file with no stamp to keep is refused
+		 *          (save-never-claims-another-boards-machine-half). It stays at 6 because "the only
 		 *          function" is held by a scan, not a type
 		 *          (config-file-has-one-upload-site). This function still
 		 *          refuses first — before touching the connector at all — when
@@ -1102,7 +1141,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		 */
 		async saveToMachine(connector, label) {
 			const handle = machineStore();
-			if (handle === null) return;
+			if (handle === null) return { note: null };
 			// Read what is on the card FIRST (#198). A failed read throws
 			// ConfigSaveRefused out of here before anything below runs: no
 			// backup row, no upload, and `dirty` left exactly as it was.
@@ -1122,13 +1161,16 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// one recorded as saved are the same value: this one.
 			const saving = overlay;
 			const savingAt = changes;
-			// Whoever the file on the card was written for, it is merged into
-			// (Gabe, 2026-12-06: settings files are portable) and the result is
-			// stamped with THIS machine — the one that wrote it.
+			// Another board's file that the operator has not ruled on: make
+			// sure Adopt and Clear are on offer. The load raises this claim
+			// when it gets that far; a load stopped by unsaved work does not.
+			const other = otherBoardsFile(readBack, handle.id);
+			if (other !== null && rulingOn(other, ruling) === null && pendingClaimOverlay === null) raiseClaim(other);
 			const document = mintConfigDocument(readBack, {
 				local: saving,
 				base: { machine: baseMachine, person: basePerson },
 				machine: handle.id,
+				ruling,
 			});
 			await uploadConfigDocument(connector, document);
 			// The file is written. But if the machine changed during the upload,
@@ -1136,14 +1178,18 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// what its card holds — recording it would make that machine's next
 			// Save read every key of this one as a removal. Leave the new
 			// machine's state alone; it stays unsaved, which is true of it.
-			if (!stillThisMachine()) return;
+			if (!stillThisMachine()) return { note: null };
 			// The backup is taken only now, of the overlay that went to the
 			// card: a save that failed leaves no row and no "Saved as", and the
 			// name describes exactly the state that was written. The label is
 			// local-only — it never reached the document, so a named save and
 			// an unnamed one upload identical bytes.
 			takeSnapshot(label ?? "", saving);
-			markSaved(saving, savingAt);
+			const machineHalfWritten = document.machineHalfKeptFor === null;
+			markSaved(saving, savingAt, machineHalfWritten);
+			// The file is this board's now: the ruling has been carried out.
+			if (machineHalfWritten) ruling = null;
+			return { note: machineHalfWritten ? null : MACHINE_SETTINGS_NOT_SAVED };
 		},
 
 		/*
@@ -1194,6 +1240,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 
 			const noClaim = (): void => {
 				pendingClaimOverlay = null;
+				ruling = null;
 				setMeta("claimedProfile", null);
 			};
 
@@ -1339,8 +1386,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 				commit(joinOverlay(stamped.overlay, person), wasDirty, withMachine);
 				await store.saveToMachine(connector, "migrated to v3");
 			} else if (stamped.claimed) {
-				pendingClaimOverlay = fileMachineHalf;
-				setMeta("claimedProfile", { writtenFor: stamped.writtenFor, sections: overlaySectionNames(fileMachineHalf) });
+				raiseClaim({ writtenFor: stamped.writtenFor, machine: fileMachineHalf });
 				// The machine half is left UNCHANGED — never the claimed file's
 				// bytes, never reset to empty either (that would discard this
 				// machine's own already-hydrated local truth for no reason).
