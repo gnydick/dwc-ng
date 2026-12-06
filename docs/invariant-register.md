@@ -135,7 +135,7 @@ in the diff that drops it.
 
 **Why.** a delete that removes a card from every screen at once is exactly the action whose scope the operator must see before confirming — "delete this card?" cannot precede stripping it from screens they forgot it was on. The plan freezes usage at arm time; the studio is modal over composition edits, so the frozen report cannot go stale between the two clicks
 
-`packages/ui/src/compose/screens.ts:596`
+`packages/ui/src/compose/screens.ts:624`
 
 ### `compose/composition-degrades-per-slot` — rung 6
 
@@ -255,9 +255,9 @@ in the diff that drops it.
 
 **Mechanism.** choke-point — this is the only function that copies canvas geometry into the overlay at Save, and it writes a card's rect only when it differs from the rect the merged composition already gives that card (its saved rect, else its coded spot). Not rung 7: the store's `replaceAllScreenCards` still takes a bare record, so a new caller could write resolved rects again — the same debt screen-layout-two-tier already files against that method
 
-**Why.** Save applies this browser's edits to the file on the card (#198), and an edit is "differs from the save base". A rect copied from the canvas that no gesture produced differed from a base that had no rect, so a browser that moved nothing reverted a card another browser had moved @limit value equality only (Gabe, 2026-12-06). A card pushed aside by a neighbour's drag differs from its resolved rect and IS written; and a saved card dragged back to its coded spot is written at that spot, not un-saved. Both finer points stay on #146
+**Why.** Save applies this browser's edits to the file on the card (#198), and an edit is "differs from the save base". A rect copied from the canvas that no gesture produced differed from a base that had no rect, so a browser that moved nothing reverted a card another browser had moved @limit a canvas that is stale AND on a screen whose layout this browser has also changed since (without opening it, which would have dropped the canvas) is still captured: the two causes of a changed basis are not told apart per card @limit value equality only (Gabe, 2026-12-06). A card pushed aside by a neighbour's drag differs from its resolved rect and IS written; and a saved card dragged back to its coded spot is written at that spot, not un-saved. Both finer points stay on #146
 
-`packages/ui/src/compose/screens.ts:492`
+`packages/ui/src/compose/screens.ts:498`
 
 ### `compose/services-die-with-their-screen` — rung 7
 
@@ -293,7 +293,7 @@ in the diff that drops it.
 
 **Why.** a claim names the board it was checked against ("written for b.A") by testing it against WHICHEVER machine was current at load time. Spec §3 explicitly anticipates identity changing under a live session (a mainboard swap, an SD card moved to another board) — a claim raised against B and left standing after re-resolving to C would let Adopt commit A's machine half (envelope included) into config now keyed to C: the exact cross-machine leak this campaign exists to make unrepresentable, reached THROUGH the confirm action rather than around it
 
-`packages/ui/src/config/store.ts:585`
+`packages/ui/src/config/store.ts:611`
 
 ### `config/claimed-not-adopted` — rung 6
 
@@ -301,7 +301,7 @@ in the diff that drops it.
 
 **Why.** spec §3: an SD card cloned or moved to another board must not have its settings silently adopted (a foreign envelope becomes the box the head is driven inside) or silently discarded (a real machine's real settings would be lost the first time its OWN card fails to round-trip through some other path). "Claimed, not adopted" is the third option this function exists to make the default
 
-`packages/ui/src/config/store.ts:1196`
+`packages/ui/src/config/store.ts:1253`
 
 ### `config/claimed-not-reachable-without-adopt` — rung 6
 
@@ -309,7 +309,7 @@ in the diff that drops it.
 
 **Why.** `store.meta.claimedProfile` (exposed, reactive) carries only the origin and section NAMES — see ClaimedProfile's doc comment — so a caller reading it can never mistake a claimed fact for live config. The real values still have to live SOMEWHERE for Adopt to apply them; keeping them here, off the store entirely, is what makes "cannot be consumed as fact without an explicit act" true by construction rather than by a caller remembering to check a flag
 
-`packages/ui/src/config/store.ts:409`
+`packages/ui/src/config/store.ts:435`
 
 ### `config/config-file-has-one-upload-site` — rung 6
 
@@ -345,7 +345,7 @@ in the diff that drops it.
 
 **Why.** "u-" ids must never collide with built-in screen ids or the lab route, and "c-" ids never with registry CardIds. A collision would silently shadow a built-in screen with a user one, and the user could not delete what they had not created
 
-`packages/ui/src/config/store.ts:1415`
+`packages/ui/src/config/store.ts:1472`
 
 ### `config/labels-never-travel` — rung 6
 
@@ -353,7 +353,7 @@ in the diff that drops it.
 
 **Why.** a save name is about THIS browser's restore points. In the payload it becomes machine configuration: it rides to the SD card, comes back on every other browser that loads the file, and names a snapshot none of them took. A named save and an unnamed one must upload identical bytes
 
-`packages/ui/src/config/store.ts:1099`
+`packages/ui/src/config/store.ts:1151`
 
 ### `config/legacy-key-single-mention` — rung 6
 
@@ -369,7 +369,7 @@ in the diff that drops it.
 
 **Why.** (Ruling 18) an earlier version wrote this half into whichever machine happened to be resolved by `machineStore()` at the synchronous instant `createConfigStore` runs — no stamp, no evidence, on data migrateStorage.ts's own header says "carries no such proof" and "must be DROPPED, never guessed at". That branch was unreachable in THIS app only because of incidental boot ordering (App.tsx constructs the config store before the machine session can resolve) — improbable, not impossible, and this project's standard is that a hazard must be unrepresentable, not merely unlikely today. There is nothing an operator could confirm a recovered half against either (the origin is unknowable in principle), so there is no "claimed, pending confirmation" state to offer instead — dropping it is the only correct answer The one-shot v2 → v3 backfill of the pre-split, origin-global legacy cache (spec §4, campaign #76 phase 1 task 8; see migrateStorage.ts for the exact key name — only that module may spell it). That legacy cache predates Task 6/7's split and, like the live overlay it once carried, proves nothing about which machine wrote its machine-scoped bytes — Ruling 17/18 apply the identical drop-unconditionally rule to its snapshots that the live overlay already follows. The drop is not silent (Ruling 19): every migrated snapshot that HAD a non-empty machine half is named in the returned `droppedMachineSections`, alongside the live overlay's own report, so the one channel the System card already reads (Task 11) carries both. Returns `null` when there was nothing to migrate — the common case on every boot after the first, since readAndClearLegacyPersonCache removes the key on the one read that finds it.
 
-`packages/ui/src/config/store.ts:1562`
+`packages/ui/src/config/store.ts:1619`
 
 ### `config/machine-identity-single-resolution` — rung 6
 
@@ -399,7 +399,7 @@ in the diff that drops it.
 
 **Debt — promotion.** this function's contract depends on its caller never fabricating a `MachineStore` for the wrong machine — nothing here re-checks that a `handle`'s `id` matches "the current machine" beyond what machineSession.ts already guarantees by construction.
 
-`packages/ui/src/config/store.ts:1811`
+`packages/ui/src/config/store.ts:1868`
 
 ### `config/no-unstamped-sd-write` — rung 6
 
@@ -407,7 +407,7 @@ in the diff that drops it.
 
 **Why.** identity resolves about one poll after boot (machineSession.ts). A save attempted in that window must not put an unattributable file on the card — the next machine to read it (even THIS one, on a later boot with a different resolution) would have no stamp to check and no way to tell "mine" from "nobody's"
 
-`packages/ui/src/config/store.ts:1117`
+`packages/ui/src/config/store.ts:1169`
 
 ### `config/one-snapshot-order-and-revert-does-not-use-it` — rung 6
 
@@ -415,7 +415,7 @@ in the diff that drops it.
 
 **Why.** the list was chronological and the card renders into a fixed box that never scrolls (3 rows), so backup 9 of 10 landed below the fold and a save looked like it had not happened (#118, reported with eight backups already on the card). The obvious fix — reversing the render — would have made every Restore click restore the WRONG snapshot, silently, over the live overlay, because revert indexed the array positionally. Both halves are here so neither can be done without the other @why-storage-order-differs the stored array stays oldest-first because the MAX_SNAPSHOTS cap evicts with `slice(-MAX_SNAPSHOTS)` — the oldest must be at the front for the cap to drop the right end. Presentation is reversed once, here, rather than storage being reversed and every eviction site having to remember it
 
-`packages/ui/src/config/store.ts:745`
+`packages/ui/src/config/store.ts:788`
 
 ### `config/open-tab-sees-other-tabs-history` — rung 6
 
@@ -423,7 +423,7 @@ in the diff that drops it.
 
 **Why.** without it the losing tab had to be reloaded before it could see a backup taken next door — and, before the merge above existed, its next commit destroyed that backup instead. The listener is what turns "the other tab wins the race" into "there is no race" @scope SNAPSHOTS ONLY. `overlay` and `dirty` are this instance's own unsaved work; adopting another tab's copy of them would discard an edit the operator is still typing. A `storage` event never fires in the document that caused it, so this can only ever be another tab.
 
-`packages/ui/src/config/store.ts:379`
+`packages/ui/src/config/store.ts:405`
 
 ### `config/overlay-writes-persist` — rung 6
 
@@ -433,7 +433,7 @@ in the diff that drops it.
 
 **Debt — promotion.** `commit` is closure-private, so this holds within the module and says nothing about a future module. Promotion to 7 is making the overlay a branded value only commit can produce, so a second store could not assign one either.
 
-`packages/ui/src/config/store.ts:517`
+`packages/ui/src/config/store.ts:543`
 
 ### `config/person-cache-snapshots-only-grow` — rung 6
 
@@ -441,7 +441,7 @@ in the diff that drops it.
 
 **Why.** `persistCache` used to hand `meta.snapshots` straight through, and that list is seeded once at createConfigStore and never re-read — so any tab built BEFORE a save persisted `snapshots: []` over the newer record and the next boot restored nothing (#120 defect A, reproduced with an in-browser setItem hook) @why-ordered ordering by `takenAt` rather than by arrival is what makes the merge idempotent: re-running it over its own output changes nothing, so a record that has been through several writers still reads oldest-first and `revert(i)` still means what the list shows. @why-stable ties are NOT broken by id. `mintSnapshotId` includes `Math.random()`, so an id tie-break REORDERS two backups taken in the same millisecond differently on every write — which is a real gesture (Save, rename, Save again) and made "the newest is last" false at random. Ties keep the order they already have (stored first, then this call's contribution), which `Array.prototype.sort`'s stability guarantees.
 
-`packages/ui/src/config/store.ts:1744`
+`packages/ui/src/config/store.ts:1801`
 
 ### `config/revert-machine-half-scoped-to-current-machine` — rung 6
 
@@ -449,7 +449,7 @@ in the diff that drops it.
 
 **Why.** snapshot() (above) is the sole writer of a machine's own "snapshots" key and never writes under an id taken on a different machine, so `.find(e => e.id === snap.id)` coming up empty on machine B proves the snapshot was not taken on B — but that only tells you WHOSE machine half it isn't; it says nothing about what B's own machine half currently holds, and is no license to overwrite it
 
-`packages/ui/src/config/store.ts:1031`
+`packages/ui/src/config/store.ts:1083`
 
 ### `config/save-applies-edits-to-the-file-read-back` — rung 7
 
@@ -465,7 +465,7 @@ in the diff that drops it.
 
 **Why.** "the overlay minus its base" is what this browser CHANGED, and that is the only thing a Save may apply to the file (#198). Without a base, a key missing from memory cannot be told apart: removed here on purpose (a reset, a deleted card), or never loaded (the dirty guard, a claimed profile). The first must leave the file; the second must stay in it @note a browser with no base on record — every browser at its first boot after this shipped — reads as "nothing ever synchronised": no removal is inferred, so nothing on the card can be dropped. A removal made BEFORE that boot and not yet saved is the one edit this cannot see.
 
-`packages/ui/src/config/store.ts:450`
+`packages/ui/src/config/store.ts:476`
 
 ### `config/save-never-claims-another-boards-machine-half` — rung 7
 
@@ -483,7 +483,7 @@ in the diff that drops it.
 
 **Debt — promotion.** replaceAllScreenCards is still reachable from anywhere holding the store, and its name is the only thing saying the caller owes the second tier — which is naming, not prevention. Rung 7 is having it take a branded value that only compose/screens.ts can mint, so a bare Record cannot be passed. Rung 8 would be folding the canvas write in here so one tier alone has no encoding at all; that needs the config store to reach the canvas store, which is a bigger architectural change than this invariant alone justifies.
 
-`packages/ui/src/config/store.ts:205`
+`packages/ui/src/config/store.ts:222`
 
 ### `config/snapshot-cache-is-person-only` — rung 6
 
@@ -491,7 +491,7 @@ in the diff that drops it.
 
 **Why.** a snapshot used to clone the WHOLE joined overlay into this same record (Ruling 17) — reverting to one taken on machine A while pointed at machine B restored A's axis roles and envelope onto B, the exact inherited-envelope hazard this campaign exists to remove
 
-`packages/ui/src/config/store.ts:1480`
+`packages/ui/src/config/store.ts:1537`
 
 ### `config/sole-snapshot-producer` — rung 6
 
@@ -501,7 +501,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promote by making ConfigSnapshot's label a branded SnapshotLabel this function is the sole producer of, so a snapshot assembled elsewhere cannot be pushed at all rather than merely not being.
 
-`packages/ui/src/config/store.ts:1012`
+`packages/ui/src/config/store.ts:1064`
 
 ### `config/tombstones-outlive-a-geometry-write` — rung 6
 
@@ -509,7 +509,7 @@ in the diff that drops it.
 
 **Why.** `captureScreenGeometry` (Save to machine) rebuilds a screen's whole rect record from the canvas and calls this. Had it dropped tombstones, every Save would have resurrected every card the operator removed — #86's own defect, one layer down, in the one gesture that is supposed to make their layout permanent
 
-`packages/ui/src/config/store.ts:896`
+`packages/ui/src/config/store.ts:948`
 
 ### `config/untrusted-overlay-boundary` — rung 6
 
@@ -529,7 +529,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promote by making persistCache take one CacheRecord value assembled in one place, so a second call site physically cannot pass a subset. @note #120 A narrowed this invariant's scope rather than weakening it: overlay/dirty/snapshots still reach disk in ONE write, but the snapshot list is no longer this instance's copy — it is derived inside writePersonCache from the record on disk plus whatever this call contributes. "Written together" was always the invariant; "written from one tab's memory" was an unstated assumption riding along with it, and it was false the moment a second tab existed.
 
-`packages/ui/src/config/store.ts:478`
+`packages/ui/src/config/store.ts:504`
 
 ## connector
 

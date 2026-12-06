@@ -251,7 +251,7 @@ test("captureScreenGeometry is a no-op with no machine identified — nothing to
 		replaceScreenLayout(stubStore(), machine, "machine", IMPORTED);
 
 		const store = stubStore(); // fresh — no prior writes to mask a false pass
-		captureScreenGeometry(store, null);
+		captureScreenGeometry({ ...store, layoutChangedHere: () => false }, null);
 		assert.deepEqual(store.written, {}, "captureScreenGeometry must not touch the config overlay with no machine identified");
 	});
 });

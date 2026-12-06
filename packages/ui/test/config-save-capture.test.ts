@@ -16,7 +16,7 @@ import { openMachineStore, type MachineStore } from "../src/config/machineStore.
 import type { SlotRect } from "../src/config/types.ts";
 import { captureScreenGeometry, savedScreenLayout, screenList } from "../src/compose/screens.ts";
 import { slotsOf, toSlotRect } from "../src/compose/composition.ts";
-import { layoutBasis, writeCanvasState } from "../src/shell/panelCanvas.ts";
+import { layoutBasis, machineCanvasKeys, readStoredCanvasRecord, writeCanvasState } from "../src/shell/panelCanvas.ts";
 
 type Rects = Record<string, SlotRect>;
 type Overlay = Record<string, any>;
@@ -206,5 +206,56 @@ test("capture with nothing moved does not make the settings unsaved", async () =
 		captureScreenGeometry(b.store, b.machine);
 
 		assert.equal(b.store.dirty, false);
+	});
+});
+
+// --- final review: a canvas this browser has not opened since the card changed --
+
+const storedBasis = (b: Browser, screenId: string): string | null =>
+	readStoredCanvasRecord(machineCanvasKeys(b.machine, screenId).get("layout")).basis;
+
+test("a canvas left over from before another browser's save is not captured, and is left for the next mount to drop", async () => {
+	await inBrowser({ axisRoles: { U: "Z motor 1" } }, async b => {
+		// This browser opened the Machine screen once, before anyone saved a layout.
+		const coded = b.resolved("machine");
+		b.canvas("machine", coded);
+		const staleBasis = storedBasis(b, "machine");
+
+		// Another browser moves Position and saves. This browser reloads clean:
+		// its overlay and its save base are now that layout.
+		const moved = down(coded.position!, 60);
+		b.put({ ...b.card(), screens: { layouts: { machine: { position: moved } } } });
+		await b.store.loadFromMachine(b.conn);
+		assert.deepEqual(b.resolved("machine").position, moved, "fixture: the reload took their layout");
+		assert.equal(b.store.dirty, false);
+
+		// It never opens Machine again. It changes a colour and saves.
+		b.store.setThermalColors({ hot: "#ff0000" });
+		await b.save();
+
+		assert.deepEqual(b.card().screens.layouts.machine, { position: moved }, "their layout stands");
+		assert.equal(storedBasis(b, "machine"), staleBasis, "the old canvas is not marked current");
+	});
+});
+
+test("a drag on a screen whose layout this browser has itself changed since is still captured", async () => {
+	await inBrowser(null, async b => {
+		// A saved layout for Machine, and a canvas reconciled against it.
+		const coded = b.resolved("machine");
+		b.store.setScreenCard("machine", "position", down(coded.position!, 60));
+		await b.store.saveToMachine(b.conn);
+		const dragged = down(b.resolved("machine").position!, 25);
+		b.canvas("machine", { ...b.resolved("machine"), position: dragged });
+		b.store.markLayoutDirty();
+
+		// This browser then adds a card to that screen: the overlay's layout —
+		// and so its basis — changes, by this browser's own act.
+		const id = b.store.addCustomCard("Mine", "spec");
+		b.store.setScreenCard("machine", id, { col: 0, row: 900, colSpan: 60, rowSpan: 40 });
+		assert.notEqual(storedBasis(b, "machine"), layoutBasis(savedScreenLayout(b.store.config, "machine")), "fixture: the canvas no longer names the overlay's layout");
+
+		await b.save();
+
+		assert.deepEqual(b.card().screens.layouts.machine.position, dragged, "the unsaved drag reached the card");
 	});
 });

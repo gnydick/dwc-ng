@@ -15,7 +15,7 @@
  * stable ids) join this list in phase A7b.
  */
 import { mergeComposition, parseComposition, parseTombstones, slotsOf, toSlotRect, type Composition, type CustomCardId } from "./composition.ts";
-import { layoutBasis, readCanvasOrientation, readCanvasState, restampCanvas, writeCanvasState, type CanvasState } from "../shell/panelCanvas.ts";
+import { layoutBasis, readCanvasBasis, readCanvasOrientation, readCanvasState, restampCanvas, writeCanvasState, type CanvasState } from "../shell/panelCanvas.ts";
 import type { OrientationState } from "../shell/panelOrientation.ts";
 import { LAB_ROUTE } from "../shell/router.ts";
 import { isUserScreenId, type SlotRect, type UiConfig, type UserScreenId } from "../config/types.ts";
@@ -430,6 +430,12 @@ export interface LayoutStore {
 	replaceAllScreenCards: (id: string, cards: Record<string, SlotRect>) => void;
 }
 
+/** What Save's capture needs on top of that. */
+export interface CaptureStore extends LayoutStore {
+	/** See ConfigStore.layoutChangedHere. */
+	layoutChangedHere: (screenId: string) => boolean;
+}
+
 /**
  * Replace a screen's layout WHOLESALE — the sole route for "this layout is
  * gone, here is a different one" (import today; presets or a restore
@@ -501,16 +507,38 @@ export function orientationsOf(rects: Record<string, SlotRect>): OrientationStat
  *      an edit is "differs from the save base". A rect copied from the canvas
  *      that no gesture produced differed from a base that had no rect, so a
  *      browser that moved nothing reverted a card another browser had moved
+ * @limit a canvas that is stale AND on a screen whose layout this browser has
+ *        also changed since (without opening it, which would have dropped the
+ *        canvas) is still captured: the two causes of a changed basis are not
+ *        told apart per card
  * @limit value equality only (Gabe, 2026-12-06). A card pushed aside by a
  *        neighbour's drag differs from its resolved rect and IS written; and a
  *        saved card dragged back to its coded spot is written at that spot,
  *        not un-saved. Both finer points stay on #146
  */
-export function captureScreenGeometry(store: LayoutStore, machineStore: MachineStore | null): void {
+export function captureScreenGeometry(store: CaptureStore, machineStore: MachineStore | null): void {
 	if (machineStore === null) return;
 	for (const entry of screenList(store.config)) {
 		const stored = readCanvasState(machineStore, entry.id);
 		if (stored === null) continue; // nothing local — the overlay copy stands
+		// A canvas reconciled against a layout that is no longer the saved one
+		// is STALE when the saved one changed under it — another browser saved,
+		// this one reloaded and has not opened the screen since. Its rects are
+		// that older layout, not moves: capturing them would write them over
+		// the newer one. It is left exactly as it is, basis included, for the
+		// next mount to drop (createPanelCanvas — the same test, the same
+		// "nothing saved means nothing to be stale against").
+		//
+		// But the saved layout also changes when THIS browser adds or removes
+		// a card, and a drag made before that is still an unsaved drag. So the
+		// canvas is stale only when the overlay's layout for the screen is the
+		// card's — then this browser cannot be what changed it.
+		const savedNow = savedScreenLayout(store.config, entry.id);
+		if (
+			savedNow !== null
+			&& readCanvasBasis(machineStore, entry.id) !== layoutBasis(savedNow)
+			&& !store.layoutChangedHere(entry.id)
+		) continue;
 		const orientations = readCanvasOrientation(machineStore, entry.id);
 		// What the overlay holds for this screen today, tombstones included.
 		const saved: Readonly<Record<string, SlotRect | null>> | undefined = isUserScreenId(entry.id)

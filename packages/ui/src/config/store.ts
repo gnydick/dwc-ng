@@ -14,6 +14,7 @@ import {
 	type SlotRect, type ThermalColors, type UiConfig, type UserScreenId,
 } from "./types.ts";
 import type { MachineStore } from "./machineStore.ts";
+import { jsonEqual } from "../util/jsonMerge.ts";
 import { machineKeySegment } from "./machineId.ts";
 import {
 	migrateLegacySnapshots, migratePersonCacheToV3, overlaySectionNames, readAndClearLegacyPersonCache,
@@ -83,7 +84,17 @@ export interface ConfigStore {
 	 * like `claimedProfile`, it is a fact about what just happened in THIS
 	 * session, not this browser's history.
 	 */
-	readonly meta: { readonly claimedProfile: ClaimedProfile | null; readonly revertNotice: string | null };
+	readonly meta: {
+		readonly claimedProfile: ClaimedProfile | null;
+		readonly revertNotice: string | null;
+		/**
+		 * What the last save that wrote the file has to tell the operator —
+		 * `SaveResult.note`, kept here so a Save card mounted later still
+		 * shows it. `null` once it no longer applies: the operator ruled on
+		 * the file, a later save wrote everything, or the machine changed.
+		 */
+		readonly saveNote: string | null;
+	};
 	/**
 	 * Apply a claimed profile's machine half and clear the claim. A no-op when
 	 * nothing is claimed. The ONLY place the private pending overlay (set by
@@ -105,6 +116,12 @@ export interface ConfigStore {
 	 * unsaved change; this says so.
 	 */
 	markLayoutDirty(): void;
+	/**
+	 * Has THIS browser changed which cards a screen holds, or where the
+	 * overlay puts them, since that layout was last taken from or written to
+	 * the card? False means the overlay's layout for the screen is the card's.
+	 */
+	layoutChangedHere(screenId: string): boolean;
 	readonly snapshots: readonly ConfigSnapshot[];
 	/**
 	 * Machine sections the v2 → v3 migration found in the legacy
@@ -344,18 +361,25 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	const cached = loadPersonCache();
 	let overlay: ConfigOverlay = joinOverlay({}, cached?.person ?? {});
 	/**
-	 * Counts every change to what Save would write: each `commit` (the overlay)
-	 * and each reported layout edit (geometry, which lives in the canvas store
-	 * and changes no overlay key). A save notes the count when it takes its
-	 * copy and compares after the upload, so "did anything change meanwhile"
-	 * has one answer for both kinds. A plain number, deliberately: comparing
-	 * `overlay` by identity would miss the layout edits entirely.
+	 * Counts every change to what Save would write. Two counters, because a
+	 * save takes its copy of the two kinds at two moments:
+	 *
+	 *  - `changes.overlay` — each `commit`. The save copies the overlay AFTER
+	 *    it has read the card, so an edit made during that read is in it;
+	 *  - `changes.layout` — each reported layout edit (geometry, which lives
+	 *    in the canvas store and changes no overlay key). The caller captured
+	 *    the canvases BEFORE the save began, so a drag made at any point after
+	 *    the save was entered is not in it.
+	 *
+	 * A save notes each count at the moment its copy was taken and compares
+	 * after the upload. Plain numbers, deliberately: comparing `overlay` by
+	 * identity would miss the layout edits entirely.
 	 */
-	let changes = 0;
+	const changes = { overlay: 0, layout: 0 };
 	const [config, setConfig] = createStore<UiConfig>(effective(overlay));
 	const [meta, setMeta] = createStore<{
 		dirty: boolean; snapshots: ConfigSnapshot[]; droppedMachineSections: readonly string[];
-		claimedProfile: ClaimedProfile | null; revertNotice: string | null;
+		claimedProfile: ClaimedProfile | null; revertNotice: string | null; saveNote: string | null;
 		lastSaved: { readonly id: string; readonly label: string } | null;
 	}>({
 		dirty: cached?.dirty ?? false,
@@ -369,6 +393,8 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		// Same reasoning as claimedProfile: a fact about this session's own
 		// most recent revert, not this browser's history.
 		revertNotice: null,
+		// A fact about a save made in this session.
+		saveNote: null,
 		// And the same again: what a PREVIOUS browser session saved is not
 		// something to announce on boot. Deliberately not in the person cache.
 		lastSaved: null,
@@ -547,7 +573,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 */
 	const commit = (next: ConfigOverlay, dirty: boolean, fromCard: "neither" | "machine" | "person" | "both"): void => {
 		overlay = next;
-		changes++;
+		changes.overlay++;
 		if (fromCard !== "neither") {
 			const taken = structuredClone(splitOverlay(next));
 			if (fromCard !== "person") baseMachine = taken.machine;
@@ -617,6 +643,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		ruling = null;
 		setMeta("claimedProfile", null);
 		setMeta("revertNotice", null);
+		setMeta("saveNote", null);
 	};
 
 	/**
@@ -668,16 +695,23 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 * unsaved. `saved`, not `overlay`: an edit made while the upload was in
 	 * flight is not on the card, and must still read as an edit next time.
 	 */
-	const markSaved = (saved: ConfigOverlay, savedAt: number, machineHalfWritten: boolean): void => {
+	const markSaved = (saved: ConfigOverlay, savedAt: { readonly overlay: number; readonly layout: number }, machineHalfWritten: boolean): void => {
 		const written = structuredClone(splitOverlay(saved));
 		// A machine half that was not written is not on the card: its base
 		// stays what it was.
 		if (machineHalfWritten) baseMachine = written.machine;
 		basePerson = written.person;
-		// Clean only if nothing has changed since `saved` was taken. Otherwise
-		// the flag stays up: showing that later work as saved is how it gets
-		// lost — the next clean load takes the card's copy over it.
-		markDirty(changes !== savedAt);
+		// ...and if this browser's machine half differs from that base, there
+		// is machine work that is still not on the card. Compared as the one
+		// reader sees both.
+		const machineHeldBack = !machineHalfWritten && !jsonEqual(
+			parseOverlay(joinOverlay(written.machine, {})), parseOverlay(joinOverlay(baseMachine, {})),
+		);
+		// Clean only if nothing has changed since the save took its copies and
+		// nothing was held back. Otherwise the flag stays up: showing unsaved
+		// work as saved is how it gets lost — the next clean load takes the
+		// card's copy over it, and Save is not on offer while clean.
+		markDirty(changes.overlay !== savedAt.overlay || changes.layout !== savedAt.layout || machineHeldBack);
 	};
 
 	const apply = (mutate: (draft: ConfigOverlay) => void): void => {
@@ -737,9 +771,18 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// geometry is read out of the canvas store when Save runs; all that
 			// is needed now is for Save to be reachable, and for a reload to
 			// know the work is unsaved.
-			changes++;
+			changes.layout++;
 			if (meta.dirty) return;
 			markDirty(true);
+		},
+		layoutChangedHere(screenId) {
+			// Like with like: both sides through the one reader.
+			const layoutOf = (o: ConfigOverlay): unknown => {
+				const screens = parseOverlay(o).screens;
+				const cards = isUserScreenId(screenId) ? screens?.custom?.[screenId]?.cards : screens?.layouts?.[screenId];
+				return cards === undefined || Object.keys(cards).length === 0 ? null : cards;
+			};
+			return !jsonEqual(layoutOf(overlay), layoutOf(joinOverlay(baseMachine, basePerson)));
 		},
 		/**
 		 * @invariant one-snapshot-order-and-revert-does-not-use-it
@@ -787,11 +830,20 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			ruling = { writtenFor: meta.claimedProfile?.writtenFor ?? null, kind: "adopt" };
 			pendingClaimOverlay = null;
 			setMeta("claimedProfile", null);
+			setMeta("saveNote", null);
 		},
 		clearClaimedProfile() {
-			if (meta.claimedProfile !== null) ruling = { writtenFor: meta.claimedProfile.writtenFor, kind: "clear" };
+			const claim = meta.claimedProfile;
 			pendingClaimOverlay = null;
 			setMeta("claimedProfile", null);
+			if (claim === null) return;
+			ruling = { writtenFor: claim.writtenFor, kind: "clear" };
+			setMeta("saveNote", null);
+			// Unsaved, like Adopt: the ruling is carried out by the next Save —
+			// this board's machine half replaces the file's — and Save is only
+			// on offer while there is something unsaved.
+			changes.overlay++;
+			markDirty(true);
 		},
 
 		setAxisRole(letter, role) {
@@ -1142,6 +1194,9 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		async saveToMachine(connector, label) {
 			const handle = machineStore();
 			if (handle === null) return { note: null };
+			// Before the first await: the caller captured the canvases just
+			// before calling, so a drag from here on is not in this save.
+			const layoutAt = changes.layout;
 			// Read what is on the card FIRST (#198). A failed read throws
 			// ConfigSaveRefused out of here before anything below runs: no
 			// backup row, no upload, and `dirty` left exactly as it was.
@@ -1160,7 +1215,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// The overlay minted from, the one the backup is taken of, and the
 			// one recorded as saved are the same value: this one.
 			const saving = overlay;
-			const savingAt = changes;
+			const savingAt = { overlay: changes.overlay, layout: layoutAt };
 			// Another board's file that the operator has not ruled on: make
 			// sure Adopt and Clear are on offer. The load raises this claim
 			// when it gets that far; a load stopped by unsaved work does not.
@@ -1189,7 +1244,9 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			markSaved(saving, savingAt, machineHalfWritten);
 			// The file is this board's now: the ruling has been carried out.
 			if (machineHalfWritten) ruling = null;
-			return { note: machineHalfWritten ? null : MACHINE_SETTINGS_NOT_SAVED };
+			const note = machineHalfWritten ? null : MACHINE_SETTINGS_NOT_SAVED;
+			setMeta("saveNote", note);
+			return { note };
 		},
 
 		/*

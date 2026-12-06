@@ -202,7 +202,8 @@ test("after that Save, the next clean load on this board still holds the file fo
 		const first = boot("A");
 		const card = sdCard(otherBoardsFile());
 		await first.store.loadFromMachine(card.conn);
-		first.store.setAxisRole("C", "Coupler");
+		// Personal edits only: a machine edit would be kept back, stay unsaved,
+		// and make the next load a dirty one (its own test, below).
 		first.store.setThermalColors({ hot: "#ff0000" });
 		await first.store.saveToMachine(card.conn);
 		assert.equal(first.store.dirty, false, "fixture: the next load is a clean one");
@@ -212,7 +213,6 @@ test("after that Save, the next clean load on this board still holds the file fo
 		await store.loadFromMachine(card.conn);
 		assert.notEqual(store.meta.claimedProfile, null, "still claimed");
 		assert.equal(store.config.axisRoles.U, undefined, "the other board's machine half is NOT in effect");
-		assert.equal(store.config.axisRoles.C, "Coupler", "this board's own machine setting is, from its local store");
 		assert.equal(store.config.thermalColors.hot, "#ff0000", "the personal half travelled");
 		assert.equal(card.file().machineId, "b.OTHER");
 		dispose();
@@ -1008,6 +1008,118 @@ test("the damaged-file refusal says what to do about it", async () => {
 			store.saveToMachine(card.conn),
 			(err: Error) => /not saved/.test(err.message) && err.message.includes(CONFIG_FILE) && /System/.test(err.message),
 		);
+		dispose();
+	});
+});
+
+// --- final review round ---------------------------------------------------------
+
+test("a machine edit kept back from another board's file stays unsaved, and after Clear the same Save button writes it", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile());
+		await store.loadFromMachine(card.conn);
+		store.setAxisRole("C", "Coupler");
+		const note = (): string | null => store.meta.saveNote;
+
+		await store.saveToMachine(card.conn);
+		assert.equal(card.file().overlay.axisRoles.C, undefined, "fixture: the machine edit is not on the card");
+		assert.equal(store.dirty, true, "so it is not saved");
+		assert.match(note() ?? "", /Adopt or Clear/, "and the store says why, for any Save card that mounts later");
+
+		store.clearClaimedProfile();
+		assert.equal(store.dirty, true, "Save is available with no further edit");
+		assert.equal(note(), null, "the instruction has been followed");
+		await store.saveToMachine(card.conn);
+
+		assert.equal(card.file().machineId, "b.A");
+		assert.deepEqual(card.file().overlay.axisRoles, { C: "Coupler" });
+		assert.equal(store.dirty, false);
+		dispose();
+	});
+});
+
+test("a clean browser that presses Clear on another board's file has something to save", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile());
+		await store.loadFromMachine(card.conn);
+		assert.equal(store.dirty, false, "fixture: clean");
+
+		store.clearClaimedProfile();
+		assert.equal(store.dirty, true);
+		await store.saveToMachine(card.conn);
+
+		assert.equal(card.file().machineId, "b.A");
+		assert.equal(card.file().overlay.axisRoles, undefined, "the other board's machine half is replaced by this board's");
+		assert.equal(store.dirty, false);
+		dispose();
+	});
+});
+
+test("Clear with nothing claimed changes nothing", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile("b.A"));
+		await store.loadFromMachine(card.conn);
+		store.clearClaimedProfile();
+		assert.equal(store.dirty, false);
+		dispose();
+	});
+});
+
+test("only personal edits kept back nothing: that Save is clean, and the note is still in the store", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(otherBoardsFile());
+		await store.loadFromMachine(card.conn);
+		store.setThermalColors({ hot: "#ff0000" });
+		const note = (): string | null => store.meta.saveNote;
+
+		await store.saveToMachine(card.conn);
+
+		assert.equal(store.dirty, false, "every edit this browser made is on the card");
+		assert.match(note() ?? "", /another board/);
+		dispose();
+	});
+});
+
+test("a card dragged while the card is being read is still unsaved afterwards", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		store.setAxisRole("C", "Coupler");
+		const download = card.conn.download.bind(card.conn);
+		(card.conn as { download: Connector["download"] }).download = async path => {
+			// The layout was captured before the save began: this drag is not in it.
+			store.markLayoutDirty();
+			return download(path);
+		};
+
+		await store.saveToMachine(card.conn);
+
+		assert.equal(store.dirty, true);
+		dispose();
+	});
+});
+
+test("a setting changed while the card is being read is in the save, and is saved", async () => {
+	await inBrowser(async () => {
+		const { store, dispose } = boot("A");
+		const card = sdCard(null);
+		store.setAxisRole("C", "Coupler");
+		const download = card.conn.download.bind(card.conn);
+		let once = (): void => store.setAxisRole("U", "typed during the read");
+		(card.conn as { download: Connector["download"] }).download = async path => {
+			once();
+			once = () => undefined;
+			return download(path);
+		};
+
+		await store.saveToMachine(card.conn);
+
+		assert.equal(card.file().overlay.axisRoles.U, "typed during the read");
+		assert.equal(store.dirty, false);
 		dispose();
 	});
 });
