@@ -862,6 +862,8 @@ export function ConfigSaveBody() {
 		captureScreenGeometry(app.config, machineStoreFor(app.machineId()));
 		// A blank name is not an error — snapshot() falls back to "saved", so
 		// the prompt can never block a save.
+		// What a save that DID write has to say is store state
+		// (meta.saveNote), so it outlives this card being unmounted.
 		void app.config.saveToMachine(app.connector, label()).catch((err: unknown) => {
 			setSaveError(err instanceof Error ? err.message : String(err));
 		});
@@ -902,6 +904,9 @@ export function ConfigSaveBody() {
 				}
 			>
 				{msg => <span class="hint unsaved">Save failed: {msg()}</span>}
+			</Show>
+			<Show when={app.config.meta.saveNote}>
+				{note => <span class="hint unsaved">{note()}</span>}
 			</Show>
 			<Show
 				when={armed()}

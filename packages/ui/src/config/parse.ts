@@ -392,6 +392,32 @@ function migrateOverlayColumns(raw: unknown): unknown {
  * would lose every saved layout, rename and pin on the next boot.
  */
 export function parseOverlayPayload(text: string): ConfigOverlay | null {
+	return readOverlayPayload(text)?.known ?? null;
+}
+
+/** An envelope read two ways at once: what this build understands, and what is there. */
+export interface OverlayPayload {
+	/** The overlay through the parse boundary: known keys, valid values, nothing else. */
+	readonly known: ConfigOverlay;
+	/**
+	 * The same overlay AS WRITTEN, brought forward to the current version's
+	 * shape and otherwise untouched — keys this build does not know included.
+	 * Untrusted: walk it with safeEntries, and never use a value from it as
+	 * config. It exists so a writer can put back what it did not understand
+	 * (config/saveDocument.ts).
+	 */
+	readonly raw: Record<string, unknown>;
+	/** The whole envelope as written: version, stamp, and anything beside them. */
+	readonly envelope: Record<string, unknown>;
+	readonly version: number;
+}
+
+/**
+ * The ONE reader of the envelope. `known` and `raw` come out of the same
+ * parse and the same version migration, so they cannot describe two
+ * different files. Null on the same terms as parseOverlayPayload.
+ */
+export function readOverlayPayload(text: string): OverlayPayload | null {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -399,12 +425,15 @@ export function parseOverlayPayload(text: string): ConfigOverlay | null {
 		return null;
 	}
 	if (!isPlainObject(parsed) || !isPlainObject(parsed.overlay)) return null;
-	if (parsed.version === CONFIG_VERSION) return parseOverlay(parsed.overlay);
+	const version = parsed.version;
+	let raw: unknown;
 	// v2 → v3 is not a shape change to the overlay itself (config/types.ts
 	// CONFIG_VERSION) — it is a change to WHERE the halves live, which is a
 	// storage-layout concern handled in config/migrateStorage.ts, not here.
-	if (parsed.version === 2) return parseOverlay(parsed.overlay);
-	if (parsed.version === 1) return parseOverlay(migrateOverlayColumns(parsed.overlay));
+	if (version === CONFIG_VERSION || version === 2) raw = parsed.overlay;
+	else if (version === 1) raw = migrateOverlayColumns(parsed.overlay);
 	// Foreign or from a future build: defaults, never a guess.
-	return null;
+	else return null;
+	if (!isPlainObject(raw)) return null;
+	return { known: parseOverlay(raw), raw, envelope: parsed, version };
 }

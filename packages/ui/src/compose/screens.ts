@@ -15,11 +15,12 @@
  * stable ids) join this list in phase A7b.
  */
 import { mergeComposition, parseComposition, parseTombstones, slotsOf, toSlotRect, type Composition, type CustomCardId } from "./composition.ts";
-import { layoutBasis, readCanvasOrientation, readCanvasState, restampCanvas, writeCanvasState, type CanvasState } from "../shell/panelCanvas.ts";
+import { layoutBasis, readCanvasBasis, readCanvasOrientation, readCanvasState, restampCanvas, writeCanvasState, type CanvasState } from "../shell/panelCanvas.ts";
 import type { OrientationState } from "../shell/panelOrientation.ts";
 import { LAB_ROUTE } from "../shell/router.ts";
 import { isUserScreenId, type SlotRect, type UiConfig, type UserScreenId } from "../config/types.ts";
 import type { MachineStore } from "../config/machineStore.ts";
+import { jsonEqual } from "../util/jsonMerge.ts";
 
 export interface ScreenDef {
 	/** Display name — a LABEL, never an identity (I10: renames can't orphan). */
@@ -429,6 +430,12 @@ export interface LayoutStore {
 	replaceAllScreenCards: (id: string, cards: Record<string, SlotRect>) => void;
 }
 
+/** What Save's capture needs on top of that. */
+export interface CaptureStore extends LayoutStore {
+	/** See ConfigStore.layoutChangedHere. */
+	layoutChangedHere: (screenId: string) => boolean;
+}
+
 /**
  * Replace a screen's layout WHOLESALE — the sole route for "this layout is
  * gone, here is a different one" (import today; presets or a restore
@@ -487,22 +494,84 @@ export function orientationsOf(rects: Record<string, SlotRect>): OrientationStat
  * a guess at whose layout is on screen. Same precedent as config/store.ts's
  * machine-half writes: identity unknown means skip, never adopt whatever
  * happens to be lying around.
+ *
+ * @invariant save-captures-only-moved-cards
+ * @rung 6  choke-point — this is the only function that copies canvas geometry
+ *          into the overlay at Save, and it writes a card's rect only when it
+ *          differs from the rect the merged composition already gives that
+ *          card (its saved rect, else its coded spot). Not rung 7: the store's
+ *          `replaceAllScreenCards` still takes a bare record, so a new caller
+ *          could write resolved rects again — the same debt
+ *          screen-layout-two-tier already files against that method
+ * @why Save applies this browser's edits to the file on the card (#198), and
+ *      an edit is "differs from the save base". A rect copied from the canvas
+ *      that no gesture produced differed from a base that had no rect, so a
+ *      browser that moved nothing reverted a card another browser had moved
+ * @limit a canvas that is stale AND on a screen whose layout this browser has
+ *        also changed since (without opening it, which would have dropped the
+ *        canvas) is still captured: the two causes of a changed basis are not
+ *        told apart per card
+ * @limit value equality only (Gabe, 2026-12-06). A card pushed aside by a
+ *        neighbour's drag differs from its resolved rect and IS written; and a
+ *        saved card dragged back to its coded spot is written at that spot,
+ *        not un-saved. Both finer points stay on #146
  */
-export function captureScreenGeometry(store: LayoutStore, machineStore: MachineStore | null): void {
+export function captureScreenGeometry(store: CaptureStore, machineStore: MachineStore | null): void {
 	if (machineStore === null) return;
 	for (const entry of screenList(store.config)) {
 		const stored = readCanvasState(machineStore, entry.id);
 		if (stored === null) continue; // nothing local — the overlay copy stands
+		// A canvas reconciled against a layout that is no longer the saved one
+		// is STALE when the saved one changed under it — another browser saved,
+		// this one reloaded and has not opened the screen since. Its rects are
+		// that older layout, not moves: capturing them would write them over
+		// the newer one. It is left exactly as it is, basis included, for the
+		// next mount to drop (createPanelCanvas — the same test, the same
+		// "nothing saved means nothing to be stale against").
+		//
+		// But the saved layout also changes when THIS browser adds or removes
+		// a card, and a drag made before that is still an unsaved drag. So the
+		// canvas is stale only when the overlay's layout for the screen is the
+		// card's — then this browser cannot be what changed it.
+		const savedNow = savedScreenLayout(store.config, entry.id);
+		if (
+			savedNow !== null
+			&& readCanvasBasis(machineStore, entry.id) !== layoutBasis(savedNow)
+			&& !store.layoutChangedHere(entry.id)
+		) continue;
 		const orientations = readCanvasOrientation(machineStore, entry.id);
+		// What the overlay holds for this screen today, tombstones included.
+		const saved: Readonly<Record<string, SlotRect | null>> | undefined = isUserScreenId(entry.id)
+			? store.config.screens.custom[entry.id]?.cards
+			: store.config.screens.layouts[entry.id];
 		const cards: Record<string, SlotRect> = {};
+		let moved = false;
 		for (const [id, slot] of slotsOf(entry.def.composition)) {
 			const orientation = orientations[id] ?? slot.orientation;
-			cards[id] = toSlotRect({
+			const onCanvas = toSlotRect({
 				...(stored[id] ?? slot),
 				...(orientation === undefined ? {} : { orientation }),
 			});
+			// `slot` is where the app puts this card anyway: its saved rect if
+			// the overlay holds one, else its coded spot. Both sides of the
+			// comparison are the same projection of a slot.
+			const resolved = toSlotRect(slot);
+			if (!jsonEqual(onCanvas, resolved)) {
+				cards[id] = onCanvas;
+				moved = true;
+			} else if (saved?.[id] != null) {
+				// Not moved, and the overlay already holds it: it stays as it is.
+				// Leaving it out would read as a removal.
+				cards[id] = resolved;
+			}
+			// Not moved and not in the overlay: nothing is written. Writing it
+			// is how a browser that moved nothing overwrote another's layout.
 		}
-		store.replaceAllScreenCards(entry.id, cards);
+		// A placement the overlay holds for a card this screen no longer shows
+		// (its definition was deleted) leaves with this write, as it always has.
+		const orphaned = saved !== undefined
+			&& Object.entries(saved).some(([id, rect]) => rect !== null && !Object.hasOwn(cards, id));
+		if (moved || orphaned) store.replaceAllScreenCards(entry.id, cards);
 		// A Save reconciles the two stores, so it says so. Without this the
 		// canvas still names the layout it was BUILT from, the next mount reads
 		// that as a stale browser, and the operator is told a layout was

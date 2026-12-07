@@ -14,10 +14,16 @@ import {
 	type SlotRect, type ThermalColors, type UiConfig, type UserScreenId,
 } from "./types.ts";
 import type { MachineStore } from "./machineStore.ts";
+import { jsonEqual } from "../util/jsonMerge.ts";
+import { machineKeySegment } from "./machineId.ts";
 import {
 	migrateLegacySnapshots, migratePersonCacheToV3, overlaySectionNames, readAndClearLegacyPersonCache,
-	readStampedMachineOverlay, stampMachineOverlay,
+	readStampedMachineOverlay,
 } from "./migrateStorage.ts";
+import {
+	ConfigSaveRefused, MACHINE_SETTINGS_NOT_SAVED, mintConfigDocument, otherBoardsFile, readBackConfigFile, rulingOn,
+	uploadConfigDocument, type OtherBoardRuling, type OtherBoardsFile,
+} from "./saveDocument.ts";
 
 /**
  * What a caller may change about the shaping section. `envelope` is declared
@@ -43,6 +49,15 @@ export interface ShapingPatch {
  * declaring its own, so a shape change here is a compile error there too,
  * not merely a review risk.
  */
+/** What a save that wrote the file has to tell the operator. */
+export interface SaveResult {
+	/**
+	 * `null` — everything was saved. Otherwise one line: the file on the card
+	 * belongs to another board, so only the personal settings were saved.
+	 */
+	readonly note: string | null;
+}
+
 export interface ClaimedProfile {
 	readonly writtenFor: string | null;
 	readonly sections: readonly string[];
@@ -69,11 +84,21 @@ export interface ConfigStore {
 	 * like `claimedProfile`, it is a fact about what just happened in THIS
 	 * session, not this browser's history.
 	 */
-	readonly meta: { readonly claimedProfile: ClaimedProfile | null; readonly revertNotice: string | null };
+	readonly meta: {
+		readonly claimedProfile: ClaimedProfile | null;
+		readonly revertNotice: string | null;
+		/**
+		 * What the last save that wrote the file has to tell the operator —
+		 * `SaveResult.note`, kept here so a Save card mounted later still
+		 * shows it. `null` once it no longer applies: the operator ruled on
+		 * the file, a later save wrote everything, or the machine changed.
+		 */
+		readonly saveNote: string | null;
+	};
 	/**
 	 * Apply a claimed profile's machine half and clear the claim. A no-op when
 	 * nothing is claimed. The ONLY place the private pending overlay (set by
-	 * loadFromMachine) is read back out — see ClaimedProfile's doc comment.
+	 * loadFromMachine, or by a Save that finds such a file) is read back out — see ClaimedProfile's doc comment.
 	 */
 	adoptClaimedProfile(): void;
 	/** Discard a claimed profile without applying it. A no-op when nothing is
@@ -91,6 +116,12 @@ export interface ConfigStore {
 	 * unsaved change; this says so.
 	 */
 	markLayoutDirty(): void;
+	/**
+	 * Has THIS browser changed which cards a screen holds, or where the
+	 * overlay puts them, since that layout was last taken from or written to
+	 * the card? False means the overlay's layout for the screen is the card's.
+	 */
+	layoutChangedHere(screenId: string): boolean;
 	readonly snapshots: readonly ConfigSnapshot[];
 	/**
 	 * Machine sections the v2 → v3 migration found in the legacy
@@ -293,7 +324,7 @@ export interface ConfigStore {
 	 * say what a revert would restore rather than ten rows of "saved". It is
 	 * local-only: the uploaded payload is byte-identical with or without it.
 	 */
-	saveToMachine(connector: Connector, label?: string): Promise<void>;
+	saveToMachine(connector: Connector, label?: string): Promise<SaveResult>;
 	/** Load the overlay: SD card first, local cache as fallback. */
 	loadFromMachine(connector: Connector): Promise<void>;
 }
@@ -329,10 +360,26 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	// the strength of incidental boot ordering.
 	const cached = loadPersonCache();
 	let overlay: ConfigOverlay = joinOverlay({}, cached?.person ?? {});
+	/**
+	 * Counts every change to what Save would write. Two counters, because a
+	 * save takes its copy of the two kinds at two moments:
+	 *
+	 *  - `changes.overlay` — each `commit`. The save copies the overlay AFTER
+	 *    it has read the card, so an edit made during that read is in it;
+	 *  - `changes.layout` — each reported layout edit (geometry, which lives
+	 *    in the canvas store and changes no overlay key). The caller captured
+	 *    the canvases BEFORE the save began, so a drag made at any point after
+	 *    the save was entered is not in it.
+	 *
+	 * A save notes each count at the moment its copy was taken and compares
+	 * after the upload. Plain numbers, deliberately: comparing `overlay` by
+	 * identity would miss the layout edits entirely.
+	 */
+	const changes = { overlay: 0, layout: 0 };
 	const [config, setConfig] = createStore<UiConfig>(effective(overlay));
 	const [meta, setMeta] = createStore<{
 		dirty: boolean; snapshots: ConfigSnapshot[]; droppedMachineSections: readonly string[];
-		claimedProfile: ClaimedProfile | null; revertNotice: string | null;
+		claimedProfile: ClaimedProfile | null; revertNotice: string | null; saveNote: string | null;
 		lastSaved: { readonly id: string; readonly label: string } | null;
 	}>({
 		dirty: cached?.dirty ?? false,
@@ -346,6 +393,8 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		// Same reasoning as claimedProfile: a fact about this session's own
 		// most recent revert, not this browser's history.
 		revertNotice: null,
+		// A fact about a save made in this session.
+		saveNote: null,
 		// And the same again: what a PREVIOUS browser session saved is not
 		// something to announce on boot. Deliberately not in the person cache.
 		lastSaved: null,
@@ -403,6 +452,55 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	let pendingClaimOverlay: DeepPartial<MachineConfig> | null = null;
 
 	/**
+	 * The operator's Adopt or Clear of another board's file, in this session.
+	 * Save reads it (config/saveDocument.ts mintConfigDocument); without one, a
+	 * Save leaves that file's machine half and stamp alone. Set only by
+	 * `adoptClaimedProfile` and `clearClaimedProfile`, and dropped wherever a
+	 * claim is raised or dropped: a ruling answers one claim.
+	 */
+	let ruling: OtherBoardRuling | null = null;
+
+	/** Another board's file is on the card: hold its machine half for Adopt or
+	 *  Clear. The one place a claim is raised — by the load, and by a Save that
+	 *  finds such a file the load never showed. */
+	const raiseClaim = (file: OtherBoardsFile): void => {
+		pendingClaimOverlay = file.machine;
+		ruling = null;
+		setMeta("claimedProfile", { writtenFor: file.writtenFor, sections: overlaySectionNames(file.machine) });
+	};
+
+	/**
+	 * Each half of the overlay AS IT WAS when this browser last took that half
+	 * from a config file, or wrote it to one.
+	 *
+	 * @invariant save-base-tracks-what-the-card-gave-or-got
+	 * @rung 6  choke-point — the base is assigned in three places, all in this
+	 *          closure: `commit` (a half taken from a file — its `fromCard`
+	 *          argument is REQUIRED, so every writer of `overlay` has to say
+	 *          which halves came off a card), `hydrateMachine` (the machine
+	 *          half and its base change machine together, read from one
+	 *          record), and `markSaved` (a half written to the card). Each is
+	 *          persisted in the same record, in the same write, as the half it
+	 *          describes — the person base beside the person overlay, the
+	 *          machine base beside the machine overlay — so a reload cannot
+	 *          restore one without the other. Not rung 7: nothing but this
+	 *          comment stops a fourth assignment inside the closure
+	 * @why "the overlay minus its base" is what this browser CHANGED, and that
+	 *      is the only thing a Save may apply to the file (#198). Without a
+	 *      base, a key missing from memory cannot be told apart: removed here
+	 *      on purpose (a reset, a deleted card), or never loaded (the dirty
+	 *      guard, a claimed profile). The first must leave the file; the
+	 *      second must stay in it
+	 * @note a browser with no base on record — every browser at its first
+	 *       boot after this shipped — reads as "nothing ever synchronised": no
+	 *       removal is inferred, so nothing on the card can be dropped. A
+	 *       removal made BEFORE that boot and not yet saved is the one edit
+	 *       this cannot see.
+	 */
+	let baseMachine: DeepPartial<MachineConfig> = {};
+	let basePerson: DeepPartial<PersonConfig> = cached?.base ?? {};
+
+	/**
 	 * @invariant whole-cache-write
 	 * @rung 6  choke-point — the single call to persistCache splits ONE
 	 *          `overlay`/`meta` snapshot into its two halves rather than
@@ -435,10 +533,10 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		// to the writer is what destroyed other instances' backups (#120 A).
 		// A caller that has genuinely NEW entries contributes those and only
 		// those; everything already on disk is preserved by writePersonCache.
-		writePersonCache(person, meta.dirty, contribute);
+		writePersonCache(person, basePerson, meta.dirty, contribute);
 		// Skipped ENTIRELY — not written as `{}` — when no machine is
 		// identified. See writeMachineOverlay's own invariant.
-		writeMachineOverlay(machineStore(), machine);
+		writeMachineOverlay(machineStore(), machine, baseMachine);
 	};
 
 	/**
@@ -466,9 +564,21 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 * load from the card marks it saved; a machine-identity hydration (below)
 	 * passes the CURRENT flag through unchanged, since re-deriving from a
 	 * newly-known (or newly-lost) machine handle is not itself an edit.
+	 *
+	 * `fromCard` names the halves of `next` that were just taken from a config
+	 * file — those, and only those, become the new save base (see
+	 * save-base-tracks-what-the-card-gave-or-got above). Required, with no
+	 * default: an edit says "neither", and a writer that forgets to say is a
+	 * compile error rather than a base that silently went stale.
 	 */
-	const commit = (next: ConfigOverlay, dirty: boolean): void => {
+	const commit = (next: ConfigOverlay, dirty: boolean, fromCard: "neither" | "machine" | "person" | "both"): void => {
 		overlay = next;
+		changes.overlay++;
+		if (fromCard !== "neither") {
+			const taken = structuredClone(splitOverlay(next));
+			if (fromCard !== "person") baseMachine = taken.machine;
+			if (fromCard !== "machine") basePerson = taken.person;
+		}
 		setConfig(reconcile(effective(overlay)));
 		setMeta("dirty", dirty);
 		// Cache on EVERY change, with its flag. This is the one path every edit
@@ -522,12 +632,18 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 	 *      rather than around it
 	 */
 	const hydrateMachine = (handle: MachineStore | null): void => {
-		const machine = readMachineOverlay(handle);
+		// The machine half and ITS base arrive together, from one record:
+		// a base left over from the previous machine would turn every key
+		// that machine had into "removed here" on the next Save to this one.
+		const { machine, base } = readMachineRecord(handle);
+		baseMachine = base;
 		const { person } = splitOverlay(overlay);
-		commit(joinOverlay(machine, person), meta.dirty);
+		commit(joinOverlay(machine, person), meta.dirty, "neither");
 		pendingClaimOverlay = null;
+		ruling = null;
 		setMeta("claimedProfile", null);
 		setMeta("revertNotice", null);
+		setMeta("saveNote", null);
 	};
 
 	/**
@@ -573,10 +689,77 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		persistCache();
 	};
 
+	/**
+	 * `saved` — the overlay a document was just minted from — is on the card.
+	 * It becomes the save base for both halves, and the work is no longer
+	 * unsaved. `saved`, not `overlay`: an edit made while the upload was in
+	 * flight is not on the card, and must still read as an edit next time.
+	 */
+	const markSaved = (saved: ConfigOverlay, savedAt: { readonly overlay: number; readonly layout: number }, machineHalfWritten: boolean): void => {
+		const written = structuredClone(splitOverlay(saved));
+		// A machine half that was not written is not on the card: its base
+		// stays what it was.
+		if (machineHalfWritten) baseMachine = written.machine;
+		basePerson = written.person;
+		// ...and if this browser's machine half differs from that base, there
+		// is machine work that is still not on the card. Compared as the one
+		// reader sees both.
+		const machineHeldBack = !machineHalfWritten && !jsonEqual(
+			parseOverlay(joinOverlay(written.machine, {})), parseOverlay(joinOverlay(baseMachine, {})),
+		);
+		// Clean only if nothing has changed since the save took its copies and
+		// nothing was held back. Otherwise the flag stays up: showing unsaved
+		// work as saved is how it gets lost — the next clean load takes the
+		// card's copy over it, and Save is not on offer while clean.
+		markDirty(changes.overlay !== savedAt.overlay || changes.layout !== savedAt.layout || machineHeldBack);
+	};
+
 	const apply = (mutate: (draft: ConfigOverlay) => void): void => {
 		const next = structuredClone(overlay);
 		mutate(next);
-		commit(prune(next) ?? {}, true);
+		commit(prune(next) ?? {}, true, "neither");
+	};
+
+	/**
+	 * The body of `store.snapshot` (see sole-snapshot-producer on it): a backup
+	 * of `of`. Two callers, both in this closure — `snapshot`, of the live
+	 * overlay, and saveToMachine, of the exact overlay it uploaded, which by
+	 * the time the upload returns may no longer be the live one.
+	 */
+	const takeSnapshot = (label: string, of: ConfigOverlay): void => {
+		// The sole place a snapshot is created, so the label rule lives here
+		// and nowhere else: trim, fall back when blank, cap the length. A
+		// future caller inherits the guarantee without having to know it
+		// exists — see MAX_LABEL_LEN.
+		const clean = label.trim().slice(0, MAX_LABEL_LEN) || DEFAULT_SNAPSHOT_LABEL;
+		// Split exactly like the live overlay (Ruling 17, types.ts splitOverlay)
+		// — the person half is all that ever reaches meta.snapshots, which is
+		// and so all that this function ever CONTRIBUTES to the
+		// origin-global cache below.
+		const { machine, person } = splitOverlay(of);
+		const id = mintSnapshotId();
+		const taken: ConfigSnapshot = { id, takenAt: Date.now(), label: clean, overlay: structuredClone(person) };
+		setMeta("snapshots", snapshots => [...snapshots, taken].slice(-MAX_SNAPSHOTS));
+		// Recorded HERE, in the sole snapshot producer, and from `taken` —
+		// so the name the operator is shown is the name that went into the
+		// list, trimming and blank-fallback included. Reporting the raw
+		// argument would name a row that does not exist.
+		setMeta("lastSaved", { id, label: clean });
+		// The machine half goes behind whichever machine is CURRENTLY
+		// connected, in that machine's own store — never here, and never
+		// under `id` alone without one. No machine identified means nothing
+		// to attribute it to, so nothing is written: exactly writeMachineOverlay's
+		// own null-skip, applied to snapshots instead of the live overlay.
+		const handle = machineStore();
+		if (handle !== null) {
+			const existing = parseMachineSnapshots(handle.get("snapshots"));
+			writeMachineSnapshots(handle, [...existing, { id, overlay: structuredClone(machine) }].slice(-MAX_SNAPSHOTS));
+		}
+		// Persist the new backup immediately — the whole point is that it
+		// outlives the session that took it. `taken` is the ONE entry this
+		// call contributes; everything else in the stored history belongs
+		// to whoever wrote it and is preserved by writePersonCache's merge.
+		persistCache([taken]);
 	};
 
 	const store: ConfigStore = {
@@ -588,8 +771,18 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// geometry is read out of the canvas store when Save runs; all that
 			// is needed now is for Save to be reachable, and for a reload to
 			// know the work is unsaved.
+			changes.layout++;
 			if (meta.dirty) return;
 			markDirty(true);
+		},
+		layoutChangedHere(screenId) {
+			// Like with like: both sides through the one reader.
+			const layoutOf = (o: ConfigOverlay): unknown => {
+				const screens = parseOverlay(o).screens;
+				const cards = isUserScreenId(screenId) ? screens?.custom?.[screenId]?.cards : screens?.layouts?.[screenId];
+				return cards === undefined || Object.keys(cards).length === 0 ? null : cards;
+			};
+			return !jsonEqual(layoutOf(overlay), layoutOf(joinOverlay(baseMachine, basePerson)));
 		},
 		/**
 		 * @invariant one-snapshot-order-and-revert-does-not-use-it
@@ -631,13 +824,26 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// machine's stamp. Adopting only changes what THIS browser believes
 			// in memory (and, via commit → persistCache, this machine's own
 			// local cache) — the file is not re-stamped until the next Save.
-			commit(joinOverlay(pendingClaimOverlay, person), true);
+			// "machine": this half was just taken from the file, by an explicit
+			// act — so a key of it removed afterwards is a removal Save honours.
+			commit(joinOverlay(pendingClaimOverlay, person), true, "machine");
+			ruling = { writtenFor: meta.claimedProfile?.writtenFor ?? null, kind: "adopt" };
 			pendingClaimOverlay = null;
 			setMeta("claimedProfile", null);
+			setMeta("saveNote", null);
 		},
 		clearClaimedProfile() {
+			const claim = meta.claimedProfile;
 			pendingClaimOverlay = null;
 			setMeta("claimedProfile", null);
+			if (claim === null) return;
+			ruling = { writtenFor: claim.writtenFor, kind: "clear" };
+			setMeta("saveNote", null);
+			// Unsaved, like Adopt: the ruling is carried out by the next Save —
+			// this board's machine half replaces the file's — and Save is only
+			// on offer while there is something unsaved.
+			changes.overlay++;
+			markDirty(true);
 		},
 
 		setAxisRole(letter, role) {
@@ -859,7 +1065,8 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		 * @rung 6  choke-point — the one place a ConfigSnapshot is appended, so
 		 *          trim / default-when-blank / cap and the MAX_SNAPSHOTS eviction
 		 *          are applied to every backup that exists. revert() only READS
-		 *          the arrays; saveToMachine takes its backup by calling this
+		 *          the arrays; saveToMachine takes its backup through the same
+		 *          body (`takeSnapshot`), once its upload has succeeded
 		 * @why a blank name renders as an unlabelled row in Saved versions, and
 		 *      the operator reverts by reading those names — ten rows of "saved"
 		 *      is the state this replaced. Uncapped, one pasted paragraph makes
@@ -870,39 +1077,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		 *       elsewhere cannot be pushed at all rather than merely not being.
 		 */
 		snapshot(label) {
-			// The sole place a snapshot is created, so the label rule lives here
-			// and nowhere else: trim, fall back when blank, cap the length. A
-			// future caller inherits the guarantee without having to know it
-			// exists — see MAX_LABEL_LEN.
-			const clean = label.trim().slice(0, MAX_LABEL_LEN) || DEFAULT_SNAPSHOT_LABEL;
-			// Split exactly like the live overlay (Ruling 17, types.ts splitOverlay)
-			// — the person half is all that ever reaches meta.snapshots, which is
-			// and so all that this function ever CONTRIBUTES to the
-			// origin-global cache below.
-			const { machine, person } = splitOverlay(overlay);
-			const id = mintSnapshotId();
-			const taken: ConfigSnapshot = { id, takenAt: Date.now(), label: clean, overlay: structuredClone(person) };
-			setMeta("snapshots", snapshots => [...snapshots, taken].slice(-MAX_SNAPSHOTS));
-			// Recorded HERE, in the sole snapshot producer, and from `taken` —
-			// so the name the operator is shown is the name that went into the
-			// list, trimming and blank-fallback included. Reporting the raw
-			// argument would name a row that does not exist.
-			setMeta("lastSaved", { id, label: clean });
-			// The machine half goes behind whichever machine is CURRENTLY
-			// connected, in that machine's own store — never here, and never
-			// under `id` alone without one. No machine identified means nothing
-			// to attribute it to, so nothing is written: exactly writeMachineOverlay's
-			// own null-skip, applied to snapshots instead of the live overlay.
-			const handle = machineStore();
-			if (handle !== null) {
-				const existing = parseMachineSnapshots(handle.get("snapshots"));
-				writeMachineSnapshots(handle, [...existing, { id, overlay: structuredClone(machine) }].slice(-MAX_SNAPSHOTS));
-			}
-			// Persist the new backup immediately — the whole point is that it
-			// outlives the session that took it. `taken` is the ONE entry this
-			// call contributes; everything else in the stored history belongs
-			// to whoever wrote it and is preserved by writePersonCache's merge.
-			persistCache([taken]);
+			takeSnapshot(label, overlay);
 		},
 		/*
 		 * @invariant revert-machine-half-scoped-to-current-machine
@@ -961,7 +1136,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			const person = structuredClone(unwrap(snap.overlay));
 			if (found !== undefined) {
 				setMeta("revertNotice", null);
-				commit(joinOverlay(found.overlay, person), true);
+				commit(joinOverlay(found.overlay, person), true, "neither");
 				return;
 			}
 			// Not found on THIS machine's own record — leave its machine half
@@ -969,36 +1144,47 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// say so, rather than silently restoring only half of what the
 			// operator asked for.
 			setMeta("revertNotice", `"${snap.label}": no machine record here, preferences only restored.`);
-			commit(joinOverlay(splitOverlay(overlay).machine, person), true);
+			commit(joinOverlay(splitOverlay(overlay).machine, person), true, "neither");
 		},
 
 		/*
 		 * @invariant labels-never-travel
-		 * @rung 6  choke-point plus a type with no room for it — the payload is
-		 *          assembled here and nowhere else, out of `overlay` and the
-		 *          connected machine's own id, and ConfigOverlay has no label
-		 *          field for one to be written into. Labels live in `meta`, a
-		 *          separate store the upload never reads
+		 * @rung 6  choke-point, sealed by a type — the only thing the config
+		 *          file's uploader accepts is a ConfigDocument, and its one
+		 *          producer (config/saveDocument.ts `mintConfigDocument`) builds
+		 *          it from the file read back, two overlays and the connected
+		 *          machine's id. It has no parameter a label could arrive in,
+		 *          and ConfigOverlay has no field for one. Labels live in `meta`,
+		 *          a separate store the mint is never handed. #198 built the
+		 *          branded payload this block used to carry as debt. It stays at
+		 *          6 because the route being the ONLY writer is itself held by a
+		 *          scan, not a type (config-file-has-one-upload-site)
 		 * @why a save name is about THIS browser's restore points. In the payload
 		 *      it becomes machine configuration: it rides to the SD card, comes
 		 *      back on every other browser that loads the file, and names a
 		 *      snapshot none of them took. A named save and an unnamed one must
 		 *      upload identical bytes
-		 * @debt the payload is a hand-built object literal, so a future field is
-		 *       one line away — `machineId` (Task 9) is exactly that field
-		 *       arriving. Promote by giving ConfigOverlay a single serialize
-		 *       that returns a branded ConfigPayload upload accepts, so what
-		 *       travels is decided by the overlay's own type rather than here.
 		 */
 		/*
 		 * @invariant no-unstamped-sd-write
-		 * @rung 6  choke-point — this is the ONLY function that writes CONFIG_FILE,
-		 *          and it refuses before taking a snapshot or touching the
-		 *          connector at all when no machine is identified. A file with no
-		 *          stamp is indistinguishable from one written by this exact bug,
-		 *          which is what readStampedMachineOverlay treats a missing stamp
-		 *          as (claimed, never adopted) — refusing here is cheaper than
-		 *          relying on that fallback to catch it later
+		 * @rung 6  choke-point, sealed by a type — this is the ONLY function that
+		 *          writes CONFIG_FILE, through config/saveDocument.ts's one
+		 *          uploader, which accepts only a ConfigDocument; and
+		 *          mintConfigDocument, the sole producer of one, takes an
+		 *          IdentifiedMachine and stamps the document with it. A document
+		 *          without a stamp cannot be built, so it cannot be uploaded
+		 *          through this route (#198). The stamp is this machine's, or
+		 *          — for another board's file the operator has not ruled on,
+		 *          whose machine half the document carries unchanged — that
+		 *          file's own; a file with no stamp to keep is refused
+		 *          (save-never-claims-another-boards-machine-half). It stays at 6 because "the only
+		 *          function" is held by a scan, not a type
+		 *          (config-file-has-one-upload-site). This function still
+		 *          refuses first — before touching the connector at all — when
+		 *          no machine is identified. A file with no stamp is
+		 *          indistinguishable from one written by this exact bug, which
+		 *          is what readStampedMachineOverlay treats a missing stamp as
+		 *          (claimed, never adopted)
 		 * @why identity resolves about one poll after boot (machineSession.ts). A
 		 *      save attempted in that window must not put an unattributable file
 		 *      on the card — the next machine to read it (even THIS one, on a
@@ -1007,20 +1193,60 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 		 */
 		async saveToMachine(connector, label) {
 			const handle = machineStore();
-			if (handle === null) return;
-			// The snapshot is taken from the overlay BEING saved, so the name
-			// describes exactly the state that went to the card. The label is
-			// local-only — it never reaches the payload below, so a named save
-			// and an unnamed one upload identical bytes.
-			store.snapshot(label ?? "");
-			// stampMachineOverlay is the sole producer of a machine id string in
-			// this format (config/migrateStorage.ts) — reached for here even
-			// though only `.machineId` is used, so the SD file's stamp and the
-			// browser's own per-machine cache stamp can never drift apart.
-			const { machineId } = stampMachineOverlay(splitOverlay(overlay).machine, handle.id);
-			const payload = JSON.stringify({ version: CONFIG_VERSION, machineId, overlay }, null, "\t");
-			await connector.upload(CONFIG_FILE, payload);
-			markDirty(false);
+			if (handle === null) return { note: null };
+			// Before the first await: the caller captured the canvases just
+			// before calling, so a drag from here on is not in this save.
+			const layoutAt = changes.layout;
+			// Read what is on the card FIRST (#198). A failed read throws
+			// ConfigSaveRefused out of here before anything below runs: no
+			// backup row, no upload, and `dirty` left exactly as it was.
+			const readBack = await readBackConfigFile(connector);
+			// Identity can re-resolve during an await (hydrateMachine). The
+			// machine half and the base now in memory would then be another
+			// machine's. Compared by key, not by object: the same machine
+			// re-resolved is still the same machine.
+			const stillThisMachine = (): boolean => {
+				const now = machineStore();
+				return now !== null && machineKeySegment(now.id) === machineKeySegment(handle.id);
+			};
+			if (!stillThisMachine()) {
+				throw new ConfigSaveRefused("The connected machine changed during the save — not saved, try again.");
+			}
+			// The overlay minted from, the one the backup is taken of, and the
+			// one recorded as saved are the same value: this one.
+			const saving = overlay;
+			const savingAt = { overlay: changes.overlay, layout: layoutAt };
+			// Another board's file that the operator has not ruled on: make
+			// sure Adopt and Clear are on offer. The load raises this claim
+			// when it gets that far; a load stopped by unsaved work does not.
+			const other = otherBoardsFile(readBack, handle.id);
+			if (other !== null && rulingOn(other, ruling) === null && pendingClaimOverlay === null) raiseClaim(other);
+			const document = mintConfigDocument(readBack, {
+				local: saving,
+				base: { machine: baseMachine, person: basePerson },
+				machine: handle.id,
+				ruling,
+			});
+			await uploadConfigDocument(connector, document);
+			// The file is written. But if the machine changed during the upload,
+			// the base in memory is now the NEW machine's and `saving` is not
+			// what its card holds — recording it would make that machine's next
+			// Save read every key of this one as a removal. Leave the new
+			// machine's state alone; it stays unsaved, which is true of it.
+			if (!stillThisMachine()) return { note: null };
+			// The backup is taken only now, of the overlay that went to the
+			// card: a save that failed leaves no row and no "Saved as", and the
+			// name describes exactly the state that was written. The label is
+			// local-only — it never reached the document, so a named save and
+			// an unnamed one upload identical bytes.
+			takeSnapshot(label ?? "", saving);
+			const machineHalfWritten = document.machineHalfKeptFor === null;
+			markSaved(saving, savingAt, machineHalfWritten);
+			// The file is this board's now: the ruling has been carried out.
+			if (machineHalfWritten) ruling = null;
+			const note = machineHalfWritten ? null : MACHINE_SETTINGS_NOT_SAVED;
+			setMeta("saveNote", note);
+			return { note };
 		},
 
 		/*
@@ -1071,6 +1297,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 
 			const noClaim = (): void => {
 				pendingClaimOverlay = null;
+				ruling = null;
 				setMeta("claimedProfile", null);
 			};
 
@@ -1080,7 +1307,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 				// (cache-seeded) overlay and mark clean, exactly as before Task 9.
 				// Dirty: leave the overlay AND the flag exactly as they are.
 				noClaim();
-				if (!wasDirty) commit(overlay, false);
+				if (!wasDirty) commit(overlay, false, "neither");
 				return;
 			}
 
@@ -1088,7 +1315,7 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			if (loaded === null) {
 				// Corrupt or foreign-versioned — same fallback as no file at all.
 				noClaim();
-				if (!wasDirty) commit(overlay, false);
+				if (!wasDirty) commit(overlay, false, "neither");
 				return;
 			}
 
@@ -1125,7 +1352,9 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 				// exactly as it was before this task, rather than held back with
 				// nothing to eventually reconcile it against.
 				noClaim();
-				commit(loaded, false);
+				// "person" only: with no machine identified there is no machine
+				// whose card the machine half could be a base FOR.
+				commit(loaded, false, "person");
 				return;
 			}
 
@@ -1193,6 +1422,10 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 			// machine-half bypass never implies the person half is safe to
 			// overwrite too.
 			const person = wasDirty ? splitOverlay(overlay).person : filePerson;
+			// Which halves the commits below take from the file — the person
+			// half only when it was not withheld just above.
+			const withMachine = wasDirty ? "machine" : "both";
+			const withoutMachine = wasDirty ? "neither" : "person";
 
 			if (stamped.migrated) {
 				// Pre-v3: the file came off THIS board's own card over a live
@@ -1202,13 +1435,15 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 				// Routed through saveToMachine (never a second CONFIG_FILE write
 				// site — see its own no-unstamped-sd-write invariant), which also
 				// takes a labelled backup and clears `dirty`: the whole overlay,
-				// person half included, is now genuinely on the card.
+				// person half included, is now genuinely on the card. That save
+				// reads the file back like any other (#198) and finds this same
+				// pre-v3 file, which it merges with exactly what was just
+				// committed from it.
 				noClaim();
-				commit(joinOverlay(stamped.overlay, person), wasDirty);
+				commit(joinOverlay(stamped.overlay, person), wasDirty, withMachine);
 				await store.saveToMachine(connector, "migrated to v3");
 			} else if (stamped.claimed) {
-				pendingClaimOverlay = fileMachineHalf;
-				setMeta("claimedProfile", { writtenFor: stamped.writtenFor, sections: overlaySectionNames(fileMachineHalf) });
+				raiseClaim({ writtenFor: stamped.writtenFor, machine: fileMachineHalf });
 				// The machine half is left UNCHANGED — never the claimed file's
 				// bytes, never reset to empty either (that would discard this
 				// machine's own already-hydrated local truth for no reason).
@@ -1217,13 +1452,13 @@ export function createConfigStore(options: { machineStore: Accessor<MachineStore
 				// a claimed file, an unsaved PERSON edit) — `person` was just
 				// kept local in exactly that case, and the flag must say so, or
 				// a real unsaved person edit would read as already saved.
-				commit(joinOverlay(splitOverlay(overlay).machine, person), wasDirty);
+				commit(joinOverlay(splitOverlay(overlay).machine, person), wasDirty, withoutMachine);
 			} else {
 				noClaim();
 				// `wasDirty`, not a hardcoded false — see the claimed branch's
 				// comment just above; this branch is the ordinary bypass path
 				// GIT_86 Critical 1 is about.
-				commit(joinOverlay(stamped.overlay, person), wasDirty);
+				commit(joinOverlay(stamped.overlay, person), wasDirty, withMachine);
 			}
 		},
 	};
@@ -1462,16 +1697,18 @@ function migrateLegacyPersonCache(): {
  * carried and must not be clobbered by an older record.
  */
 function loadPersonCache(): {
-	person: DeepPartial<PersonConfig>; dirty: boolean; snapshots: ConfigSnapshot[]; droppedMachineSections: string[];
+	person: DeepPartial<PersonConfig>; base: DeepPartial<PersonConfig>;
+	dirty: boolean; snapshots: ConfigSnapshot[]; droppedMachineSections: string[];
 } | null {
 	if (typeof localStorage === "undefined") return null;
 
 	const legacy = migrateLegacyPersonCache();
 
 	const raw = localStorage.getItem(CONFIG_CACHE_KEY);
-	let current: { person: DeepPartial<PersonConfig>; dirty: boolean; snapshots: ConfigSnapshot[] } | null = null;
+	let current: { person: DeepPartial<PersonConfig>; base: DeepPartial<PersonConfig>; dirty: boolean; snapshots: ConfigSnapshot[] } | null = null;
 	if (raw !== null) {
 		const { person } = splitOverlay(parseCacheRecord(raw));
+		const base = splitOverlay(parseBase(raw)).person;
 		// dirty is a hint, not safety-critical — a garbled flag defaults to
 		// clean, which at worst lets SD win, never destroys unsaved work
 		// silently.
@@ -1488,7 +1725,7 @@ function loadPersonCache(): {
 		} catch {
 			// keep defaults
 		}
-		current = { person, dirty, snapshots };
+		current = { person, base, dirty, snapshots };
 	}
 
 	if (legacy === null) return current === null ? null : { ...current, droppedMachineSections: [] };
@@ -1497,8 +1734,9 @@ function loadPersonCache(): {
 		// already gone (readAndClearLegacyPersonCache removed it on read), so
 		// if this boot never reaches a save, the migrated data must already be
 		// on disk or it is lost with nothing left to retry from.
-		writePersonCache(legacy.person, legacy.dirty, legacy.snapshots);
-		return legacy;
+		// No base: a legacy record was never synchronised under this scheme.
+		writePersonCache(legacy.person, {}, legacy.dirty, legacy.snapshots);
+		return { ...legacy, base: {} };
 	}
 
 	const merged = {
@@ -1509,8 +1747,12 @@ function loadPersonCache(): {
 		// other eviction in this file.
 		snapshots: [...legacy.snapshots, ...current.snapshots].slice(-MAX_SNAPSHOTS),
 		droppedMachineSections: legacy.droppedMachineSections,
+		// The current record's base stands: what the legacy record adds on
+		// top of it then reads as this browser's own additions, never as a
+		// removal.
+		base: current.base,
 	};
-	writePersonCache(merged.person, merged.dirty, merged.snapshots);
+	writePersonCache(merged.person, merged.base, merged.dirty, merged.snapshots);
 	return merged;
 }
 
@@ -1523,14 +1765,16 @@ function loadPersonCache(): {
  *  (Safari private mode) threw out of App() and rendered nothing, where a
  *  failed write must instead mean "does not survive a reload", never a
  *  blank app. */
-function writePersonCache(person: DeepPartial<PersonConfig>, dirty: boolean, contribute: readonly ConfigSnapshot[] = []): void {
+function writePersonCache(
+	person: DeepPartial<PersonConfig>, base: DeepPartial<PersonConfig>, dirty: boolean, contribute: readonly ConfigSnapshot[] = [],
+): void {
 	if (typeof localStorage === "undefined") return;
 	try {
 		// DERIVED, never taken from the caller (technique 8): the list that
 		// goes to disk is the one already on disk plus whatever this writer
 		// brought. See mergeSnapshots / person-cache-snapshots-only-grow.
 		const snapshots = mergeSnapshots(readStoredSnapshots(), contribute);
-		localStorage.setItem(CONFIG_CACHE_KEY, JSON.stringify({ version: CONFIG_VERSION, overlay: person, dirty, snapshots }));
+		localStorage.setItem(CONFIG_CACHE_KEY, JSON.stringify({ version: CONFIG_VERSION, overlay: person, base, dirty, snapshots }));
 	} catch {
 		// Private mode / quota exceeded: this edit just won't survive a reload.
 	}
@@ -1597,9 +1841,27 @@ function mergeSnapshots(stored: readonly ConfigSnapshot[], contribute: readonly 
  * customized" — `{}` — exactly like a never-written key would; there is no
  * separate "identity unknown" state for a caller to mishandle.
  */
-function readMachineOverlay(handle: MachineStore | null): DeepPartial<MachineConfig> {
-	if (handle === null) return {};
-	return splitOverlay(parseCacheRecord(handle.get("config"))).machine;
+function readMachineRecord(handle: MachineStore | null): { machine: DeepPartial<MachineConfig>; base: DeepPartial<MachineConfig> } {
+	if (handle === null) return { machine: {}, base: {} };
+	const raw = handle.get("config");
+	return { machine: splitOverlay(parseCacheRecord(raw)).machine, base: splitOverlay(parseBase(raw)).machine };
+}
+
+/**
+ * The save base stored beside a cached overlay (the `base` field of the same
+ * record — see save-base-tracks-what-the-card-gave-or-got). Through the same
+ * parse boundary as the overlay itself. A record with none — every record
+ * written before #198 — reads as `{}`: nothing synchronised, so nothing a
+ * Save could take for a removal.
+ */
+function parseBase(raw: string | null): ConfigOverlay {
+	if (raw === null) return {};
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		return isPlainObject(parsed) ? parseOverlay(parsed.base) : {};
+	} catch {
+		return {};
+	}
 }
 
 /**
@@ -1623,7 +1885,7 @@ function readMachineOverlay(handle: MachineStore | null): DeepPartial<MachineCon
  *       `handle`'s `id` matches "the current machine" beyond what
  *       machineSession.ts already guarantees by construction.
  */
-function writeMachineOverlay(handle: MachineStore | null, machine: DeepPartial<MachineConfig>): void {
+function writeMachineOverlay(handle: MachineStore | null, machine: DeepPartial<MachineConfig>, base: DeepPartial<MachineConfig>): void {
 	if (handle === null) return;
-	handle.set("config", JSON.stringify({ version: CONFIG_VERSION, overlay: machine }));
+	handle.set("config", JSON.stringify({ version: CONFIG_VERSION, overlay: machine, base }));
 }

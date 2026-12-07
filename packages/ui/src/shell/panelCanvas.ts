@@ -2445,6 +2445,12 @@ export function readCanvasOrientation(store: MachineStore, screenId: string): Or
 	return parseOrientationState(machineCanvasKeys(store, screenId).get("orientation"));
 }
 
+/** The saved layout a screen's stored canvas was last reconciled against
+ *  ({@link layoutBasis}); `null` — no record, or one that never said. */
+export function readCanvasBasis(store: MachineStore, screenId: string): string | null {
+	return readStoredCanvasRecord(machineCanvasKeys(store, screenId).get("layout")).basis;
+}
+
 export function readCanvasState(store: MachineStore, screenId: string): CanvasState | null {
 	const parsed = parseStoredCanvas(machineCanvasKeys(store, screenId).get("layout"));
 	if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;

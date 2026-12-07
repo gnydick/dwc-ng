@@ -149,6 +149,11 @@ test("a named save labels the backup and still clears dirty", async () => {
 	const connector = new PollConnector({ baseUrl: `http://127.0.0.1:${port}`, autoPoll: false, retryDelayMs: 10 });
 	try {
 		await connector.connect();
+		// A made-up board id, so the card must be that board's: blank. The
+		// mock seeds a file stamped for the machine IT emulates, and saving
+		// over another machine's profile is refused (#198) — which is not
+		// what this test is about.
+		mock.machine.sd.delete("0:/sys/dwc-ng-config.json", false);
 		// saveToMachine now requires an identified machine to stamp the SD file
 		// for (Task 9) — the name/dirty behaviour this test pins is orthogonal
 		// to identity, so any identified machine exercises it.
@@ -173,6 +178,11 @@ test("the backup name never reaches the SD payload", async () => {
 	const connector = new PollConnector({ baseUrl: `http://127.0.0.1:${port}`, autoPoll: false, retryDelayMs: 10 });
 	try {
 		await connector.connect();
+		// A made-up board id, so the card must be that board's: blank. The
+		// mock seeds a file stamped for the machine IT emulates, and saving
+		// over another machine's profile is refused (#198) — which is not
+		// what this test is about.
+		mock.machine.sd.delete("0:/sys/dwc-ng-config.json", false);
 
 		const machine = openMachineStore({ kind: "board", uniqueId: "label-never-travels" });
 		const plain = createConfigStore({ machineStore: () => machine });
@@ -199,6 +209,11 @@ test("save/load round-trip through the machine's SD card", async () => {
 	const connector = new PollConnector({ baseUrl: `http://127.0.0.1:${port}`, autoPoll: false, retryDelayMs: 10 });
 	try {
 		await connector.connect();
+		// A made-up board id, so the card must be that board's: blank. The
+		// mock seeds a file stamped for the machine IT emulates, and saving
+		// over another machine's profile is refused (#198) — which is not
+		// what this test is about.
+		mock.machine.sd.delete("0:/sys/dwc-ng-config.json", false);
 
 		// A round-trip proves the SAME machine's SD file coming back to it — see
 		// config-claimed.test.ts for the cross-machine ("claimed") case Task 9
@@ -300,6 +315,11 @@ test("loadFromMachine does NOT overwrite unsaved local edits", async () => {
 	const connector = new PollConnector({ baseUrl: `http://127.0.0.1:${port}`, autoPoll: false, retryDelayMs: 10 });
 	try {
 		await connector.connect();
+		// A made-up board id, so the card must be that board's: blank. The
+		// mock seeds a file stamped for the machine IT emulates, and saving
+		// over another machine's profile is refused (#198) — which is not
+		// what this test is about.
+		mock.machine.sd.delete("0:/sys/dwc-ng-config.json", false);
 
 		// A saved config on the SD card.
 		const machine = openMachineStore({ kind: "board", uniqueId: "dirty-wins" });
@@ -335,6 +355,11 @@ test("a CLEAN session still adopts the SD config on connect", async () => {
 	const connector = new PollConnector({ baseUrl: `http://127.0.0.1:${port}`, autoPoll: false, retryDelayMs: 10 });
 	try {
 		await connector.connect();
+		// A made-up board id, so the card must be that board's: blank. The
+		// mock seeds a file stamped for the machine IT emulates, and saving
+		// over another machine's profile is refused (#198) — which is not
+		// what this test is about.
+		mock.machine.sd.delete("0:/sys/dwc-ng-config.json", false);
 		const machine = openMachineStore({ kind: "board", uniqueId: "clean-adopts" });
 		const onMachine = createConfigStore({ machineStore: () => machine });
 		onMachine.setAxisRole("U", "from SD");
