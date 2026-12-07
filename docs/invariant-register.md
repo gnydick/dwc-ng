@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 188 invariants · 161 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 190 invariants · 161 at rung 6 or above · 29 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -561,6 +561,16 @@ in the diff that drops it.
 
 `packages/connector/src/clock.ts:21`
 
+### `connector/dsf-liveness-needs-unanswered-ping` — rung 3
+
+**Mechanism.** tests. test/background-console.test.ts stalls this timer for a minute on a healthy socket (it stays up, the reply arrives) and on a firewalled one (it is still replaced); the on-time deadline instants stay asserted in test/dsf-connector.test.ts. Nothing structural stops a later edit from judging on silence alone again: the verdict is two comparisons in this one closure.
+
+**Why.** a liveness check that reads its own late timer as the board's silence tears down the one channel DSF replies arrive on, and DSF keeps no history for the socket that replaces it.
+
+**Debt — promotion.** The promotion owed is making expiry take a value only an unanswered PING can produce, so "dead" cannot be said without one (rung 7). Not built: `die` has three other legitimate callers that carry no PING, so it needs a second, liveness-only route first.
+
+`packages/connector/src/DsfConnector.ts:344`
+
 ### `connector/estop-is-never-queued` — rung 6
 
 **Mechanism.** choke-point — this is the one send path that does not go through `requests.enqueue`, reached only via `isEmergencyStop`, and its re-auth is unqueued too so a culled session cannot park the stop behind a slot either. Verified by search: five raw fetch sites in this file, and the other two are the XHR-less upload fallback and the shared rr_connect form
@@ -588,6 +598,16 @@ in the diff that drops it.
 **Why.** an unquoted operator filename reaching M98 was a real injection: a name containing a quote closed the parameter early and the rest was parsed as further G-code. Routing every producer through gcodeQuote fixed that instance; the parameter's TYPE is what stops the next one arriving by a different route. This is the promotion the 2026-07-22 audit committed to and did not make — unrecorded for 136 commits, which is why the register now generates itself
 
 `packages/connector/src/types.ts:105`
+
+### `connector/hidden-tab-stays-connected` — rung 3
+
+**Mechanism.** tests. `test/background-console.test.ts` drives both transports against mock-duet through this handler with the tab not visible, and `test/session.test.ts` asserts that a visibility change calls nothing. The structure adds less than the claim: `PageLifecycleHost` has no `document`, so THIS module cannot observe visibility — but any other module can still subscribe to `visibilitychange` and call `disconnect()`, and no lint looks for that.
+
+**Why.** a console that drops what the printer said while the operator looked at another tab reads as "nothing happened" — and a fault or a job-end message is exactly what gets missed.
+
+**Debt — promotion.** The promotion owed is a source fence, in the shape of test/clock-fence.test.ts, failing on any `visibilitychange` or `visibilityState` reference in a module that can reach a Connector (rung 4). It does not exist. Separately, the name of the function below still says "WhileHidden" from the trade this replaced. Neither half is fire-and-forget in the wrong direction: the connector's own goodbye is best-effort (see session.ts), and the resume only runs if THIS handler is what released the session, so a page that was already disconnected — or one the operator disconnected deliberately — is not silently reconnected behind them.
+
+`packages/connector/src/pageSession.ts:27`
 
 ### `connector/raw-transport-fence` — rung 4
 

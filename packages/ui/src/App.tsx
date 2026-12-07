@@ -117,13 +117,14 @@ export default function App(props: { backend: Backend }) {
 			.finally(() => setConfigLoaded(true));
 	});
 	onCleanup(() => void connector.disconnect());
-	// GIT_110: hand the board's session back while the page is not on screen.
-	// A closed tab, a refresh, or a phone switched away from used to keep a
-	// slot until the board idled it out, and the board has four of them or
-	// fewer. Which events fire, and why `beforeunload` is not among them, is
-	// argued in connector/src/pageSession.ts; the resume is part of the same
-	// handler, so returning to the tab does not leave the operator staring at
-	// a Connect button.
+	// GIT_110: hand the board's session back when the page goes away. A
+	// closed tab or a refresh used to keep a slot until the board idled it
+	// out, and the board has four of them or fewer. A tab that is only in the
+	// background keeps its session and keeps collecting (GIT_232). Which
+	// events fire, and why `beforeunload` and `visibilitychange` are not
+	// among them, is argued in connector/src/pageSession.ts; the resume is
+	// part of the same handler, so a page restored from the back/forward
+	// cache does not leave the operator staring at a Connect button.
 	onCleanup(releaseSessionWhileHidden(connector));
 
 	// The pinned-command re-assert loop. Reads config.config.pins fresh each
