@@ -338,7 +338,7 @@ export function planarPosition(om: ObjectModel, letter: "X" | "Y"): Mm | null {
  * TWO FIRMWARE LINES (#250). 3.6 keeps the value at `move.travelAcceleration`.
  * 3.7 marks that field obsolete and reports the value per motion system, at
  * `move.motionSystems[].travelAcceleration`
- * (reference/3.7/objectmodel/src/move/index.ts:54 and :66-69). Gabe,
+ * (reference/3.7/objectmodel/src/move/index.ts:55 and :67-70). Gabe,
  * 2026-12-09: "everything deprecated and replaced in 3.7 should get the new
  * version" — so on 3.7 the obsolete field is not read at all, and a 3.7 board
  * that reports no motion system is the same `no-acceleration` refusal as a 3.6
@@ -395,7 +395,9 @@ export function travelAcceleration(om: ObjectModel): MmPerS2 | null {
  *
  * DWC 3.7's own input-shaping moves read element 0
  * (reference/3.7/dwc/src/plugins/InputShaping/useMotorMoves.ts:32). That is the
- * only place the reference reads this field. Its status panels follow
+ * only place the reference reads this field. It falls back to the obsolete
+ * `move.travelAcceleration`; this reader does not, by Gabe's ruling above.
+ * DWC's status panels follow
  * `inputs[http].motionSystem` instead (reference/3.7/dwc/src/stores/machine.ts
  * :1250-1254), and M204 sets "the current motion system"
  * (reference/3.7/duet-gcode.md, M204 notes) — so on a machine with two motion

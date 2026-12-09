@@ -135,7 +135,7 @@ export interface Move {
 	 * packages/mock-duet/captures/om-snapshot-2026-07-12.json).
 	 *
 	 * THE 3.6 HOME ONLY. 3.7 marks this field obsolete
-	 * (reference/3.7/objectmodel/src/move/index.ts:66-69) and reports the value
+	 * (reference/3.7/objectmodel/src/move/index.ts:67-70) and reports the value
 	 * under `motionSystems` below. Neither is read from here directly:
 	 * `travelAcceleration` in shaping/preconditions.ts picks the home by
 	 * firmware line and is the one reader of both.
@@ -149,7 +149,7 @@ export interface Move {
 	 */
 	readonly travelAcceleration: number | null;
 	/**
-	 * 3.7 only (reference/3.7/objectmodel/src/move/index.ts:54). ABSENT on 3.6,
+	 * 3.7 only (reference/3.7/objectmodel/src/move/index.ts:55). ABSENT on 3.6,
 	 * and absent stays absent: the parse never makes a list a board did not
 	 * send. An entry that is not an object is null.
 	 */
