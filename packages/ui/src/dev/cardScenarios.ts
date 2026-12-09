@@ -10,7 +10,7 @@
  * tools, bed with no standby) so the cards render against a realistic shape.
  */
 
-import type { ObjectModel, Axis, Heater, Tool, Fan, Board } from "../om/types.ts";
+import type { ObjectModel, Axis, Heat, Heater, Tool, Fan, Board } from "../om/types.ts";
 import { emptyModel } from "../om/types.ts";
 import { RESULTS_PATH, RESULTS_VERSION } from "../shaping/results.ts";
 import { toolMacroPath } from "../shaping/toolMacro.ts";
@@ -129,6 +129,10 @@ function base(): ObjectModel {
 		travelAcceleration: 8000,
 	};
 	model.heat = {
+		// The lab machine reports 3.6.3 (boards above), so its bed is in the flat
+		// arrays. The Heat type deliberately does not declare them (only
+		// om/bedChamberHeaters.ts reads them), hence the assertion below: this
+		// is a fixture WRITING a board model, not a reader.
 		bedHeaters: [0], chamberHeaters: [],
 		heaters: [
 			heater(22.5, 0, 0, "off"), // bed (no standby on this machine)
@@ -137,7 +141,7 @@ function base(): ObjectModel {
 			heater(22.1, 0, 0, "off"), // nozzle 3
 			heater(21.7, 0, 0, "off"), // nozzle 4
 		],
-	};
+	} as Heat;
 	model.tools = [
 		tool(0, 1, 0, 0, "off"), tool(1, 2, 0, 0, "off"),
 		tool(2, 3, 0, 0, "off"), tool(3, 4, 0, 0, "off"),
