@@ -113,7 +113,12 @@ fields 3.7 flags obsolete (`move.printingAcceleration`, `move.rotation`,
 shown without `o`; `network.interfaces[].type` becoming verbose-only; and the
 smaller `inputs[]` in live responses. **Unverified:** no standalone 3.7.1
 `rr_model` capture exists yet — the rr view is built from the changelog and the
-RRF source, not from a board's own replies.
+RRF source, not from a board's own replies. The mock's `/machine` WebSocket
+sends every subscriber the whole stored model; whether a real DSF 3.7.1
+subscription that did not ask for verbose and obsolete fields still carries
+them (`boards[0].uniqueId`, `move.travelAcceleration`) is also unverified —
+the bundled 3.7.1 capture came from `GET /machine/model`, not from that socket
+(GIT_246).
 
 **Not served, and not currently read by the UI:** `httpEndpoints`,
 `userSessions`, `scanner`. SBC-only keys (`sbc`, `plugins`) are dropped from
