@@ -14,9 +14,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-
-const CSS = new URL("../src/app.css", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+import { appStyles, whereInAppStyles } from "./helpers/styles.ts";
 
 interface Occurrence {
 	readonly selector: string;
@@ -82,7 +80,9 @@ function scan(text: string): { plain: Occurrence[]; narrow: Occurrence[] } {
 }
 
 test("every narrow-viewport rule comes after the desktop rule it must override", () => {
-	const text = readFileSync(CSS, "utf8");
+	// Both sheets as one text: a narrow rule in app.css must also come after a
+	// desktop rule the Lab's sheet writes for the same selector.
+	const text = appStyles();
 	const { plain, narrow } = scan(text);
 
 	// The LAST unqualified declaration is the one that wins on source order, so
@@ -99,8 +99,8 @@ test("every narrow-viewport rule comes after the desktop rule it must override",
 		if (desktop === undefined) continue; // nothing to be overridden by
 		if (rule.at < desktop.at) {
 			losers.push(
-				`${rule.selector}: narrow rule at line ${rule.line} is overridden by the same-specificity ` +
-					`rule at line ${desktop.line} — a media query adds no specificity, so source order decides`,
+				`${rule.selector}: narrow rule at ${whereInAppStyles(rule.line)} is overridden by the same-specificity ` +
+					`rule at ${whereInAppStyles(desktop.line)} — a media query adds no specificity, so source order decides`,
 			);
 		}
 	}

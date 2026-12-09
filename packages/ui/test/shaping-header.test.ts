@@ -17,6 +17,7 @@ import { abortFromHeader, type HeaderDeps, type HeaderNote, headerNoteBad, heade
 import { shapingService } from "../src/compose/shapingService.ts";
 import { motionBusy, type MotionState } from "../src/shaping/motionRun.ts";
 import { stubShapingBase } from "./helpers/shaping.ts";
+import { appStyles } from "./helpers/styles.ts";
 
 const src = (rel: string): string => readFileSync(new URL(`../src/${rel}`, import.meta.url), "utf8");
 
@@ -204,7 +205,7 @@ test("supplement (source scan): the header's two buttons are wired to the handle
 	// The Capture card renders no cancel control of its own.
 	const lab = src("cards/ShapingCards.tsx");
 	assert.doesNotMatch(lab, /cancelMotion|shp-run-stop/);
-	assert.doesNotMatch(src("app.css"), /shp-run-stop/);
+	assert.doesNotMatch(appStyles(), /shp-run-stop/);
 });
 
 test("the header's handlers are reachable without the Lab's chunk: the module imports nothing from it", () => {

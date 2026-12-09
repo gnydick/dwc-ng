@@ -23,9 +23,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { statusMessageText } from "../src/shaping/copy.ts";
+import { appStyles } from "./helpers/styles.ts";
 
 const cards = readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8");
-const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = appStyles().replace(/\/\*[\s\S]*?\*\//g, "");
 
 function statusBodySource(source: string): string {
 	const start = source.indexOf("export function ShapingStatusBody");

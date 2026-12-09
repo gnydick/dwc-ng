@@ -38,6 +38,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { appStyles } from "./helpers/styles.ts";
 
 import {
 	MAP_STAGE, MAP_STAGE_STYLE, VIEWPORT_ASPECT,
@@ -46,7 +47,7 @@ import {
 
 const path = (rel: string): string =>
 	new URL(rel, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const CSS = readFileSync(path("../src/app.css"), "utf8");
+const CSS = appStyles();
 const CARD = readFileSync(path("../src/cards/ShapingCards.tsx"), "utf8");
 
 /** The default global unit, in screen pixels (src/index.css `:root { --u: 4px }`).

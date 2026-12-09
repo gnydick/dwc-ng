@@ -22,7 +22,7 @@
  * construction because the HTML strip and the canvas are literally the same
  * width.
  *
- * WHERE THE GEOMETRY LIVES. In app.css, under `.shp-heat`, and not in this
+ * WHERE THE GEOMETRY LIVES. In cards/ShapingCards.css, under `.shp-heat`, and not in this
  * file: the four gutters are custom properties on the host and every layer that
  * has to agree with the canvas about where the plot is uses one `.shp-heat-area`
  * rule. What is inline here is only what is a FUNCTION OF THE DATA — a cell's

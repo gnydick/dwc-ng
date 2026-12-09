@@ -37,6 +37,7 @@ import { CARD_DEFS, cardTitleOf } from "../src/compose/defs.ts";
 import { BUILTIN_SCREENS, SETTINGS_COMPOSITION } from "../src/compose/screens.ts";
 import { mergeComposition, parseComposition } from "../src/compose/composition.ts";
 import { reportText } from "../src/shaping/accelReport.ts";
+import { appStyles } from "./helpers/styles.ts";
 
 const src = (rel: string): string =>
 	readFileSync(fileURLToPath(new URL(`../src/${rel}`, import.meta.url)), "utf8");
@@ -196,7 +197,7 @@ test("a Settings override saved before this card existed still gains it", () => 
  * width stop.
  */
 test("the per-tool status slots are reserved, not conditional", () => {
-	const css = src("app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	const css = appStyles().replace(/\/\*[\s\S]*?\*\//g, "");
 	const found = [...css.matchAll(/(^|[,}])\s*\.accel-status\s*\{([^}]*)\}/g)];
 	assert.ok(found.length > 0, "no rule for .accel-status");
 	const body = found[found.length - 1]![2]!;

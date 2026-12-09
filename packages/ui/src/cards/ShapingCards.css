@@ -1,0 +1,1416 @@
+/* The Shaping Lab's stylesheet: every `.shp-*` rule the Lab's own cards use.
+   (cards/ShapingCards.tsx, charts/DecayChart.tsx, charts/SweepHeatmap.tsx)
+
+   LAZY, like the cards. cards/ShapingCards.tsx imports this file as text
+   (`?inline`) and installs it, so the rules travel inside the Lab's chunk:
+   no file of their own and no request of their own, and nothing on the
+   critical path names them. It was the tail of app.css until #276, where it
+   was 20,308 B of the eager stylesheet on every cold load.
+
+   CASCADE ORDER IS THE SAME AS IT WAS. These rules were the last ones in
+   app.css, in this order, and the Lab's chunk appends them to the end of
+   <head> (util/styleSheet.ts), after the eager sheets. So every rule here
+   still comes after every rule in index.css, the theme and app.css.
+
+   Two rules keep that true, both held by test/lazy-bundle.test.ts:
+     · every selector here names a `.shp-` class, so nothing outside the Lab
+       can come to depend on a sheet that may not have been served;
+     · no eager module names a class that only this file styles. A class an
+       eager card needs too lives in app.css (`.shp-arming` is the one today). */
+
+/* .panel-body is a flex COLUMN, so every direct child of it is shrinkable by
+   default — and contentRowSpan sums the children's own heights, so a body that
+   shrinks under a short card reports a floor that tracks the card instead of
+   its content. That is the hysteresis defect invariant A exists to catch, and
+   it is the same one `.shp-scroll` needed fixing for; every block these cards
+   put in a body gets the same treatment, once, here.
+   Measured 2026-08-22: the status card's row floor moved 2 cells across the
+   audit's 720 / 400 / 200 px probes without this, and 0 with it. */
+.shp-active, .shp-msg, .shp-warn, .shp-table, .shp-facts, .shp-steps, .shp-verified, .shp-line {
+	flex: 0 0 auto;
+}
+
+/* ---------- Shaping Lab (cards/ShapingCards.tsx) ----------
+
+   Eight cards over one measurement session. Two rules govern every length
+   here. Column tracks are DECLARED, in u, on <col> elements keyed by role
+   rather than position, so a number changing from 8 to 108 moves nothing and
+   a column inserted later shifts no width (same discipline as .heat-table).
+   And every figure is tabular: this screen is read by comparing runs down a
+   column, and proportional digits make 0.049 and 0.103 hard to line up. */
+.shp-table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+	font-variant-numeric: tabular-nums;
+	font-size: calc(3.5 * var(--u));
+}
+.shp-table th {
+	text-align: left;
+	font: 700 calc(3 * var(--u))/1 var(--font-display);
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--silk-dim);
+	padding: 0 calc(1.5 * var(--u)) calc(1.25 * var(--u));
+	white-space: nowrap;
+}
+/* Row rule as an inset shadow: a border would occupy layout, and a card's
+   floor is the sum of the layout-space lengths inside it. */
+.shp-table td {
+	padding: calc(1.5 * var(--u));
+	box-shadow: inset 0 1px 0 var(--hairline);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* Header and value in one column read as one column only if they agree: the
+   figures are right-aligned, so the caption over them is too. */
+.shp-num, .shp-table th.shp-num { text-align: right; }
+.shp-nil { color: var(--silk-dim); }
+.shp-mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+.shp-table .shp-mono { font-size: calc(3.375 * var(--u)); }
+/* The selected row — the one every other card on the screen is about. */
+.shp-table tr.shp-on td { background: var(--mask-700); }
+
+/* Column tracks by role. Sums: tools 14+34+34+26 = 108u; captures
+   7+40+22+12+14+14+14 = 123u (the Decay list gained a tick column and a date
+   when it grew a 276-file board source); candidates 20+12+12+12+12+14+11 = 93u;
+   impulses 8+20+20 = 48u. */
+.shp-c-tool { width: calc(14 * var(--u)); }
+.shp-c-mode { width: calc(34 * var(--u)); }
+.shp-c-state { width: calc(26 * var(--u)); }
+.shp-c-file { width: calc(40 * var(--u)); }
+.shp-c-ax { width: calc(12 * var(--u)); }
+.shp-c-num { width: calc(12 * var(--u)); }
+.shp-c-shaper { width: calc(20 * var(--u)); }
+.shp-c-ix { width: calc(8 * var(--u)); }
+.shp-captures .shp-c-num { width: calc(14 * var(--u)); }
+.shp-impulses .shp-c-num { width: calc(20 * var(--u)); }
+
+/* A fingerprint cell is two lines whether or not the axis fitted, so a tool
+   that gains a mode does not make its row taller than its neighbours. */
+.shp-tools td { height: calc(11 * var(--u)); vertical-align: top; }
+.shp-mode-f { display: block; font-weight: 600; }
+.shp-sub { display: block; color: var(--silk-dim); font-size: calc(3.125 * var(--u)); }
+.shp-state {
+	font: 600 calc(3.125 * var(--u))/1 var(--font-display);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--silk-dim);
+}
+
+/* Row selection is a real button, not a click handler on the <tr>: the tool
+   this picks is what the other seven cards render, so it has to be reachable
+   from a keyboard. */
+.shp-pick {
+	font: 600 calc(3.5 * var(--u))/1 var(--font-display);
+	letter-spacing: 0.06em;
+	color: var(--silk);
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.shp-pick-wide { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: calc(3.375 * var(--u)); }
+.shp-pick:hover { color: var(--accent); }
+.shp-pick[aria-pressed="true"] { color: var(--accent); }
+
+/* A session can hold a dozen captures and a long candidate list, so the list
+   scrolls INSIDE the card rather than setting the card's height from however
+   many rows the last run happened to make.
+
+   `flex: 0 0 auto` is not decoration. .panel-body is a flex column, so without
+   it this box SHRINKS with the card — and contentRowSpan sums the children's
+   own heights, so the card's reported minimum then tracked its current height
+   (measured 2026-08-22: row minimum spread 23 cells across the audit's 720 /
+   400 / 200 px probes, which is the hysteresis defect invariant A exists to
+   catch). Fixed at its own height, the floor is the same number wherever the
+   card is dragged to.
+
+   `scrollbar-width: none` is the same rule .panel-body already carries, and
+   for a reason this sweep proved rather than assumed: a classic Windows
+   scrollbar is ~15 SCREEN pixels wide whatever --u is, so it enters the card's
+   min-content width as a term that does not scale. Measured 2026-08-22 before
+   the rule: Decay and Candidates each reported a column floor two stored cells
+   wider at 0.75 than at 1.5, failing card-floor-scale-invariant on the one
+   axis their content is otherwise entirely declared in u. */
+/* ONE declaration block for both fixed regions, so the four rules above cannot
+   drift apart between two boxes that are supposed to behave identically. Only
+   the declared height differs, and it differs per region below.
+
+   `.shp-tools-region` wraps the Shaping card's tools table (ShapingCards.tsx).
+   Same construction as `.om-inspector` / `.om-tree` (app.css:2863, 2873), which
+   is why expanding a node in the object-model tree — the app's only other
+   aria-expanded disclosure — has never had #128's defect: the disclosure opens
+   INSIDE a box whose height is a constant of this stylesheet, so no sibling can
+   move and the card cannot need to grow. */
+.shp-scroll,
+.shp-tools-region {
+	flex: 0 0 auto;
+	overflow-y: auto;
+	scrollbar-width: none;
+}
+.shp-scroll::-webkit-scrollbar,
+.shp-tools-region::-webkit-scrollbar { display: none; }
+
+.shp-scroll { max-height: calc(60 * var(--u)); }
+
+/* 28u, MEASURED rather than picked (headless Edge, Card Lab, scenario "Shaping
+   measured", --u: 4px, 2026-08-28). The table shows exactly ONE tool row —
+   `shownRows()` resolves `svc.tool()` and nothing else — so its tallest
+   possible state is bounded and countable:
+
+       thead                            23px  (5.75u)
+       the tool row      .shp-tools td   44px  (11u, app.css:4404)
+       the tpost macro row, open         44px  (11u, same rule)
+                                       ------
+                                        111px (27.75u)  -> declared 28u
+
+   `height`, not `max-height`, and that is the difference between requirement 2
+   and requirement 3. A max-height only bounds the region's growth: measured
+   here first, the box still sized itself from its rows (67px shut, 111px open)
+   and the Steps list below it still moved 44px on every disclosure. A declared
+   height makes the region the SAME box in both states, so opening the row
+   changes the size of nothing — Gabe, 2026-08-28: "the whole card should be
+   fixed size so expanding the tool row doesn't change the contents size."
+
+   Declaring the OPEN height, not the closed one, is the second half of that: at
+   28u the disclosure opens with everything already visible, so the operator
+   never has to resize the card and the macro line never becomes a hidden scroll
+   target. The cost is 11u of reserved space while the row is shut, which is
+   exactly the trade compose/defs.ts used to argue against and Gabe overruled.
+
+   ONE bound, in one place. `max-height` alongside would be a second declaration
+   of the same number, and the two would disagree the first time either moved.
+
+   A row that gains a field, or a machine whose fallback line wraps, scrolls
+   inside the region instead of resizing the card — which is the whole reason
+   the height is declared and not derived. */
+.shp-tools-region { height: calc(28 * var(--u)); }
+
+/* What the machine is running now. Always present, so gaining or losing a
+   shaper cannot reflow the table under it. */
+.shp-active {
+	display: flex;
+	align-items: baseline;
+	gap: calc(2 * var(--u));
+	margin: 0 0 calc(2 * var(--u));
+	min-height: calc(5 * var(--u));
+}
+.shp-cap {
+	font: 700 calc(3 * var(--u))/1 var(--font-display);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--silk-dim);
+	white-space: nowrap;
+}
+.shp-warn { margin: 0 0 calc(2 * var(--u)); color: var(--fault); font-size: calc(3.5 * var(--u)); }
+/* Rendered only when there is a message (#98); no reserved height for the
+   ordinary case where there is none. Last child of the card on purpose —
+   nothing follows it, so its arrival or clearing moves nothing else on the
+   card (see the placement comment in ShapingCards.tsx). The top rule is the
+   same inset-shadow idiom `.shp-fact + .shp-fact` uses for a rule between
+   items, borrowed here to mark this as its own line rather than a sixth
+   step trailing the list above it. */
+.shp-msg {
+	margin: calc(2 * var(--u)) 0 0;
+	padding-top: calc(1.5 * var(--u));
+	box-shadow: inset 0 1px 0 var(--hairline);
+	font: 400 calc(3.5 * var(--u))/calc(4.5 * var(--u)) var(--font-body);
+	color: var(--fault);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* What ABORT did (#272), as the last item of the Steps caption row. ALWAYS in
+   the tree, and a box its text cannot change:
+     · inline — `width: 0` beside the grow, the pair `.shp-step-note` uses and
+       for its reason: the width is the row's free space whatever the sentence
+       is, and a nowrap sentence's min-content stays out of the card's width
+       stop, which `min-width: 0` alone does not do;
+     · block — a declared height, 4.5u, under the row's own declared 5u, so the
+       slot can never be what sets the row's height. `min-height` is the same
+       number, the floor every fixed-height clipped box declares (#136);
+     · `align-self: center` takes it out of the row's baseline group. An empty
+       box has no text baseline and a speaking one does, and in the group that
+       difference would be free to move the caption beside it.
+   Same face and colour as `.shp-msg`, where this sentence was until it was
+   found to add a line to the card. */
+.shp-said {
+	flex: 1 1 auto;
+	width: 0;
+	min-width: 0;
+	align-self: center;
+	height: calc(4.5 * var(--u));
+	min-height: calc(4.5 * var(--u));
+	font: 400 calc(3.5 * var(--u))/calc(4.5 * var(--u)) var(--font-body);
+	color: var(--fault);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.shp-warn-inline { color: var(--gold); }
+.shp-ok-inline { color: var(--ok); }
+
+/* Fact rows: a fixed label track so the values line up down the card and a
+   longer value cannot push its label out of column. */
+.shp-facts { margin: 0 0 calc(2 * var(--u)); font-size: calc(3.5 * var(--u)); }
+.shp-fact {
+	display: grid;
+	grid-template-columns: calc(24 * var(--u)) 1fr;
+	align-items: baseline;
+	gap: calc(2 * var(--u));
+	padding: calc(1.25 * var(--u)) 0;
+}
+.shp-fact + .shp-fact { box-shadow: inset 0 1px 0 var(--hairline); }
+.shp-fact dt {
+	font: 700 calc(3 * var(--u))/1.3 var(--font-display);
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--silk-dim);
+}
+.shp-fact dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* The M593 line itself. Wraps rather than scrolling: a custom shaper's H/T
+   form is ~60 characters, and holding it on one line would make that width
+   the card's minimum for the sake of a string nobody measures against. */
+.shp-line {
+	margin: 0 0 calc(2 * var(--u));
+	padding: calc(1.5 * var(--u)) calc(2 * var(--u));
+	background: var(--mask-900);
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+	font: 400 calc(3.375 * var(--u))/1.5 ui-monospace, "Cascadia Code", Consolas, monospace;
+	overflow-wrap: anywhere;
+}
+
+.shp-verified { list-style: none; margin: 0; padding: 0; }
+.shp-verify { padding: calc(1.5 * var(--u)) 0; }
+.shp-verify + .shp-verify { box-shadow: inset 0 1px 0 var(--hairline); }
+.shp-verify-head {
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: calc(2 * var(--u));
+	margin: 0 0 calc(1 * var(--u));
+	font-size: calc(3.5 * var(--u));
+}
+.shp-measured { font-variant-numeric: tabular-nums; color: var(--silk-dim); white-space: nowrap; }
+.shp-notes { list-style: none; margin: 0; padding: 0; }
+.shp-note { font-size: calc(3.375 * var(--u)); padding-left: calc(4 * var(--u)); position: relative; }
+.shp-note::before { position: absolute; left: 0; }
+.shp-pro { color: var(--ok); }
+.shp-pro::before { content: "\2713"; }
+.shp-con { color: var(--fault); }
+.shp-con::before { content: "\2717"; }
+
+.shp-actions { display: flex; align-items: center; gap: var(--ctl-gap); }
+/* Reserved: the word appears after a copy and must not widen the row when it
+   does. */
+.shp-copied {
+	display: inline-block;
+	min-width: calc(14 * var(--u));
+	font: 600 calc(3.125 * var(--u))/1 var(--font-display);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--ok);
+}
+
+/* The macro disclosure. A caret, not a link: opening a row costs a download,
+   and selecting a tool must not, so the two are separate controls in separate
+   cells. */
+.shp-c-open { width: calc(7 * var(--u)); }
+.shp-open {
+	font: 600 calc(3.25 * var(--u))/1 var(--font-display);
+	color: var(--silk-dim);
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+}
+.shp-open:hover { color: var(--accent); }
+/* The revealed tpost line. One line, ellipsised — a long M593 must not widen
+   the table's tracks, which are what keep the rows above it aligned. */
+.shp-macro-row td { font-size: calc(3.25 * var(--u)); }
+.shp-macro-row .shp-mono { font-size: calc(3.25 * var(--u)); }
+
+/* The screen-level thread: what the readings MEAN.
+
+   Deliberately NOT built like .shp-step-note (below): that one is a short
+   step note and is nowrap + ellipsis; a finding sentence is long and carries
+   its numbers at the END ("...a pass near 7.7 mm/s would bracket it"), so
+   ellipsing it would cut off exactly the part that tells the operator what to
+   do. This wraps instead, inside a box whose height is DECLARED rather than
+   grown.
+
+   Three lines, always, whether it holds a sentence or the em dash. The card is
+   watched while the machine works, so a finding arriving must not move the
+   step list under it. Longer sentences clamp rather than push. */
+.shp-thread {
+	display: flex;
+	align-items: flex-start;
+	gap: calc(2 * var(--u));
+	margin: 0 0 calc(2.5 * var(--u));
+	padding-bottom: calc(2 * var(--u));
+	box-shadow: inset 0 -1px 0 var(--hairline);
+}
+.shp-thread-note { display: flex; flex: 1 1 auto; min-width: 0; }
+.shp-thread-why {
+	/* Declared zero width plus grow, the same construction and the same
+	   measured reason as .shp-step-note (below): min-width alone leaves the
+	   sentence's min-content contribution voting on this card's minimum
+	   width. */
+	flex: 1 1 auto;
+	width: 0;
+	min-width: 0;
+	margin: 0;
+	font: 400 calc(3.25 * var(--u))/calc(4.5 * var(--u)) var(--font-body);
+	color: var(--silk-dim);
+	height: calc(13.5 * var(--u));
+	/* The block-axis floor. flex-shrink: 0 is not available here — the width: 0
+	   plus grow above is the whole point of the rule — so the three declared
+	   lines are held by min-height (#136). */
+	min-height: calc(13.5 * var(--u));
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+}
+
+/* What Apply is about to do, did, or could not. Two declared lines: the armed
+   confirm names a whole G-code line and a path, and it must not resize the
+   card when it appears. */
+.shp-apply-note {
+	min-height: calc(9 * var(--u));
+	margin: calc(1 * var(--u)) 0 0;
+	font: 400 calc(3 * var(--u))/calc(4.5 * var(--u)) var(--font-body);
+	color: var(--silk-dim);
+}
+
+/* What limits one card's own reading. Two declared lines whether it holds a
+   sentence or the em dash, for the same reason .shp-thread has three: these
+   cards are watched while the machine works and a finding arriving must not
+   move the rows under it. Clamped rather than ellipsed, because a finding
+   carries its remedy at the end of the sentence. */
+.shp-caveat {
+	margin: calc(1 * var(--u)) 0 0;
+	font: 400 calc(3 * var(--u))/calc(4 * var(--u)) var(--font-body);
+	color: var(--silk-dim);
+	/* THE ROW DOES NOT GIVE. Without this the rule is `flex: 0 1 auto`, and a
+	   flex item whose overflow is not `visible` has an automatic minimum size
+	   of ZERO — so this paragraph, the only shrinkable child in the body, ate
+	   the card's entire deficit alone and rendered at 0px at the card's own
+	   registry size (#136, measured 2026-08-28: 32px at rowSpan 200, 4px at
+	   124, 0px at the coded pin 118). Two consequences, and the second is the
+	   worse one: the caveat was invisible on every browser, and contentRowSpan
+	   sums RENDERED heights, so the card's floor moved 8 cells with the card —
+	   the hysteresis dev/layoutAudit.ts's invariant A exists to catch. Stated
+	   the same way as the sibling rows this was written beside
+	   (.shp-decay-filter, .shp-batch, .shp-sweep-bar) and enforced for the
+	   whole class by test/intrinsic-floors.test.ts. */
+	flex: 0 0 auto;
+	height: calc(8 * var(--u));
+	overflow: hidden;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+/*
+   @invariant fixed-height-clipped-row-declares-its-floor
+   @rung 4  source assertion — test/intrinsic-floors.test.ts walks every
+            declaration block in app.css AND this sheet (one text, through
+            test/helpers/styles.ts), selects the ones that declare a
+            `height` AND clip (`overflow`/`overflow-y: hidden`), and fails the
+            suite unless each one's cascade also declares a block-axis floor:
+            a non-auto non-zero `min-height`, or `flex-shrink: 0` / `flex: 0 0`
+            where not shrinking IS the intent. The scan asserts its own catch
+            (>= 10 matching rules) so a scanner that has stopped matching fails
+            loudly instead of passing everything, and the four Shaping prose
+            rows are additionally pinned BY NAME, read through their shared
+            cascade rather than per block, so a guard dropped from one of the
+            four that are known to need it is its own failing test rather than
+            one line in a list. It is a SOURCE assertion, not a measurement:
+            it cannot say a floor is the RIGHT number, only that a fixed-height
+            clipped box is not written with no floor at all
+   @debt ONLY WHAT THE STYLESHEET CAN SAY. The predicate reads stylesheet text, so
+         it does not see a height arriving from an inline style, from a
+         `classList` addition, or from a JS-set custom property, and it does not
+         resolve specificity — a floor declared in a rule that loses the cascade
+         reads as present. It also cannot distinguish a flex COLUMN item, where
+         the collapse actually happens, from a flex ROW item, where the fixed
+         height is the cross size and the block axis was never at risk; both
+         are required to declare the floor, which is conservative in the right
+         direction but is the reason `.color-clash` and `.accel-status` carry a
+         min-height equal to their own height rather than a measured one.
+         Promote by making the guard travel with the geometry instead of beside
+         it: ONE shared declaration that every fixed-height clipped row extends,
+         so the floor is not something a new row can be written without, and
+         this scan becomes structurally unnecessary rather than merely green
+   @why #136: `.shp-caveat` is the only shrinkable child of the Sweep card's
+        body, and a flex child whose overflow is not `visible` has an automatic
+        minimum size of ZERO — so it absorbed the card's whole deficit alone and
+        rendered at 0px at the card's own registry size (measured 2026-08-28
+        headless: 32px at rowSpan 200, 4px at 124, 0px at the coded pin 118).
+        Its two declared lines were invisible on every browser, not only after a
+        resize. The second-order damage is why this is a rule and not a one-line
+        fix: contentRowSpan sums each child's RENDERED height, so a child that
+        shrinks with the card makes the card's own floor a function of the
+        card's own size — measured on this card, rowStop 129 at rowSpan 200 and
+        121 at rowSpan 118. A floor enforced from that measurement enforces a
+        number the shrink itself moved, which is the hysteresis
+        card-floor-independent-of-size exists to catch. Six rules in app.css,
+        which held these rules then, were unguarded when the scan was written, and the same shape had been
+        written four separate times before anybody measured it. The row was
+        DEFERRED on GIT_136 rather than skipped: the ratchet stood at 24 against
+        a ceiling of 25 and a third +1 was not that branch's number to rule on
+        (Gabe, 2026-08-28: "give it the row and bump the ceiling to 27")
+*/
+
+/* The workflow, one row per step. A LIST rather than a button bar: each step
+   carries a sentence saying what it is waiting for, and five captions under
+   five side-by-side buttons is unreadable at any card width this screen uses.
+   An <ol> because the order is the order the work is done in; the numeral is
+   drawn in its own declared track rather than by list-style, which would put
+   an undeclared marker box in the row. */
+.shp-steps-cap { margin-top: calc(2 * var(--u)); }
+.shp-steps { list-style: none; margin: 0; padding: 0; }
+.shp-step {
+	display: flex;
+	align-items: center;
+	gap: calc(2.5 * var(--u));
+	padding: calc(0.75 * var(--u)) 0;
+}
+.shp-step-n {
+	width: calc(4 * var(--u));
+	flex: 0 0 auto;
+	text-align: right;
+	/* Shorthand first: `font:` resets font-variant, so tabular figures have to
+	   be declared after it or the numerals lose their fixed advance. */
+	font: 600 calc(3.125 * var(--u))/1 var(--font-display);
+	font-variant-numeric: tabular-nums;
+	color: var(--silk-dim);
+}
+/* The row the next-step region is pointing at, marked so the two read as one
+   answer rather than as two. A left rule in shadow, not a border: no layout. */
+.shp-step-on { box-shadow: inset 2px 0 0 var(--accent); }
+/* The state chip. Fixed width sized against the LONGEST of the seven words
+   ("blocked", "working", "no card", "not yet" - all seven characters), and a
+   declared height with a matching line-height rather than padding, because
+   .fb-tool's neighbours here set line-height 1 and a bordered chip built from
+   padding sits a pixel off its own glyphs. */
+.shp-chip {
+	width: calc(16 * var(--u));
+	height: calc(5.5 * var(--u));
+	flex: 0 0 auto;
+	text-align: center;
+	font: 700 calc(2.75 * var(--u))/calc(5.5 * var(--u)) var(--font-display);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--silk-dim);
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+	overflow: hidden;
+	white-space: nowrap;
+}
+.shp-chip[data-state="next"] { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.shp-chip[data-state="done"] { color: var(--ok); }
+.shp-chip[data-state="ready"] { color: var(--ok); }
+.shp-chip[data-state="blocked"] { color: var(--gold); }
+.shp-chip[data-state="busy"] { color: var(--accent); }
+/* Declared, so every note starts at the same x whatever its button is called —
+   the column has to survive Measure and Rank sitting above each other. */
+.shp-step > .fb-tool { width: calc(20 * var(--u)); flex: 0 0 auto; text-align: center; }
+/* Always occupied (an available step says "ready"), one line, nowrap: this
+   text changes as the machine moves, and it must not be able to reflow the
+   rows below it while it does.
+
+   `width: 0` beside the grow is the load-bearing pair, and it is a fix to
+   something that was already wrong: `min-width: 0` removes a flex item's
+   automatic minimum size but NOT its min-content contribution, so this nowrap
+   sentence was voting its longest line ("no accelerometer chosen for this
+   tool - pick one in Settings > Input shaping", 454px at unit 4) into the
+   card's minimum width. Measured in the Card Lab: column floor 171 cells on a
+   156-cell card - a card that can be dragged narrower than its own contents -
+   and 125 with the declared width, which is the tools table and nothing else.
+   A definite width is used in place of the content's; grow puts the row back,
+   so nothing renders differently. */
+.shp-step-note {
+	flex: 1 1 auto;
+	width: 0;
+	min-width: 0;
+	font: 400 calc(3.375 * var(--u))/calc(5 * var(--u)) var(--font-body);
+	color: var(--gold);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.shp-step-note.shp-step-ready { color: var(--ok); }
+
+/* ---------- Decay card figure (cards/ShapingCards.tsx · charts/DecayChart) ----
+
+   The card whose whole gesture is "click the next capture, look, click the
+   next one". Nothing below the chart may move when that happens, so every
+   block in this figure declares its own size: the plot has a floor, the facts
+   column reserves every row it can show, and the verdict box is a fixed three
+   lines whichever of its four sentences it is holding. */
+.shp-decay-figure {
+	flex: 1 1 auto;
+	display: flex;
+	flex-direction: row;
+	gap: var(--ctl-gap);
+	margin-bottom: calc(2 * var(--u));
+	/* The row's floor is whichever of its two children is taller, DECLARED
+	   rather than discovered: the facts column sits BESIDE the plot, so the
+	   plot's own 30u floor would let the card be dragged into the facts. Five
+	   fact rows at 7u, 1.5u of gap and four key rows at 4.5u is 55u, and the
+	   facts column wins — arithmetic over the same tokens the rows are sized
+	   by, so the floor cannot disagree with what is drawn. */
+	min-height: calc(55 * var(--u));
+}
+/* The plot's stage: relatively positioned so the empty-state message can sit
+   over the canvas without occupying any layout, and UNCONTAINED so the
+   ResizeObserver in DecayChart has a parent that reports resizes (a
+   size-contained element is not notified when its containing block resizes
+   it — the finding TemperatureChart records). */
+.shp-decay-stage { position: relative; flex: 1 1 0; display: flex; min-width: calc(44 * var(--u)); }
+.shp-decay-plot {
+	flex: 1;
+	position: relative;
+	/* A real floor on both axes, because contain: inline-size below silences
+	   this element's contents entirely: nothing inside it can state a width, so
+	   it has to state one itself or the card may shrink to nothing. The height
+	   is the same number DecayChart enforces in JS (MIN_PLOT_H). */
+	min-width: calc(40 * var(--u));
+	min-height: calc(30 * var(--u));
+	/* uPlot's root is sized in pixels from the number we hand it, which we take
+	   from THIS element's width — so its contents must not be allowed back into
+	   the card's intrinsic width or the two feed each other. */
+	contain: inline-size;
+}
+.shp-decay-plot > .uplot { position: absolute; inset: 0; }
+/* Shared with the heat map's own empty state: both are an OVERLAY rather than a
+   replacement, so an unrun chart is the same shape as a finished one and
+   nothing moves when the first data arrives. */
+.shp-decay-empty, .shp-heat-empty {
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	display: grid;
+	place-items: center;
+	color: var(--silk-dim);
+	font-size: calc(3.5 * var(--u));
+	pointer-events: none;
+}
+.shp-decay-side { flex: 0 0 auto; width: calc(48 * var(--u)); display: flex; flex-direction: column; }
+.shp-decay-facts { margin-bottom: calc(1.5 * var(--u)); }
+/* Every fact row is EXACTLY one line tall, whatever it holds.
+   min-height was not enough and the lab said so: at the shared 24u label track
+   the value column came out 56px, "2.02 / 2" wrapped onto a second line, and
+   the row stood 48px with a number and 29px with the em dash — so switching to
+   an axis that did not fit shifted the key below it by 19px. Nothing about a
+   fact row may depend on its content, so the height is fixed, the value never
+   wraps, and a value too long for the track is clipped rather than allowed to
+   change the geometry. */
+.shp-decay-facts .shp-fact {
+	grid-template-columns: calc(18 * var(--u)) 1fr;
+	height: calc(7 * var(--u));
+	align-items: center;
+	padding: 0;
+}
+.shp-decay-facts dt { white-space: nowrap; overflow: hidden; }
+.shp-decay-facts dd {
+	font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+	font-size: calc(3.125 * var(--u));
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* The chart's key. Four fixed rows: the series never change, so neither does
+   this — which is what lets the figure row above state an exact floor. */
+.shp-key { list-style: none; margin: 0; padding: 0; }
+.shp-key-item {
+	position: relative;
+	height: calc(4.5 * var(--u));
+	padding-left: calc(6 * var(--u));
+	font-size: calc(3.25 * var(--u));
+	color: var(--silk-dim);
+	line-height: calc(4.5 * var(--u));
+}
+/* The swatch as an inset shadow on a zero-size box: a bordered rule would
+   occupy layout space and enter the card's floor. */
+.shp-key-item::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: calc(2 * var(--u));
+	width: calc(4 * var(--u));
+	height: 0;
+	box-shadow: 0 0 0 1px currentColor;
+}
+/* One place per line: these four are the tokens DecayChart reads through
+   themeColors, so the key cannot come to disagree with the chart. */
+.shp-key-raw { color: var(--silk-dim); }
+.shp-key-env { color: var(--accent); }
+.shp-key-ring { color: var(--gold); }
+.shp-key-stop { color: var(--fault); }
+/* The verdict. THREE lines high always, hidden overflow, full text on the
+   title: the four sentences it can hold are one and two lines long, and a box
+   that grew with the sentence would move the table under it every time the
+   operator clicked a capture that did not fit. */
+.shp-decay-note {
+	flex: 0 0 auto;
+	margin: 0 0 calc(2 * var(--u));
+	height: calc(15 * var(--u));
+	overflow: hidden;
+	color: var(--silk-dim);
+	font-size: calc(3.5 * var(--u));
+	line-height: calc(5 * var(--u));
+}
+.shp-decay-controls {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: var(--ctl-gap);
+	margin-bottom: calc(2 * var(--u));
+	min-height: calc(8 * var(--u));
+}
+/* A <label> wrapping a file input is the only file picker a browser will let a
+   page style; the input itself is taken out of flow rather than hidden, so it
+   stays focusable from the keyboard. */
+/* Declared, like every other control on these rows: "Import CSV…" is a font
+   metric, and font metrics do not scale with --u. */
+.shp-import { position: relative; overflow: hidden; cursor: pointer; width: calc(26 * var(--u)); text-align: center; }
+.shp-import input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.shp-axis-pick { display: flex; gap: calc(1 * var(--u)); margin-left: auto; }
+.shp-axis-pick .shp-pick {
+	width: calc(8 * var(--u));
+	text-align: center;
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+}
+.shp-axis-pick .shp-pick[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+.shp-axis-pick .shp-pick:disabled { opacity: 0.35; cursor: not-allowed; }
+/* A capture the operator brought in rather than one the board recorded. Colour
+   only — the row's geometry is identical either way. */
+.shp-imported { color: var(--gold); }
+.shp-imported[aria-pressed="true"] { color: var(--accent); }
+
+/* ---------- Decay card: browsing the board's 276 captures ----------
+
+   Gabe's `0:/sys/accelerometer` holds 276 CSVs, 9.4 MB, going back to May.
+   Every row below is present whichever source is showing — a filter row that
+   appeared with the board would move the table under it, on the card whose one
+   gesture is clicking down a long list.
+
+   EVERY child of these two rows is a declared width and none of them shrinks.
+   That is not tidiness: a flex child's `min-width` defaults to its MIN-CONTENT,
+   so a button reading "Select 276" and a chip reading "ring1_v_ei2_52_" put
+   their own text metrics into the card's minimum width. Measured before this
+   rule: the card's column floor was 133 cells on the tool source and 182 on the
+   board — wider than the 156 the screen gives it — and moved 182 -> 179 between
+   the 0.75 and 1.5 scale steps, because glyph advances do not scale with --u.
+   Widths in u and `min-width: 0` put the floor back where it belongs: on the
+   table, whose tracks are declared. */
+/* The Sweep card's two rows are the same control row and share the rule rather
+   than restating it: one declaration means one geometry, so a change to the
+   row's height cannot land on two of the three surfaces. */
+.shp-decay-filter, .shp-batch, .shp-sweep-bar {
+	flex: 0 0 auto;
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: var(--ctl-gap);
+	margin-bottom: calc(2 * var(--u));
+	min-height: calc(8 * var(--u));
+}
+/* The rule the paragraph above is about. Applied to the ROWS rather than to
+   each control, so a control added later cannot reintroduce the defect. */
+.shp-decay-filter > *, .shp-batch > *, .shp-sweep-bar > * { min-width: 0; flex: 0 0 auto; }
+/* `width`, not just a flex basis, and `min-width: 0` from the rule above. An
+   <input> with `width: auto` has a content-based minimum of its `size` (20
+   characters, ~42u here) and a flex item contributes THAT to an intrinsic
+   width, whatever basis it was given — measured: the filter row asked for 175u
+   against the 146u its declared parts add up to. */
+.shp-decay-filter .fb-input { flex: 1 1 auto; width: calc(22 * var(--u)); }
+/* Name families derived from the listing (shaping/captures.ts familyView),
+   because nobody remembers what they called a run three months ago. One track
+   whatever the prefix: they range from `ring1_` to `baseline_X_`. */
+.shp-prefix {
+	/* 19u with 0.5u of side padding leaves 72px of text at the default unit,
+	   which holds `ring1_v_` and `baseline_`. At 18u with 1u padding the second
+	   chip rendered as `ring1_…`, indistinguishable from the first. */
+	width: calc(19 * var(--u));
+	/* Two lines — the family and how many captures are in it — because the
+	   number is the load-bearing half and no width that holds `baseline_` also
+	   holds `baseline_ 15`. 7u total against the row's declared 8u minimum, so
+	   the chips grew into space the row already had and nothing beside them
+	   moved.
+
+	   Declared, so an EMPTY slot is the same box as a filled one. Without it an
+	   empty button is 0 tall and the whole chip run shifts 6px down the moment
+	   a source has fewer families than the row has places. */
+	height: calc(7 * var(--u));
+	/* The declared box, restated as a floor: with `overflow: hidden` below, the
+	   automatic min-content minimum is gone and an empty slot could collapse
+	   again by a different route than the one the comment above describes
+	   (#136). */
+	min-height: calc(7 * var(--u));
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+	padding: 0 calc(0.5 * var(--u));
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+	white-space: nowrap;
+	overflow: hidden;
+}
+.shp-prefix-name {
+	display: block;
+	font-size: calc(3.25 * var(--u));
+	line-height: calc(4 * var(--u));
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+/* The count. Tabular, so 9 and 48 leave the chip the same size, and dim so the
+   family name stays the thing you read first. */
+.shp-prefix-n {
+	display: block;
+	font-size: calc(2.75 * var(--u));
+	line-height: calc(3 * var(--u));
+	font-variant-numeric: tabular-nums;
+	color: var(--silk-dim);
+}
+.shp-prefix[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+/* Everything the named families did not take. It sits in the 16u the old
+   "N of M" readout held — deliberately, because that is what keeps the filter
+   row inside the 123u the captures table already asks for, so the table stays
+   the card's widest thing. Narrower than a family chip because "other" is
+   five characters and no listing can make it longer. */
+.shp-rest { width: calc(16 * var(--u)); }
+.shp-rescan { width: calc(16 * var(--u)); text-align: center; }
+/* Three sources, three counts, one width each — a count going from 0 to 276
+   must not widen its own button and shuffle its neighbours. */
+/* The count is a COUNT, not an address. "Board 259" on a Duet reads as CAN
+   board 259, and "Tool 12" as tool 12 — both things this machine could
+   plausibly have. Parentheses in the markup say so; tabular figures keep the
+   chip from resizing as counts change while a listing streams in. */
+.shp-src-n { font-variant-numeric: tabular-nums; opacity: 0.72; }
+
+.shp-src-pick { display: flex; gap: calc(1 * var(--u)); margin-left: auto; }
+.shp-src {
+	width: calc(22 * var(--u));
+	/* .shp-pick sets padding 0 and line-height 1, so a chip that adds a border
+	   sits it 1px off the glyphs. Height + matching line-height rather than
+	   padding: box-sizing is not global here, and padding on a fixed-width chip
+	   would push it past the 22u the row was measured with. 6u fits inside the
+	   controls row's declared 8u, so the card's floor is unchanged. */
+	height: calc(6 * var(--u));
+	/* Same floor as .shp-prefix, for the same reason (#136). */
+	min-height: calc(6 * var(--u));
+	line-height: calc(6 * var(--u));
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+	overflow: hidden;
+	white-space: nowrap;
+}
+.shp-src[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+/* Sized in u like everything else. A native checkbox is ~13 SCREEN pixels
+   whatever --u is, which would put a term that does not scale into this card's
+   minimum width — the same defect the scrollbar caused in .shp-scroll. */
+.shp-check {
+	display: block;
+	width: calc(3.5 * var(--u));
+	height: calc(3.5 * var(--u));
+	margin: 0;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
+/* Every row is the same height whatever is in it. A checkbox is an inline
+   replaced element, so its line box carries a descender the text-only rows do
+   not — measured 33px against 32px, which meant switching source shifted every
+   row below the first by a pixel per row. Declared, so the geometry is the
+   table's rather than its content's. */
+.shp-captures td { height: calc(8 * var(--u)); }
+/* An empty slot where a source has fewer name families than the row has
+   places. It holds the geometry and nothing else — no label, no focus stop,
+   and hidden from assistive tech. */
+.shp-prefix:disabled { box-shadow: none; cursor: default; }
+.shp-c-sel { width: calc(7 * var(--u)); }
+.shp-c-when { width: calc(22 * var(--u)); }
+.shp-when { color: var(--silk-dim); font-size: calc(3.125 * var(--u)); }
+/* A capture whose CSV the card no longer holds (GitHub #59). Struck through
+   AND in the fault colour, because a mark that is only a colour is not a mark
+   for everyone — and the word "missing" stands in the When column beside it,
+   so the news is in text either way. Neither declaration takes layout space:
+   the row, the column track and the figures to the right are where they were,
+   which matters because the numbers are still true. The fit was computed from
+   bytes that existed; what died with the file is the ability to draw it. */
+.shp-gone { text-decoration: line-through; color: var(--fault); }
+/* Selection is the row's background (tr.shp-on), so a picked dead row keeps
+   the fault colour rather than reading as an ordinary accent. */
+.shp-gone[aria-pressed="true"] { color: var(--fault); }
+.shp-gone-when { color: var(--fault); }
+
+/* The attribution bar: which tool this measurement is about. */
+.shp-pick-n { width: calc(19 * var(--u)); text-align: center; font-variant-numeric: tabular-nums; }
+.shp-target { display: flex; align-items: center; gap: calc(1.5 * var(--u)); margin-left: auto; }
+.shp-target .shp-cap { width: calc(8 * var(--u)); flex: 0 0 auto; }
+/* Fixed width, because the label switches between "Save to T2" and "Confirm"
+   and a button that resizes as it arms moves the row it is in at the exact
+   moment the operator is aiming at it. */
+.shp-save { width: calc(24 * var(--u)); text-align: center; }
+/* Two lines, always. The batch report carries "Fitted 11 of 12 — X 18.1 Hz
+   ζ 0.126 · Y 51.7 Hz ζ 0.076…", the idle hint carries a sentence, and a box
+   that grew with the longer of them would change the card's floor with its
+   state — the same defect as a row that moves, one step removed. */
+.shp-batch-note, .shp-sweep-note, .shp-listing-note {
+	flex: 0 0 auto;
+	margin: 0;
+	height: calc(10 * var(--u));
+	overflow: hidden;
+	color: var(--silk-dim);
+	font-size: calc(3.375 * var(--u));
+	line-height: calc(5 * var(--u));
+}
+/* FOUR lines, and a scroll that says so when a fifth arrives (#136).
+   ────────────────────────────────────────────────────────────────────────────
+   Three lines held the idle sentence — the physics an operator reads before
+   their first sweep — only at the width the card happens to be placed at. The
+   sentence reflows as the card narrows while a fixed box does not, so the tail
+   was cut with nothing saying it had been: measured 2026-08-28, three lines
+   were enough down to colSpan 130 and the card's own enforced stop is colSpan
+   125, so the clipping was reachable by an ordinary resize drag and started
+   ABOVE the floor. Four lines clear the stop at every scale step (0.75 / 1.0 /
+   1.5); the numbers are in the audit note on compose/defs.ts `shaping-sweep`.
+
+   THE HEIGHT STAYS FIXED, for the reason the shared rule above gives: a box
+   that grew with its content would change this card's floor with its state.
+   But four lines cannot be a guarantee either, because three of the seven
+   sweep states carry text whose length is not ours to choose — `failed` prints
+   the board's own reason (shaping/copy.ts sweepStateText) and `built` prints a
+   family name the operator invented. So the residue is made REACHABLE and
+   MARKED rather than cut: the box scrolls, and the two `local` gradients cover
+   the two `scroll` ones exactly when there is nothing more in that direction,
+   which paints an edge shadow if and only if text continues past the box.
+   Backgrounds take no layout space, so the cue costs no row and moves nothing
+   when it appears — the same discipline as the reserved second line above.
+   Scrollbar hidden for the same reason .panel-body hides its own: a bar
+   appearing would take inline space and reflow the sentence it is reporting on.
+
+   A `title` was considered and rejected — invisible on touch, and this machine
+   is driven by touch. */
+.shp-sweep-note {
+	height: calc(20 * var(--u));
+	overflow-y: auto;
+	scrollbar-width: none;
+	background:
+		linear-gradient(var(--mask-700) 40%, transparent) local top / 100% calc(5 * var(--u)) no-repeat,
+		linear-gradient(transparent, var(--mask-700) 60%) local bottom / 100% calc(5 * var(--u)) no-repeat,
+		radial-gradient(farthest-side at 50% 0, var(--silk-dim), transparent) scroll top / 100% calc(2 * var(--u)) no-repeat,
+		radial-gradient(farthest-side at 50% 100%, var(--silk-dim), transparent) scroll bottom / 100% calc(2 * var(--u)) no-repeat;
+}
+.shp-sweep-note::-webkit-scrollbar { display: none; }
+/* What Rescan would do for the source on screen, and what a row marked missing
+   means. It shares the batch note's geometry rather than restating it — one
+   declaration, one box — and only adds the gap to the table under it. Present
+   and two lines high in every state, so the explanation appearing when the
+   operator switches source does not move the table they are reading. */
+.shp-listing-note { margin-bottom: calc(2 * var(--u)); }
+
+
+/* ---------- Capture card (cards/ShapingCards.tsx · charts/mapData.ts) --------
+
+   The card that MOVES the machine, and the only one on this screen that does.
+   Everything below declares its own height for the usual reason and one extra:
+   this card is watched while a carriage crosses the bed, so the moment the
+   operator is looking hardest is exactly the moment a slot appearing would move
+   what they are reading. The editor rows, the map's stage, the run bar, the
+   progress track and the status box are all fixed boxes; only the bar's FILL
+   and the text inside the box change while a run happens.
+
+   Same declared-width discipline as the Decay and Sweep rows, and for the same
+   measured reason: a flex child's min-width defaults to its MIN-CONTENT, so a
+   number input and a run button reading `Measure T0 — 12` would put their own
+   glyph metrics — which do not scale with --u — into this card's minimum
+   width. */
+.shp-run-fields, .shp-run-bar {
+	flex: 0 0 auto;
+	display: flex;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: var(--ctl-gap);
+	margin-bottom: calc(2 * var(--u));
+	min-height: calc(8 * var(--u));
+}
+.shp-run-fields > *, .shp-run-bar > * { min-width: 0; flex: 0 0 auto; }
+.shp-run-fields .shp-cap { width: calc(8 * var(--u)); }
+
+/* One number and the word for what it is. The pair is the flex item, so the
+   unit cannot be separated from its input by a wrap. */
+.shp-run-field { display: flex; align-items: baseline; gap: calc(1 * var(--u)); }
+/* Declared, and `min-width: 0` from the rule above. A bare <input type=number>
+   contributes a content-based minimum whatever basis it is given, and four of
+   them would set this card's floor between them. */
+.shp-run-num {
+	width: calc(13 * var(--u));
+	font: 400 calc(3.5 * var(--u))/1 ui-monospace, "Cascadia Code", Consolas, monospace;
+	font-variant-numeric: tabular-nums;
+	color: var(--silk);
+	background: var(--mask-900);
+	border: 0;
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: 5px;
+	padding: calc(1.25 * var(--u)) calc(1 * var(--u));
+	text-align: right;
+}
+.shp-run-num:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+/* A DERIVED number in the row of typed ones — how long the longest pass of this
+   run records. It borrows .shp-run-num's box so the row's geometry is identical
+   whether the slot holds an input or a readout (it replaced the Samples input,
+   which the tool now works out for itself), and drops the affordances that would
+   invite an edit: no fill, no hairline, dimmed. `display: block` because a
+   <span> is inline by default and would not take the declared width. */
+.shp-run-fact {
+	display: block;
+	background: none;
+	box-shadow: none;
+	color: var(--silk-dim);
+}
+.shp-run-unit { font-size: calc(3.125 * var(--u)); color: var(--silk-dim); }
+
+/* Which run this card is set up for. The same chip as the tool picker, because
+   they are the same kind of choice — one click, one lit thing — and two
+   surfaces that look alike should behave alike. */
+.shp-run-chip {
+	width: calc(17 * var(--u));
+	height: calc(6 * var(--u));
+	line-height: calc(6 * var(--u));
+	text-align: center;
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+}
+.shp-run-chip[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+/* The run's name, which becomes the capture files' prefix. Takes the slack, so
+   the chips stay left and the count stays right whatever is typed. */
+.shp-run-name { flex: 1 1 auto; width: calc(28 * var(--u)); font-size: calc(3.5 * var(--u)); padding: calc(1.25 * var(--u)) calc(1.5 * var(--u)); }
+.shp-run-count {
+	width: calc(20 * var(--u));
+	text-align: right;
+	font-size: calc(3.125 * var(--u));
+	color: var(--silk-dim);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* The map's box, declared by the STAGE and not by the drawing — the drawing is
+   fitted to the stage, never the other way round. 46u because the plan is a
+   cross or an L inside a rectangle and the thing being read off it is the
+   SHAPE — where the moves are relative to the box — which a smaller stage
+   stops answering. */
+.shp-map-stage {
+	flex: 0 0 auto;
+	position: relative;
+	/* A FIXED width as well as a fixed height, which is the difference between
+	   this stage and the chart stages beside it. Those hold a canvas — one child,
+	   whose pixels the layout audit cannot see move — and may safely fill the
+	   card. This holds an SVG whose every leg is a DOM child, so a stage that grew
+	   with the card would move all thirteen of them on a resize: measured 9 moved
+	   children at a full-width stage, none at this one. It is the better drawing
+	   anyway — a map that means the same thing at every card width.
+
+	   Both numbers are NOT declared here. They come from MAP_STAGE
+	   (charts/mapData.ts) as an inline style, because the same two numbers are
+	   what the viewBox is fitted to — declared in both places they would
+	   eventually disagree, and the symptom is the drawing hanging out of the
+	   box it was fitted for. The stylesheet keeps everything that is not a
+	   dimension. `border-box` so the padding is the SVG's breathing room
+	   INSIDE the declared box rather than something added to it. */
+	box-sizing: border-box;
+	margin-bottom: calc(1 * var(--u));
+	background: var(--mask-900);
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+	overflow: hidden;
+}
+/* The SVG IS the stage's content box, and says so. It used to be absolutely
+   positioned with all four insets and `width: auto; height: auto`, which reads
+   as "fill the inset box" and is not what a replaced element does: measured in
+   Chromium, such an SVG takes its width from the left/right insets and then
+   derives its HEIGHT from the ratio its viewBox implies, ignoring top and
+   bottom. A square viewBox made a 220 x 220 box in a 220 x 172 opening and the
+   bottom 48px went under `overflow: hidden`. Two percentages of an in-flow
+   block child have no such rule to get wrong. */
+.shp-map { display: block; width: 100%; height: 100%; }
+.shp-map-empty {
+	position: absolute;
+	inset: 0;
+	margin: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0 calc(4 * var(--u));
+	text-align: center;
+	font-size: calc(3.375 * var(--u));
+	color: var(--gold);
+}
+/* The envelope: the box the operator drew, and the only thing on this drawing
+   that is not a move. */
+.shp-map-box { fill: none; stroke: var(--hairline); }
+/* The legs the accelerometer is armed for — the whole reason for the run — and
+   the positioning moves that are not being recorded. Two weights and two
+   colours, because drawn alike they would tell an operator the machine is about
+   to record twice what it will. */
+.shp-map-leg { stroke: var(--accent); fill: none; stroke-linecap: round; }
+.shp-map-travel { stroke: var(--silk-dim); fill: none; opacity: 0.7; }
+/* Where the carriage is now. Hollow, so it reads as a position rather than as
+   another leg, and drawn last so it is never hidden under one. */
+.shp-map-here { fill: none; stroke: var(--gold); }
+/* What the drawing adds up to, and the files it will write. Two slots on one
+   line: the summary takes the slack, the names are clipped rather than wrapped
+   — a caption that wrapped would make this row two lines on a narrow card. */
+.shp-map-cap {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: baseline;
+	gap: calc(2 * var(--u));
+	margin: 0 0 calc(2 * var(--u));
+	min-height: calc(5 * var(--u));
+	font-size: calc(3.125 * var(--u));
+	color: var(--silk-dim);
+	font-variant-numeric: tabular-nums;
+}
+/* DECLARED widths, not just `min-width: 0`. A nowrap flex item contributes its
+   whole min-content size to the container's intrinsic width whatever its
+   min-width is — `min-width: 0` only lets it shrink once the container has a
+   definite size — so these two spans were voting their own glyph metrics into
+   this card's floor: measured 146u for the caption alone, against a card the
+   screen gives 156. Declared, they contribute their declaration and the floor
+   goes back to the rows above. */
+.shp-map-cap > span:first-child { flex: 1 1 auto; width: calc(58 * var(--u)); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The file range, right-aligned and ellipsised from the LEFT: the two names
+   share a prefix and differ at the end, so the tail is the half worth keeping. */
+.shp-map-cap > span:last-child { flex: 0 1 auto; width: calc(44 * var(--u)); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+
+/* The two acts, in the order they are performed. Declared widths so the bar's
+   geometry is the same in every state — a button whose label goes from
+   `Measure T0 — 12` to `Confirm` must not move the one beside it. The Cancel
+   that sat between them is gone (#254); the run button's flex-grow takes its
+   width, so the bar's own box is the size it was. */
+.shp-run-go { flex: 1 1 auto; width: calc(46 * var(--u)); text-align: center; }
+.shp-run-save { width: calc(26 * var(--u)); text-align: center; }
+
+/* The progress track. Always drawn and always the same height; only the fill's
+   width changes, and that is a PERCENTAGE of its own track — a fraction of a
+   box whose size is already in u, so it follows the scale for free. */
+.shp-run-track {
+	flex: 0 0 auto;
+	height: calc(1.5 * var(--u));
+	margin-bottom: calc(1.5 * var(--u));
+	background: var(--mask-900);
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: 999px;
+	overflow: hidden;
+}
+.shp-run-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+
+/* Four lines, and it SCROLLS rather than growing. A failure sentence from the
+   run names the file that never appeared AND the directory it was not in, and
+   the two capture diagnoses differ only in that clause — so truncating it would
+   throw away the half that says which of the two things went wrong. A box that
+   grew to fit would change the card's floor with its state, which is the same
+   defect as a row that moves, one step removed. */
+.shp-run-note {
+	flex: 0 0 auto;
+	margin: 0;
+	height: calc(20 * var(--u));
+	overflow-y: auto;
+	color: var(--silk-dim);
+	font-size: calc(3.375 * var(--u));
+	line-height: calc(5 * var(--u));
+}
+
+/* ---------- Sweep card (cards/ShapingCards.tsx · charts/SweepHeatmap) --------
+
+   Speed x frequency x amplitude. Same governing rule as the Decay card: the
+   operator scans, picks a run, builds, looks — and nothing below the chart may
+   move while any of that happens. So every block declares its own size and the
+   chart's box comes from the STAGE rather than from the matrix in it. */
+/* Same declared-width discipline as the Decay card's rows, and for the same
+   measured reason: a flex child's min-width defaults to its MIN-CONTENT, so a
+   <select> holding `B_i1400_y8_5_f8_X` and a button reading `Save to T3` would
+   put their own glyph metrics — which do not scale with --u — into this card's
+   minimum width. The `> *` rule above applies it to the ROW, so a control added
+   later cannot reintroduce the defect. */
+.shp-sweep-bar .shp-cap { width: calc(8 * var(--u)); }
+/* The shared tool selection (compose/services.ts). Chips rather than a select
+   because this is the most load-bearing choice on the screen and it should be
+   one click, and because `aria-pressed` is what the status card's picker uses
+   — two surfaces onto one signal should look like one control. */
+.shp-tool-pick { display: flex; gap: calc(1 * var(--u)); overflow: hidden; }
+.shp-tool-chip {
+	width: calc(10 * var(--u));
+	height: calc(6 * var(--u));
+	line-height: calc(6 * var(--u));
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+}
+.shp-tool-chip[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
+/* One tool or none (the status card's picker only): disabled at the SAME
+   width/height as an enabled chip, never a narrower or omitted one — the
+   card's geometry must not depend on how many tools the machine reports. */
+.shp-tool-chip:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Where the full-step line comes from, or the reason there is none. Takes the
+   slack so the chips stay left, clipped rather than wrapping: it is a caption,
+   and a caption that wrapped would make this row two lines on a narrow card. */
+.shp-sweep-step {
+	flex: 1 1 auto;
+	text-align: right;
+	font-size: calc(3.125 * var(--u));
+	color: var(--silk-dim);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* A <select>'s min-content width is its LONGEST OPTION, and the longest here is
+   a family name off the operator's own board — `B_i1400_y8_5_f8_X · 2`. So the
+   width is declared AND floored, and the names that do not fit are the ones
+   the text of the option ellipsises. */
+.shp-family { flex: 1 1 auto; width: calc(40 * var(--u)); min-width: calc(30 * var(--u)); }
+/* The plot's box, declared here and not by the chart.
+   60u because the heat map's own floor is 36u of data area plus 15.5u of
+   gutters below it and 5u above — 56.5u — and a plot at exactly its floor has
+   one pixel of slack for the rounding in a percentage-positioned tick. The
+   chart fills this absolutely, so its backing store can never reach the card's
+   intrinsic width (see the wrapper note in SweepHeatmap.tsx). */
+.shp-sweep-stage {
+	flex: 1 1 auto;
+	display: flex;
+	min-height: calc(60 * var(--u));
+	min-width: calc(60 * var(--u));
+	margin-bottom: calc(2 * var(--u));
+}
+/* Three facts on one line, in fixed thirds. Thirds rather than content-sized,
+   so `9 speeds 10-60 mm/s` and `—` occupy the same box and the line does not
+   reflow when the first matrix lands. */
+.shp-sweep-read {
+	flex: 0 0 auto;
+	display: grid;
+	grid-template-columns: 1fr 1fr 1fr;
+	gap: var(--ctl-gap);
+	margin: 0 0 calc(1.5 * var(--u));
+	height: calc(5 * var(--u));
+	line-height: calc(5 * var(--u));
+	font-size: calc(3.25 * var(--u));
+	color: var(--silk-dim);
+	font-variant-numeric: tabular-nums;
+}
+.shp-sweep-read > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shp-sweep-read > span:nth-child(2) { text-align: center; }
+.shp-sweep-read > span:nth-child(3) { text-align: right; }
+
+/* ---------- The heat map itself (charts/SweepHeatmap.tsx) ----------
+
+   The chart was written with its host geometry inline, because the agent that
+   wrote it could not touch this file. It is here now, which buys the thing
+   inline style cannot: the four gutter widths are declared ONCE, as custom
+   properties on the host, and the six absolutely-positioned layers that have to
+   agree with the canvas about where the data area is read them instead of each
+   repeating four lengths. A gutter changed in one place cannot now put the
+   ticks and the canvas in different boxes.
+
+   What stays inline is only what is a FUNCTION OF THE DATA — a cell's
+   percentage offsets, a marker's x, the ramp's gradient — which is exactly the
+   split the rest of this app uses. */
+.shp-heat {
+	position: relative;
+	flex: 1;
+	/* 11u holds `200` at the label size with room to breathe; 3u on the right is
+	   half of the widest Hz label, so the last tick is not clipped. */
+	--heat-l: calc(11 * var(--u));
+	--heat-r: calc(3 * var(--u));
+	/* One row of fitted-mode labels above the plot. */
+	--heat-t: calc(5 * var(--u));
+	/* A row of Hz ticks (5u), then the axis title and the colour key (5.5u). */
+	--heat-tick: calc(5 * var(--u));
+	--heat-key: calc(5.5 * var(--u));
+	--heat-b: calc(10.5 * var(--u));
+	/* A floor on both axes: the data area must stay big enough that a column is
+	   wider than a pointer can be aimed at (charts/sweepData.ts MIN_CELL_W). */
+	min-width: calc(56 * var(--u));
+	min-height: calc(36 * var(--u));
+	font-variant-numeric: tabular-nums;
+}
+/* THE data area, and the reason the HTML text lines up with the canvas by
+   construction: every layer that has to agree about where the plot is uses this
+   one rule, so a percentage in a tick strip and a pixel in the canvas are the
+   same place. */
+.shp-heat-area {
+	position: absolute;
+	left: var(--heat-l);
+	right: var(--heat-r);
+	top: var(--heat-t);
+	bottom: var(--heat-b);
+}
+/* Hover paints NOTHING on the canvas: the ring and the tooltip are HTML layers
+   over it, so moving the pointer cannot trigger a repaint or a reflow. */
+.shp-heat-over { pointer-events: none; }
+/* The canvas is WRAPPED rather than inset directly — a replaced element with
+   `width: auto` takes its ATTRIBUTE size as an intrinsic size, so the backing
+   store's device-pixel width became a CSS width and the plot grew on every
+   measurement. Inside a plain block wrapper `width: 100%` is definite and the
+   intrinsic size never gets a vote. */
+.shp-heat-canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border-radius: var(--radius);
+	box-shadow: inset 0 0 0 1px var(--hairline);
+}
+/* The two tick strips. Same type, different box: one runs down the left gutter
+   and one across the bottom, and each is exactly as long as the data area's
+   matching side — which is what makes a percentage in HTML and a pixel on the
+   canvas the same place. */
+.shp-heat-speeds, .shp-heat-hz {
+	position: absolute;
+	font-size: calc(3 * var(--u));
+	color: var(--silk-dim);
+}
+.shp-heat-speeds {
+	left: 0;
+	width: var(--heat-l);
+	top: var(--heat-t);
+	bottom: var(--heat-b);
+}
+.shp-heat-speeds > span {
+	position: absolute;
+	right: calc(1.5 * var(--u));
+	transform: translateY(-50%);
+	white-space: nowrap;
+}
+/* The speed axis's title, in the top-left corner cell rather than in the tick
+   column — inside it, it collided with the topmost row's label. */
+/* The axis captions, in the same small-caps treatment: `mm/s` in the top-left
+   corner cell and `Hz (log)` under the plot. The corner rather than inside the
+   tick column, because there it collided with the topmost row's label. */
+.shp-heat-unit, .shp-heat-key {
+	position: absolute;
+	display: flex;
+	align-items: center;
+	font-size: calc(2.75 * var(--u));
+	color: var(--silk-dim);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+.shp-heat-unit {
+	left: 0;
+	top: 0;
+	width: var(--heat-l);
+	height: var(--heat-t);
+	justify-content: flex-end;
+	padding-right: calc(1.5 * var(--u));
+}
+.shp-heat-modes {
+	position: absolute;
+	left: var(--heat-l);
+	right: var(--heat-r);
+	top: 0;
+	height: var(--heat-t);
+}
+.shp-heat-modes > span {
+	bottom: calc(0.5 * var(--u));
+	font-size: calc(2.75 * var(--u));
+	color: var(--magenta);
+}
+/* The hovered cell, ringed in HTML. Two shadows: the inner one is the ring, the
+   outer one separates it from a saturated neighbour. */
+.shp-heat-ring {
+	position: absolute;
+	box-shadow: inset 0 0 0 1px var(--silk), 0 0 0 1px var(--mask-900);
+}
+.shp-heat-hz {
+	left: var(--heat-l);
+	right: var(--heat-r);
+	bottom: var(--heat-key);
+	height: var(--heat-tick);
+}
+/* Labels that hang off a position ON the axis: centred over their own x and
+   never wrapped, so a two-digit tick and a three-digit one point at the same
+   place. Shared with the fitted-mode labels above the plot. */
+.shp-heat-hz > span, .shp-heat-modes > span {
+	position: absolute;
+	transform: translateX(-50%);
+	white-space: nowrap;
+}
+.shp-heat-hz > span { top: calc(0.75 * var(--u)); }
+/* Axis title and colour key. Both are TEXT as well as colour: the scale is
+   never readable from the swatch alone. */
+.shp-heat-key {
+	left: var(--heat-l);
+	right: var(--heat-r);
+	bottom: 0;
+	height: var(--heat-key);
+	gap: calc(2 * var(--u));
+}
+.shp-heat-key .shp-heat-spacer { flex: 1; }
+/* A number is a number, not a heading. */
+.shp-heat-key .shp-heat-num { text-transform: none; letter-spacing: 0; }
+/* The loudest amplitude in the matrix, in a DECLARED box.
+   Measured: it renders as the em dash before a sweep exists and as `0.376 g`
+   after, and letting the flex row size it moved the swatch and the dB caption
+   24 px left the moment the first matrix arrived — three descendants moved by
+   data landing, on a card whose whole job is to be looked at. 14u holds
+   `0.0004 g`, the widest form `cellReadout` can produce. */
+.shp-heat-key .shp-heat-max {
+	width: calc(14 * var(--u));
+	text-align: right;
+	white-space: nowrap;
+	overflow: hidden;
+}
+.shp-heat-ramp {
+	width: calc(20 * var(--u));
+	height: calc(2 * var(--u));
+	box-shadow: inset 0 0 0 1px var(--hairline);
+	border-radius: var(--radius);
+}
+.shp-heat-tip {
+	position: absolute;
+	transform: translate(-50%, calc(-100% - 1 * var(--u)));
+	padding: calc(1 * var(--u)) calc(1.75 * var(--u));
+	background: var(--mask-700);
+	color: var(--silk);
+	box-shadow: inset 0 0 0 1px var(--hairline), 0 2px 8px rgba(0, 0, 0, 0.28);
+	border-radius: var(--radius);
+	white-space: nowrap;
+	font-size: calc(3 * var(--u));
+	display: flex;
+	gap: calc(1.5 * var(--u));
+}
+.shp-heat-tip .shp-heat-hz-v { color: var(--accent); }
+
+/* No `@media (max-width: …)` block, and that is a decision rather than an
+   omission. These cards were written with one — fact rows stacking to a single
+   column on a phone, narrower table tracks — and measured at a 504 px viewport
+   it made things WORSE, not better: the canvas is a fixed 624-cell grid that
+   PANS at narrow viewports (canvas width 2496 px on every screen, measured
+   2026-08-22 on Machine, Control, Bed and this one alike), so a card is exactly
+   as wide on a phone as on a monitor. Stacking bought no width and cost 67 px
+   of height, which the Capture card then overflowed at its own default size.
+
+   Card width is a property of the CARD — what the operator dragged it to — not
+   of the viewport, which is precisely why a viewport media query is the wrong
+   instrument for it (memory: dev-vs-device-check-breakpoints). What makes these
+   cards usable on a phone is that every length is in u: at the 0.75 scale step
+   the widest of the eight (Shaping, 118 cells) is 354 px, inside a 390 px
+   phone, and the narrowest is 198 px. */

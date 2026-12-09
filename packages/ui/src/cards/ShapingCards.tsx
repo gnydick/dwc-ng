@@ -66,6 +66,17 @@ import type { MacroRead } from "../compose/shapingService.ts";
  * not quietly stop the registration — it fails to compile.
  */
 export { shapingService } from "../compose/shapingService.ts";
+/**
+ * The Lab's rules, in THIS chunk too, for the same reason (#276).
+ *
+ * `?inline` makes the sheet a string in this module instead of a file beside
+ * it, so opening the screen is still one request. It is installed here, at
+ * module scope: this module is evaluated once, before any body in it can
+ * render, so no Lab card is ever drawn without its rules.
+ */
+import labSheet from "./ShapingCards.css?inline";
+import { installStyleSheet } from "../util/styleSheet.ts";
+installStyleSheet("shaping-lab", labSheet);
 import { nextStep, SHAPING_STEPS, type StepInputs, type StepSpec } from "../shaping/steps.ts";
 import { productsFor } from "../shaping/evidence/products.ts";
 import { reportText } from "../shaping/accelReport.ts";
@@ -401,7 +412,7 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 				</div>
 			</div>
 			{/* The tools table lives in a region of DECLARED height (.shp-tools-region,
-			    app.css) rather than sizing itself from its rows. Opening the tpost
+			    cards/ShapingCards.css) rather than sizing itself from its rows. Opening the tpost
 			    disclosure below adds a <tr> INSIDE that box, so it changes the card's
 			    content size by nothing at all and the "Steps" list under it does not
 			    move — the same construction .om-inspector / .om-tree already use for
@@ -1203,7 +1214,7 @@ type DecaySource = CaptureSource;
 
 const SOURCES: readonly DecaySource[] = ["tool", "board", "imported"];
 
-/** The chart's key, as fixed rows. Colours live in app.css beside the ones the
+/** The chart's key, as fixed rows. Colours live in ShapingCards.css beside the ones the
  *  chart reads through themeColors, so there is one place per line. */
 const DECAY_KEY = [
 	{ cls: "shp-key-raw", label: "raw g" },

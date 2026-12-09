@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { SCALES, DEFAULT_SCALE, parseScale, legacyPitchToScale } from "../src/shell/scale.ts";
+import { appStyles } from "./helpers/styles.ts";
 
 const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const indexCss = stripComments(readFileSync(fileURLToPath(new URL("../src/index.css", import.meta.url)), "utf8"));
-const appCss = stripComments(readFileSync(fileURLToPath(new URL("../src/app.css", import.meta.url)), "utf8"));
+const appCss = stripComments(appStyles());
 
 const unitOf = (id: string): number => {
 	if (id === DEFAULT_SCALE) return Number(/:root\s*\{[^}]*--u:\s*([\d.]+)px/.exec(indexCss)![1]);

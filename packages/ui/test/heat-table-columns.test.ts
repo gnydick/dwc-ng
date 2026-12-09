@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { appStyles } from "./helpers/styles.ts";
 
 /**
  * The Tools & heaters table is `table-layout: fixed` with per-column pixel
@@ -28,7 +29,7 @@ import { fileURLToPath } from "node:url";
 const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
 
 const here = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
-const appCss = stripComments(here("../src/app.css"));
+const appCss = stripComments(appStyles());
 const cardTsx = here("../src/cards/ToolsHeatersCard.tsx");
 
 /** The block a `@media (<condition>) {` opens, by brace matching. */

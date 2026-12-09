@@ -5,6 +5,7 @@ import {
 } from "../src/control/setpointCommit.ts";
 import { cmd } from "../src/control/commands.ts";
 import { readFileSync } from "node:fs";
+import { appStyles } from "./helpers/styles.ts";
 
 // --- what a press sends ------------------------------------------------------
 //
@@ -157,7 +158,7 @@ test("at-target travels by classList and the stylesheet reads it", () => {
 	assert.match(btn, /classList=\{\{[\s\S]*?"at-target": props\.atTarget === true/,
 		"at-target must be a classList entry, not part of the class string");
 
-	const css = read("../src/app.css");
+	const css = appStyles();
 	assert.ok(css.includes(".mode-key.is-engaged.at-target"),
 		"arrival must add something on top of the confirmed (solid) state");
 });
@@ -167,7 +168,7 @@ test("at-target travels by classList and the stylesheet reads it", () => {
  * of that ladder needs a rule, or the operator is guessing.
  */
 test("every state of the mode key is drawn", () => {
-	const css = read("../src/app.css");
+	const css = appStyles();
 	for (const selector of [
 		".mode-key.is-applied:not(.is-engaged)",   // armed: next press activates
 		".gcode-btn.is-pending",                   // an unwritten edit
