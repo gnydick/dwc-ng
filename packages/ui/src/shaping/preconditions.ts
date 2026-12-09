@@ -15,6 +15,7 @@
  */
 
 import type { Envelope, ShapingConfig } from "../config/types.ts";
+import { MachineStatus, isIdle } from "../om/machineStatus.ts";
 import type { ObjectModel, Shaping } from "../om/types.ts";
 // The one definition lives in its own module so the EAGER Settings card can
 // reach it without dragging this file onto the critical path (#126). Re-
@@ -194,8 +195,11 @@ export class Preconditions {
 	 * sensor.
 	 */
 	static read(om: ObjectModel, cfg: ShapingConfig, sensor: AccelTarget | AccelResolution, now: number): ReadResult {
+		// Idle is om/machineStatus.ts's reading, not a comparison made here:
+		// held and a status this build does not know both refuse. The refusal
+		// carries the board's own word.
 		const status = om.state.status;
-		if (status !== "idle") return { ok: false, refusal: { kind: "not-idle", status } };
+		if (!isIdle(MachineStatus.read(status))) return { ok: false, refusal: { kind: "not-idle", status } };
 
 		// FIRST among the machine facts, because it is the one the whole of #51
 		// hangs on and it costs nothing: a run that cannot say which head is on

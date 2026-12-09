@@ -34,6 +34,10 @@ import {
 const READ_REFUSALS: ReadonlyArray<{ name: string; over: ModelOverrides; cfg?: ShapingConfig; addr?: AccelTarget; want: Refusal }> = [
 	{ name: "printing is not idle", over: { status: "processing" }, want: { kind: "not-idle", status: "processing" } },
 	{ name: "halted is not idle", over: { status: "halted" }, want: { kind: "not-idle", status: "halted" } },
+	// RRF 3.7.1's feed hold, and a status no pinned line has: neither is idle,
+	// and each is named in the refusal by the word the board gave.
+	{ name: "held is not idle", over: { status: "held" }, want: { kind: "not-idle", status: "held" } },
+	{ name: "an unknown status is not idle", over: { status: "warpDrive" }, want: { kind: "not-idle", status: "warpDrive" } },
 	{ name: "X unhomed", over: { axes: [axis("X", false, 100), axis("Y", true, 100)] }, want: { kind: "not-homed", axes: "X" } },
 	{ name: "both unhomed", over: { axes: [axis("X", false, null), axis("Y", false, null)] }, want: { kind: "not-homed", axes: "XY" } },
 	{ name: "Y missing entirely", over: { axes: [axis("X", true, 100)] }, want: { kind: "not-homed", axes: "Y" } },
@@ -52,6 +56,11 @@ for (const row of READ_REFUSALS) {
 		assert.deepEqual(r.refusal, row.want);
 	});
 }
+
+test("the not-idle refusal reads the same for held and for an unknown status as for any other", () => {
+	assert.equal(refusalText({ kind: "not-idle", status: "held" }), "machine is busy (held)");
+	assert.equal(refusalText({ kind: "not-idle", status: "warpDrive" }), "machine is busy (warpDrive)");
+});
 
 test("Preconditions.read on a ready machine carries the read time, position and prior shaper", () => {
 	const r = Preconditions.read(modelWith({ shaping: EI2_PRIOR }), config(), TOOLBOARD, NOW);

@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 195 invariants · 168 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 197 invariants · 170 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1059,6 +1059,16 @@ in the diff that drops it.
 
 `packages/mock-duet/src/gcode.ts:105`
 
+### `mock-duet/held-status-is-a-view-over-the-status-beneath` — rung 6
+
+**Mechanism.** choke-point — the om setter is the only way a model becomes the served model and it binds every one here, so state.status is an accessor: reads answer "held" while the hold flag is set (unless the status beneath outranks a hold), and writes go to the status beneath. The hold flag is private to Machine, set only by feedHold, whose 3.6.3 arm cannot set it, and cleared only by releaseFeedHold, finishJob and reset. So there is no saved "status before the hold" to go stale: a handler that writes state.status during a hold (M112 halting, a job ending) changes what the release goes back to, and a 3.6.3 machine has no way to read "held"
+
+**Why.** the firmware does not have a held state among the others either: it reports held while the hold is active and whatever the pause and print states say once it is not ("If the job was paused before the hold, it stays paused"). Storing "held" in the field would need the old status remembered beside it, and every one of the handlers that write the field directly would have to know to update the copy
+
+**Debt — promotion.** promotion to 7 needs a typed model: Om is Record<string, any>, so nothing at compile time stops a handler replacing om.state with a fresh object that has no accessor (the same limit as motion-system-mirrors-are-read-not-stored in firmware.ts).
+
+`packages/mock-duet/src/machine.ts:54`
+
 ### `mock-duet/mock-state-atomic-replace` — rung 6
 
 **Mechanism.** choke-point. `writeAtomic` below is the only function in the package that opens a file for writing, and it writes a temp file in the destination's own directory, fsyncs it, and renames it over the destination. A reader therefore observes either the previous file or the new one, never a prefix of the new one — the mock is routinely killed with `Stop-Process -Force`, which can land between any two bytes. On top of that the file carries a CRC-32 of its payload, so a file damaged by anything OUTSIDE this writer is reported unreadable and the mock starts clean, rather than restoring half a machine
@@ -1217,6 +1227,14 @@ in the diff that drops it.
 
 `packages/ui/src/om/estimates.ts:11`
 
+### `om/machine-status-is-read-once-and-switched-exhaustively` — rung 7
+
+**Mechanism.** sole-constructor type — the constructor is private and `read` is the only way to get one, so `known` is one of `MACHINE_STATUSES` or null and nothing else. `jobViewOf`, `preflightTone` and `isIdle` take this type, not text, and each is a `switch` over `known` that names every status and ends in `unhandledStatus(x: never)`: a status added to the list stops compilation at all three until each says what it shows or answers, and an unknown one is the `null` case, which is given no known status's colour, job state or control
+
+**Why.** the status was compared to string literals in three components, each with a branch for "anything else": the job card offered Pause and a busy chip for every status that was not `paused`. `held` — where the firmware refuses M25 and M24 is the control — fell into that branch, and so would any status a later firmware adds
+
+`packages/ui/src/om/machineStatus.ts:38`
+
 ### `om/no-confusable-heater-lines` — rung 8
 
 **Mechanism.** illegal state unrepresentable — the bed's and chamber's colours are not members of TOOL_COLORS, so "a tool drawing in the bed's colour" has no way to be produced. Not achieved by choosing colours carefully, which would be rung 1
@@ -1233,7 +1251,7 @@ in the diff that drops it.
 
 **Debt — promotion.** two routes in means the gate is not a gate, and om/speeds.ts re-parses currentMove at the point of DISPLAY to cover the ungated one — a second mechanism for the same property, i.e. the drift hazard. CORRECTED 2026-08-01. This used to say "promote by routing both through one entry that brands what it produces". Following that literally would have introduced a bug, measured rather than reasoned about: this function FILLS IN defaults for absent arrays, so conforming a PARTIAL patch invents them. conformModelKey("heat", { heaters: [...] }) returns that patch plus bedHeaters: [] and chamberHeaters: [], and deep-merging those empties over the store wipes the real lists — on this machine the bed heater would vanish from the UI mid-print. Pinned by test/om-conform.test.ts. The two routes are not one operation with two callers. A wholesale subtree may be completed from defaults because it IS the whole truth; a live patch may never be, because absence there means "unchanged", not "empty". The real promotion is a conform that distinguishes the two — filling only on replacement — and only then can both share an entry. Until that exists, speeds.ts's second parse is load bearing and must not be deleted as redundant.
 
-`packages/ui/src/om/types.ts:527`
+`packages/ui/src/om/types.ts:528`
 
 ### `om/position-frame-is-one-row` — rung 7
 
@@ -1293,7 +1311,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:366`
+`packages/ui/src/shaping/preconditions.ts:370`
 
 ### `shaping/a-selection-is-one-of-this-tools-own-results` — rung 7
 
@@ -1549,7 +1567,7 @@ in the diff that drops it.
 
 **Why.** the checks and the move must not be separable. A card that could assemble its own guard object would be free to omit the homed test, and an unhomed axis under a 200 mm/s G1 is a crash into the frame at full current — the failure this whole feature is built around
 
-`packages/ui/src/shaping/preconditions.ts:102`
+`packages/ui/src/shaping/preconditions.ts:103`
 
 ### `shaping/restore-is-structural` — rung 7
 

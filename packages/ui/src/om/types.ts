@@ -195,7 +195,8 @@ export interface MessageBox {
 
 /** reference/objectmodel/src/state/index.ts (State) */
 export interface MachineState {
-	/** "idle" | "processing" | "paused" | "halted" | "busy" | … */
+	/** The board's own word, which a later firmware can add to. Never compared
+	 *  to a literal: read it with MachineStatus.read (om/machineStatus.ts). */
 	status: string;
 	currentTool: number;
 	machineMode: string;
