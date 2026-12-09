@@ -33,6 +33,7 @@
  * allowlist entry would widen a motion fence to relocate code, which is a worse
  * trade than a file living beside the other services.
  */
+import { createEffect, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 import { cmd } from "../control/commands.ts";
 import { type AccelResolution, type AccelTarget, resolveAccel } from "../shaping/accelPresence.ts";
@@ -116,5 +117,67 @@ export function createAccelService(base: ServiceBaseCtx) {
 		await readAccel(n);
 	};
 
-	return { accelFor, accelResolution, accelReportFor, readAccel, setAccelRate };
+	/**
+	 * Ask every configured tool's accelerometer its rate, once per connection.
+	 *
+	 * WHEN to ask is decided here and by nothing a screen does. A screen says
+	 * only that it wants the reports (`wantReports`, which can be said any
+	 * number of times and means the same as saying it once); from then on a
+	 * read goes out when a tool's address is one this connection has not been
+	 * asked about, and for no other reason. The inputs are the connection, the
+	 * settings and the object model — not which tool a screen is showing and
+	 * not whether a card was mounted.
+	 *
+	 * @invariant accel-reports-are-asked-by-the-service-not-by-a-mount
+	 * @rung 6  choke-point — the Lab has one route to a report, `wantReports`,
+	 *          and it carries no tool and returns nothing: the only thing it
+	 *          can do is flip `wanted` from false to true, once. The reads are
+	 *          sent by the one effect below, keyed on `asked` (tool → the code
+	 *          it was asked with, cleared when the connection drops), so the
+	 *          same question is never sent twice on a connection — a read
+	 *          still in flight included. test/shaping-reset-review.test.ts
+	 *          drives it; the same file scans cards/ShapingCards.tsx for a
+	 *          `readAccel(` call, which is the route this replaced
+	 * @why the Capture card used to ask from an effect on the screen's tool,
+	 *      guarded by "no report yet". RESET puts the tool back to T0 and
+	 *      mounts the card again, so that effect could send M955 — and RESET
+	 *      sends nothing (shaping/screenReset.ts `reset-sends-nothing`). Found
+	 *      in review of #278
+	 * @debt `readAccel` is still a member, because Settings has a Read button
+	 *       that is the operator's own request. A Lab card could call it from
+	 *       an effect again; only the scan stops that — a new bypass route,
+	 *       which is what rung 6 fails to. Promote to 7 by giving the Lab a
+	 *       narrower view of this service that has no `readAccel` to name
+	 */
+	const [wanted, setWanted] = createSignal(false);
+	const asked = new Map<number, string>();
+	createEffect(() => {
+		if (!base.connected()) {
+			// A new connection may be a different board.
+			asked.clear();
+			return;
+		}
+		if (!wanted()) return;
+		const due: number[] = [];
+		for (const key of Object.keys(base.config.config.shaping.accelByTool)) {
+			const n = Number(key);
+			const addr = accelFor(n);
+			if (addr === null) continue;
+			const question = cmd.accelConfig(addr);
+			if (asked.get(n) === question) continue;
+			asked.set(n, question);
+			due.push(n);
+		}
+		if (due.length === 0) return;
+		// Sequential: RRF's embedded server tolerates very few concurrent
+		// requests, and this is a background read behind the live poll.
+		void (async () => {
+			for (const n of due) await readAccel(n);
+		})();
+	});
+	const wantReports = (): void => {
+		setWanted(true);
+	};
+
+	return { accelFor, accelResolution, accelReportFor, readAccel, setAccelRate, wantReports };
 }

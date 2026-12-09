@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 206 invariants · 179 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 209 invariants · 182 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -119,11 +119,11 @@ in the diff that drops it.
 
 **Mechanism.** choke-point — the three flows here that change the board or the card (`applyShaper`, `saveMeasurement`, `saveVerified`) run through `Epoch.commit` (util/epoch.ts), which is the one place the order is written: `prepare` is held on the lease, then `effect` and `record` run to the end and are handed NO lease — so there is nothing in their scope to stop them with — and only `screen` gets the lease back. A RESET during `prepare` ends the flow with nothing changed; a RESET after it cannot stop the record. test/shaping-supersede.test.ts holds the effect open across a RESET, lets the board accept it, and reads the store, the macro cache and the uploads; test/epoch.test.ts pins `commit` itself
 
-**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so
+**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so Two things keep the record standing after that. What `record` stores for an apply is a board fact, which RESET's discard of unsaved work cannot reach (shaping/store.ts `a-board-fact-outlives-a-discard`). And when the change was made but writing it to the card failed, `commit` says so (`changed`) and the apply reports it to the CURRENT session rather than through its own, possibly dead, lease
 
 **Debt — promotion.** nothing makes a NEW board-changing flow use `commit` rather than `task` — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing the connector's write methods to this service only inside `commit`'s `effect`, so a write outside one does not compile
 
-`packages/ui/src/compose/shapingService.ts:949`
+`packages/ui/src/compose/shapingService.ts:996`
 
 ### `compose/a-shaped-fingerprint-cannot-become-a-baseline` — rung 8
 
@@ -131,17 +131,27 @@ in the diff that drops it.
 
 **Why.** a baseline measured through a shaper ranks against modes that are not there, applies, and re-measures — nothing downstream can detect it and the output looks clean
 
-`packages/ui/src/compose/shapingService.ts:156`
+`packages/ui/src/compose/shapingService.ts:155`
 
 ### `compose/a-superseded-write-lands-nowhere` — rung 6
 
-**Mechanism.** choke-point — every piece of session state RESET clears (`motion`, `abortState`, `applyState`, `ranking`, `problem`, `runState`, `sweepPhase`) is a `leasedSignal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. The flows that change the board are the one exception, and it is deliberate: see `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
+**Mechanism.** choke-point — every piece of session state RESET clears (the run, abort, apply, rank and problem state, the batch and sweep phases, and since #278 the tool, the picks, the imports, the board listing, the remembered fits and the macro rows) is a `session.signal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. The flows that change the board are the one exception, and it is deliberate: see `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
 
 **Why.** the work in flight cannot be taken back — a code on the wire, a fit in the worker, an upload. Before this an apply that finished after a RESET wrote `done` over the reset screen, and an aborted run's fit could replace the batch of the run started after it
 
 **Debt — promotion.** a flow that asked for a FRESH lease after an `await` would write as if it were new — a bypass route, which is what rung 6 fails to. Promote to 7 by making `Epoch.lease` private to `task` and to the synchronous `act`, so a lease cannot be taken mid-flow
 
-`packages/ui/src/compose/shapingService.ts:430`
+`packages/ui/src/compose/shapingService.ts:257`
+
+### `compose/accel-reports-are-asked-by-the-service-not-by-a-mount` — rung 6
+
+**Mechanism.** choke-point — the Lab has one route to a report, `wantReports`, and it carries no tool and returns nothing: the only thing it can do is flip `wanted` from false to true, once. The reads are sent by the one effect below, keyed on `asked` (tool → the code it was asked with, cleared when the connection drops), so the same question is never sent twice on a connection — a read still in flight included. test/shaping-reset-review.test.ts drives it; the same file scans cards/ShapingCards.tsx for a `readAccel(` call, which is the route this replaced
+
+**Why.** the Capture card used to ask from an effect on the screen's tool, guarded by "no report yet". RESET puts the tool back to T0 and mounts the card again, so that effect could send M955 — and RESET sends nothing (shaping/screenReset.ts `reset-sends-nothing`). Found in review of #278
+
+**Debt — promotion.** `readAccel` is still a member, because Settings has a Read button that is the operator's own request. A Lab card could call it from an effect again; only the scan stops that — a new bypass route, which is what rung 6 fails to. Promote to 7 by giving the Lab a narrower view of this service that has no `readAccel` to name
+
+`packages/ui/src/compose/accelService.ts:131`
 
 ### `compose/additive-placement` — rung 7
 
@@ -251,7 +261,7 @@ in the diff that drops it.
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1122`
+`packages/ui/src/compose/shapingService.ts:1197`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -321,7 +331,7 @@ in the diff that drops it.
 
 **Why.** before this, an arm payload carrying its OWN tool (`{ kind: "save", tool }`) was how a stale arm was DETECTED — `save()` compared `armed().tool` against `svc.tool()` on every click. The review that closed GIT_90 round 2 traced every such comparison and found no reachable mis-save, but the mismatch was still REPRESENTABLE: two copies of "which tool" existed in the running code, and only careful reading kept them from disagreeing. Gabe, invoking cant-break-by-design: "it shouldn't be possible to mismatch tool identification in the same active code." Removing the second copy (the arm payloads no longer carry a tool at all — ShapingCards.tsx's Decay/Sweep/Capture save arms) and disarming on every tool change makes a stale arm impossible to CLICK rather than merely unprofitable to click: by the time a second click could fire a write, the control has already reverted to unarmed.
 
-`packages/ui/src/compose/shapingService.ts:725`
+`packages/ui/src/compose/shapingService.ts:769`
 
 ## config
 
@@ -1327,6 +1337,16 @@ in the diff that drops it.
 
 ## shaping
 
+### `shaping/a-board-fact-outlives-a-discard` — rung 6
+
+**Mechanism.** choke-point — `setApplied` is the one writer of a board fact and it writes HERE, not to `staged`. `discardUnsaved` names `staged` alone, so the screen's RESET has no statement that reaches this. The one thing that retires an entry is `save`, after its upload was accepted, and only when the entry is still the one it wrote. `resultsFor` lays the fact over whatever else the tool holds, so every reader sees it and the next save writes it. test/shaping-reset-review.test.ts holds the results upload open across a RESET, fails it, and reads the store
+
+**Why.** `applied` was staged like a ranking. RESET drops unsaved work (#278), so a RESET between "the board took M593" and "the results file was written" dropped it; when that upload then failed, a shaper that was on the machine was recorded nowhere. Found in review of #278
+
+**Debt — promotion.** one field today. A second board fact would need its own member here and its own line in `resultsFor`, and nothing makes whoever adds it choose this container over `staged` — a new bypass route, which is what rung 6 fails to. Promote to 7 by splitting `ToolResults` into a session part and a machine part, so a board fact has no setter that addresses `staged` at all
+
+`packages/ui/src/shaping/store.ts:317`
+
 ### `shaping/a-capture-is-proved-not-named` — rung 6
 
 **Mechanism.** choke-point over a total decision — this is the only route from a step to a capture's text: the download call lives inside this function, the `capture` event carries what it returns and nothing else, and the only value that reaches that call is the `read` arm of `gateFor`, a total function of (size, previous size, counter moved). Three proofs have to line up and none of them is a name. The DIRECTORY says the file has stopped growing (two equal, non-zero sizes). The OBJECT MODEL says the board finished a run since this watch opened, which is what dates the file to this pass rather than to last week's. The BYTES carry the `Rate n, overflows n` line RRF writes last, checked through `parseCapture` — the same parser the fitter is gated on, so there is no second idea in this codebase of what a complete capture looks like. Every other state is a `Waiting`, and `reasonFor` is an exhaustive switch with a `never` arm, so a state added without its own sentence stops compilation. Not rung 7: `Gate` is a string union, so a wrong edit inside `gateFor`'s three lines still compiles — what the types hold is that there is exactly one such place and that no caller can reach a capture around it
@@ -1341,7 +1361,7 @@ in the diff that drops it.
 
 **Why.** reported by Gabe, 2026-08-23: pick a capture on the Decay card, click a name-family chip that excludes it, and the chart plus every fitted number beside it blanked — even though the selection itself was intact. The filter exists to FIND rows; what is on screen is what the operator deliberately chose, and it stays until they choose another
 
-`packages/ui/src/shaping/captures.ts:648`
+`packages/ui/src/shaping/captures.ts:657`
 
 ### `shaping/a-fingerprint-cannot-be-held-without-saying-where-it-came-from` — rung 8
 
@@ -1567,11 +1587,11 @@ in the diff that drops it.
 
 **Why.** reported by Gabe, 2026-08-23, driving the deployed build against his board: the `ring1_` chip said 60 files and produced 12. The label came from a raw prefix tally and the click came from a filter that subtracted the sub-families shown beside it — two expressions for one claim, the same shape `step-readiness-has-one-answer` exists to prevent. The same row also covered 141 of his 259 files, leaving 118 in no bucket at all @limit nothing stops a caller filtering the listing by prefix itself instead of asking; what is gone is the SECOND ANSWER, not the ability to write a third. Promote by making a row unrenderable except through a bucket
 
-`packages/ui/src/shaping/captures.ts:448`
+`packages/ui/src/shaping/captures.ts:457`
 
-### `shaping/fits-are-dropped-only-by-a-reload` — rung 7
+### `shaping/fits-are-dropped-only-by-forget` — rung 7
 
-**Mechanism.** sole-constructor type — the returned object exposes `remember` and `forget` and nothing else; the Map is closed over and unreachable. There is no setter, no `clear(file)`, and no way to hand the cache a replacement, so the only code that can empty it is code that names `forget`, and that is `reload` alone. A selection change, a tool change or a failed batch cannot empty it because they have nothing to call
+**Mechanism.** sole-constructor type — the returned object exposes `remember` and `forget` and nothing else that writes; the Map is closed over and unreachable. There is no setter, no `clear(file)`, and no way to hand the cache a replacement, so the only code that can empty it is code that names `forget`. A selection change, a tool change or a failed batch cannot empty it, because the cards are never handed this object — they are handed the map it publishes. That is the whole of the rung-7 claim, and it says nothing about WHO names `forget`. One place does: `forgetCaptures` in compose/shapingService.ts, which two gestures call — Reload, and the session's restart, which is RESET (#278). This used to read "and that is `reload` alone", which stopped being true when RESET became the second. The count is held by a scan (test/shaping-reset-review.test.ts), which is rung 4 and is support for this sentence, not the mechanism of the invariant
 
 **Why.** reported by Gabe, 2026-08-23: fit the twelve `ring1_` captures, click the `ring1_v_` chip, and every fit was gone. The fits had been derived from `runState`, which `clearRun` resets on every selection change — correctly, because "fitted 12 of 12" beside a changed set of ticks is a stale CLAIM. The numbers are not a claim about the selection, so they had no business living in the same value @limit session only, and deliberately: a cached fit is not a measurement anybody asked to keep. The results file is where a measurement is kept, against a named tool and through an armed confirm, and writing cache entries there would recreate exactly the manufactured-state problem that boundary exists to prevent
 
@@ -1591,7 +1611,7 @@ in the diff that drops it.
 
 **Why.** the previous card asked nothing: a reference was rendered from its stored fit alone, so a capture whose file had been deleted was pixel for pixel a capture that was still there
 
-`packages/ui/src/shaping/captures.ts:230`
+`packages/ui/src/shaping/captures.ts:239`
 
 ### `shaping/next-step-comes-from-the-readiness-it-shows` — rung 7
 
@@ -1643,13 +1663,23 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/preconditions.ts:106`
 
+### `shaping/reset-leaves-a-fresh-screen` — rung 6
+
+**Mechanism.** choke-point, in two places that each have one route. The SERVICE's state: every signal in compose/shapingService.ts is made by its `Session` (util/epoch.ts) — the file does not import Solid's signal or store factory, which test/shaping-reset.test.ts scans for — and `Session.restart` puts every `signal` and `held` back to how it began in one statement. There is no list of things to clear, so there is no list for a new signal to be missing from. The CARDS' state: every Lab body is mounted by one loader (compose/cards.tsx `lazyShaping`) inside `ShapingSessionScope`, which is keyed on the session's generation. A RESET disposes every body and mounts it again, so a card's own signals and its charts are not cleared one by one — they are gone with the mount that owned them — and each new mount puts its card's scroll box back to the top. Measured on the mock (#278): all eight cards have the same text, controls, canvases and rects after RESET as after a reload
+
+**Why.** #254 wrote RESET as a list of seven setters. A list is what someone has to keep: it had no entry for the tool, the picked capture, the graphs or the unsaved results, and on a screen that was not stuck the button changed nothing the operator could see
+
+**Debt — promotion.** three routes round it, which is what rung 6 fails to. A signal made with `session.kept` outlives a RESET by declaration, and nothing checks the declaration is right. State held outside a signal (a cache, a flag) is restored only when someone writes its `session.held`. And a module-level variable in a card file belongs to no mount. Promote by building the service itself per session, so a restart is a new service: that needs the results-file mirror to move out of the service first, or every RESET would re-read the card
+
+`packages/ui/src/shaping/screenReset.ts:37`
+
 ### `shaping/reset-sends-nothing` — rung 6
 
-**Mechanism.** choke-point — `resetScreen` is the whole of what RESET does (the service's `reset` is this call and nothing beside it), and what it can reach is `ScreenState`: readers and setters of signals, `dropRun` and `supersede`. No connector is a member, this module imports none, and a call to the connector's send is fenced out of this directory (test/shaping-motion-fence.test.ts), so a send has nothing to be written with here. test/machine-abort.test.ts drives the real service through a connector that records every call of every method and asserts the list is empty
+**Mechanism.** choke-point — `resetScreen` is the whole of what RESET does (the service's `reset` is this call and nothing beside it), and what it can reach is `ScreenState`: the motion slot's reader and setter, `dropRun` and `restart`. No connector is a member, this module imports none, and a call to the connector's send is fenced out of this directory (test/shaping-motion-fence.test.ts), so a send has nothing to be written with here. test/machine-abort.test.ts drives the real service through a connector that records every call of every method and asserts the list is empty; test/shaping-reset.test.ts does the same on a connected machine whose card holds a results file, so a re-read of that file would be seen too
 
 **Why.** RESET is the button for a screen the operator no longer trusts. If it could move the machine it would not be safe to press in exactly the state it exists for
 
-**Debt — promotion.** the members are closures the service writes, so a send could still be smuggled in behind one of them — a new bypass route, which is what rung 6 fails to. Promote to 7 by making the members the Solid setters themselves (typed as `Setter<T>`), so there is no closure to hide one in
+**Debt — promotion.** the members are closures the service writes, so a send could still be smuggled in behind one of them — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing this module the `Session` itself (util/epoch.ts), which has no connector to reach, in place of a `restart` closure
 
 `packages/ui/src/shaping/screenReset.ts:16`
 

@@ -365,13 +365,15 @@ test("positive control: a run nobody reset does deliver what it measured", () =>
 	});
 });
 
-test("RESET keeps a measurement that is fitted but not yet saved", () => {
+test("RESET drops a measurement that is fitted but not yet saved", () => {
+	// #278 replaced #254's "kept: anything measured": a fresh screen has no
+	// unsaved batch. test/shaping-reset.test.ts holds the rest of that ruling.
 	createRoot(dispose => {
 		const { base } = serviceWith("3.7.1");
 		const svc = shapingService(base);
 		svc.beginMotion()!.fitted([], { kind: "baseline" }, null);
 		svc.reset();
-		assert.equal(svc.runState().kind, "fitted", "RESET is for the screen's run state, not for results");
+		assert.deepEqual(svc.runState(), { kind: "idle" });
 		dispose();
 	});
 });

@@ -38,8 +38,7 @@
  *
  * Nothing about WHAT the service does changed when it moved.
  */
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createEffect, createMemo, onCleanup } from "solid-js";
 import { createShapingStore, verifyAnalysis } from "../shaping/store.ts";
 import { type CaptureRecord, fingerprintOf, RESULTS_PATH, type ToolResults } from "../shaping/results.ts";
 import { Preconditions, type Refusal, travelAcceleration } from "../shaping/preconditions.ts";
@@ -65,7 +64,7 @@ import { cmd } from "../control/commands.ts";
 import { sweepSentence, type SweepPhase, type SweepState } from "../shaping/sweepRun.ts";
 import { motionBusy, type MotionState, stoppedShort } from "../shaping/motionRun.ts";
 import { resetScreen } from "../shaping/screenReset.ts";
-import { Epoch, type Lease, leasedSignal } from "../util/epoch.ts";
+import { type Lease, Session } from "../util/epoch.ts";
 import { createFitCache } from "../shaping/fitCache.ts";
 import type { ServiceBaseCtx } from "./services.ts";
 
@@ -239,7 +238,54 @@ const RANKED_KEPT = 40;
  */
 export function shapingService(base: ServiceBaseCtx) {
 	const store = createShapingStore(base.connector);
-	const [tool, setToolNow] = createSignal(0);
+	/**
+	 * Which generation of this screen a write belongs to (util/epoch.ts).
+	 *
+	 * Two epochs, one mechanism. `screen` is the session's own epoch, advanced
+	 * by RESET (`session.restart`) and by nothing else. `runs` is its child,
+	 * advanced when a run takes the motion slot — so a newer run supersedes the
+	 * last run's late writes, and a RESET supersedes everything, runs included.
+	 *
+	 * `session` is also where every signal of this service is made
+	 * (util/epoch.ts `Session`): `session.signal` for state a RESET puts back
+	 * to how a fresh load starts it, `session.kept` for the few that outlive a
+	 * RESET on purpose. This file does not import Solid's own signal or store
+	 * factory at all (test/shaping-reset.test.ts), so a new piece of state
+	 * cannot be added without saying which of the two it is
+	 * (shaping/screenReset.ts `reset-leaves-a-fresh-screen`).
+	 *
+	 * @invariant a-superseded-write-lands-nowhere
+	 * @rung 6  choke-point — every piece of session state RESET clears (the
+	 *          run, abort, apply, rank and problem state, the batch and sweep
+	 *          phases, and since #278 the tool, the picks, the imports, the
+	 *          board listing, the remembered fits and the macro rows) is a
+	 *          `session.signal`: its plain setter is never returned, so the
+	 *          only way to write one is with a `Lease`, and a lease taken
+	 *          before a RESET (or, for a run, before a newer run) writes
+	 *          nothing. An asynchronous flow takes ONE
+	 *          lease when it starts (`screen.task`) and awaits through
+	 *          `lease.hold`, which ends the flow at the first step that
+	 *          finishes after it was superseded — so it also sends and stores
+	 *          nothing further. The flows that change the board are the one
+	 *          exception, and it is deliberate: see
+	 *          `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or
+	 *          an upload open across a RESET and across a new run, lets it
+	 *          finish, and reads the state
+	 * @why the work in flight cannot be taken back — a code on the wire, a fit
+	 *      in the worker, an upload. Before this an apply that finished after a
+	 *      RESET wrote `done` over the reset screen, and an aborted run's fit
+	 *      could replace the batch of the run started after it
+	 * @debt a flow that asked for a FRESH lease after an `await` would write as
+	 *       if it were new — a bypass route, which is what rung 6 fails to.
+	 *       Promote to 7 by making `Epoch.lease` private to `task` and to the
+	 *       synchronous `act`, so a lease cannot be taken mid-flow
+	 */
+	const session = new Session();
+	const screen = session.epoch;
+	const runs = screen.child();
+	/** For a write made in the same tick as the gesture that caused it. */
+	const now = (): Lease => screen.lease();
+	const [tool, setToolNow] = session.signal(0);
 	/**
 	 * The spec the operator tapped, held as the spec's KEY rather than a row
 	 * index, and `null` while nobody has tapped anything.
@@ -251,7 +297,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * position. What the key resolves to is `selection` below, which is the one
 	 * value every acting card reads (shaping/selection.ts).
 	 */
-	const [specPick, setSpecPick] = createSignal<SpecKey | null>(null);
+	const [specPick, setSpecPick] = session.signal<SpecKey | null>(null);
 
 	/**
 	 * Which capture the Decay card is drawing, held as the source's KEY rather
@@ -263,7 +309,8 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * capture the moment either half grows. `null` is "nothing picked", which
 	 * is the state the card opens in and the state a tool change returns it to.
 	 */
-	const [capturePick, setCapturePick] = createSignal<string | null>(null);
+	const [capturePick, setCapturePickNow] = session.signal<string | null>(null);
+	const setCapturePick = (key: string | null): void => { setCapturePickNow(now(), key); };
 
 	/**
 	 * CSVs the operator brought in from their own computer this session.
@@ -274,7 +321,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * this tool's data would make the next fingerprint a mixture of the two.
 	 * They live for as long as the screen does and no longer.
 	 */
-	const [imports, setImports] = createSignal<readonly ImportedCapture[]>([]);
+	const [imports, setImports] = session.signal<readonly ImportedCapture[]>([]);
 	let importSeq = 0;
 
 	/**
@@ -291,25 +338,36 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * and carries the engine's own reason (`worker.ts describe`), because
 	 * "nothing appeared" and "this file has overflows in it" are the two
 	 * outcomes an operator most needs told apart.
+	 *
+	 * Two calls, not one: `beginImport()` when the operator picks the files,
+	 * and what it returns once per file as each is read. It answers null for a
+	 * file that arrives after a RESET.
 	 */
-	const addImport = (file: string, text: string): string => {
-		const ref = importRef(importSeq++, file, text);
-		const parts = captureNameParts(file);
-		setImports(list => [...list, { ref, axis: parts.axis, dir: parts.dir, rep: parts.rep, fit: null, problem: "" }]);
-		// The row is replaced rather than patched in place: `ImportedCapture` is
-		// readonly through and through, so the only way to change one is to make
-		// another, and a half-updated row cannot exist.
-		const settle = (change: Partial<ImportedCapture>): void => {
-			setImports(list => list.map(c => (c.ref.key === ref.key ? { ...c, ...change } : c)));
+	const beginImport = (): ((file: string, text: string) => string | null) => {
+		// The lease is taken with the GESTURE, before the browser has read a
+		// byte of the file. A file picked before a RESET and read after it
+		// belongs to the screen that is gone, and is not imported.
+		const lease = now();
+		return (file, text) => {
+			if (!lease.live) return null;
+			const ref = importRef(importSeq++, file, text);
+			const parts = captureNameParts(file);
+			setImports(lease, [...imports(), { ref, axis: parts.axis, dir: parts.dir, rep: parts.rep, fit: null, problem: "" }]);
+			// The row is replaced rather than patched in place: `ImportedCapture` is
+			// readonly through and through, so the only way to change one is to make
+			// another, and a half-updated row cannot exist.
+			const settle = (change: Partial<ImportedCapture>): void => {
+				setImports(lease, imports().map(c => (c.ref.key === ref.key ? { ...c, ...change } : c)));
+			};
+			void (async () => {
+				try {
+					settle({ fit: (await useEngine().fit(text, parts.axis)).fit });
+				} catch (err) {
+					settle({ problem: err instanceof Error ? err.message : String(err) });
+				}
+			})();
+			return ref.key;
 		};
-		void (async () => {
-			try {
-				settle({ fit: (await useEngine().fit(text, parts.axis)).fit });
-			} catch (err) {
-				settle({ problem: err instanceof Error ? err.message : String(err) });
-			}
-		})();
-		return ref.key;
 	};
 	const loader = createCaptureLoader(base.connector);
 
@@ -327,10 +385,13 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * again, and a fresh connection clears it because the SD card may not be
 	 * the same one.
 	 */
-	const [board, setBoard] = createSignal<readonly FileListEntry[]>([]);
-	const [boardState, setBoardState] = createSignal<BoardListingState>("unread");
-	const [boardError, setBoardError] = createSignal("");
+	const [board, setBoard] = session.signal<readonly FileListEntry[]>([]);
+	const [boardState, setBoardState] = session.signal<BoardListingState>("unread");
+	const [boardError, setBoardError] = session.signal("");
 	let boardWanted = false;
+	// A fresh load has asked for no listing, so neither has a reset screen: the
+	// next card that wants one asks the board again (#278).
+	session.held(() => { boardWanted = false; });
 
 	/** The listing as a set of names, rebuilt once per listing rather than once
 	 *  per row asked about — the Decay card asks 259 times per render. */
@@ -350,20 +411,23 @@ export function shapingService(base: ServiceBaseCtx) {
 
 	const readBoard = (): void => {
 		if (boardState() === "reading") return;
-		setBoardState("reading");
-		setBoardError("");
+		// One lease for the whole read: a listing that answers after a RESET
+		// is about a screen that is gone, and writes nothing.
+		const lease = now();
+		setBoardState(lease, "reading");
+		setBoardError(lease, "");
 		void (async () => {
 			try {
 				const entries = await base.connector.list(ACCEL_DIR);
-				setBoard(byNewest(entries.filter(isCaptureFile)));
-				setBoardState("read");
+				setBoard(lease, byNewest(entries.filter(isCaptureFile)));
+				setBoardState(lease, "read");
 			} catch (err) {
 				// A directory that does not exist is the ordinary state of a
 				// machine that has never run a capture, and it is not the same
 				// news as a transfer that failed — but the connector cannot tell
 				// them apart here, so the message says what was attempted.
-				setBoardError(`could not list ${ACCEL_DIR}: ${err instanceof Error ? err.message : String(err)}`);
-				setBoardState("failed");
+				setBoardError(lease, `could not list ${ACCEL_DIR}: ${err instanceof Error ? err.message : String(err)}`);
+				setBoardState(lease, "failed");
 			}
 		})();
 	};
@@ -386,9 +450,9 @@ export function shapingService(base: ServiceBaseCtx) {
 	createEffect(() => {
 		if (base.connected()) return;
 		boardWanted = false;
-		setBoard([]);
-		setBoardState("unread");
-		setBoardError("");
+		setBoard(now(), []);
+		setBoardState(now(), "unread");
+		setBoardError(now(), "");
 	});
 
 	/**
@@ -416,48 +480,30 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * Unbounded on purpose: the whole directory is 276 files and a fit is five
 	 * numbers, so the cap would cost more thought than the memory it saved.
 	 */
-	const [fits, setFits] = createSignal<ReadonlyMap<string, Mode | NoFit>>(new Map());
-	const fitCache = createFitCache(setFits);
-
+	const [fits, setFits] = session.signal<ReadonlyMap<string, Mode | NoFit>>(new Map());
+	const fitCache = createFitCache(next => { setFits(now(), next); });
 	/**
-	 * Which generation of this screen a write belongs to (util/epoch.ts).
-	 *
-	 * Two epochs, one mechanism. `screen` is advanced by RESET and by nothing
-	 * else. `runs` is its child, advanced when a run takes the motion slot — so
-	 * a newer run supersedes the last run's late writes, and a RESET supersedes
-	 * everything, runs included.
-	 *
-	 * @invariant a-superseded-write-lands-nowhere
-	 * @rung 6  choke-point — every piece of session state RESET clears
-	 *          (`motion`, `abortState`, `applyState`, `ranking`, `problem`,
-	 *          `runState`, `sweepPhase`) is a `leasedSignal`: its plain setter
-	 *          is never returned, so the only way to write one is with a
-	 *          `Lease`, and a lease taken before a RESET (or, for a run, before
-	 *          a newer run) writes nothing. An asynchronous flow takes ONE
-	 *          lease when it starts (`screen.task`) and awaits through
-	 *          `lease.hold`, which ends the flow at the first step that
-	 *          finishes after it was superseded — so it also sends and stores
-	 *          nothing further. The flows that change the board are the one
-	 *          exception, and it is deliberate: see
-	 *          `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or
-	 *          an upload open across a RESET and across a new run, lets it
-	 *          finish, and reads the state
-	 * @why the work in flight cannot be taken back — a code on the wire, a fit
-	 *      in the worker, an upload. Before this an apply that finished after a
-	 *      RESET wrote `done` over the reset screen, and an aborted run's fit
-	 *      could replace the batch of the run started after it
-	 * @debt a flow that asked for a FRESH lease after an `await` would write as
-	 *       if it were new — a bypass route, which is what rung 6 fails to.
-	 *       Promote to 7 by making `Epoch.lease` private to `task` and to the
-	 *       synchronous `act`, so a lease cannot be taken mid-flow
+	 * Let go of what this screen has read out of capture files: the downloaded
+	 * bytes and the fits taken from them. ONE statement for both, because they
+	 * are one fact held twice — a fit is a function of those bytes — and a
+	 * caller that dropped only one would show a fit beside bytes it no longer
+	 * matches. Two gestures call it: Reload ("the card is not what I last
+	 * read") and RESET, where a fit beside a row is on the screen and a fresh
+	 * load shows none, and a capture re-run under the same name must not be
+	 * redrawn from the old bytes (#278). It sends nothing: the next pick
+	 * downloads.
 	 */
-	const screen = new Epoch();
-	const runs = screen.child();
-	/** For a write made in the same tick as the gesture that caused it. */
-	const now = (): Lease => screen.lease();
+	const forgetCaptures = (): void => {
+		loader.forget();
+		fitCache.forget();
+	};
+	session.held(forgetCaptures);
+	// Unsaved results go with the session: what the card's files said stays.
+	session.held(() => { store.discardUnsaved(); });
+
 	const whyOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-	const [runState, setRunState] = leasedSignal<BatchState>({ kind: "idle" });
+	const [runState, setRunState] = session.signal<BatchState>({ kind: "idle" });
 
 	/**
 	 * Fit a set of captures and aggregate them into a fingerprint, WITHOUT
@@ -596,10 +642,8 @@ export function shapingService(base: ServiceBaseCtx) {
 				// fingerprint. Through the lease, like every screen write: after
 				// a RESET the screen does not jump to a tool because an old save
 				// finished.
-				lease.write(() => {
-					setToolNow(tool);
-					setCapturePick(null);
-				});
+				setToolNow(lease, tool);
+				setCapturePickNow(lease, null);
 			},
 		});
 	};
@@ -630,7 +674,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 */
 	const fullStepFor = (axis: Axis): FullStep => fullStepPerMm(base.om.om.move.axes, axis);
 
-	const [sweepPhase, setSweepPhase] = leasedSignal<SweepPhase>({ kind: "idle" });
+	const [sweepPhase, setSweepPhase] = session.signal<SweepPhase>({ kind: "idle" });
 
 	/**
 	 * Turn one family of speed-suffixed captures into a `SweepMatrix`.
@@ -755,14 +799,14 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *      could fire a write, the control has already reverted to unarmed.
 	 */
 	const setTool = (next: number): void => {
-		setToolNow(next);
+		setToolNow(now(), next);
 		setCapturePick(null);
 		// The pick is dropped as well, though it is not what keeps a selection
 		// off the wrong tool — `selection` resolving against the tool on screen
 		// is (shaping/selection.ts). Dropping it is what makes the tap itself
 		// per-tool: a spec both tools happen to rank would otherwise read as
 		// having been tapped on a head nobody tapped it on.
-		setSpecPick(null);
+		setSpecPick(now(), null);
 		disarmAll();
 	};
 
@@ -773,7 +817,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * tools exist — and it did nothing for the tools the operator was not
 	 * looking at, which is most of the status card.
 	 */
-	const [revision, setRevision] = createSignal(0);
+	const [revision, setRevision] = session.kept(0);
 	const loaded = new Set<number>();
 	let lastRevision = -1;
 	createEffect(() => {
@@ -845,7 +889,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	/** Tap a row: the sole route to a pick, and it takes a SPEC rather than a
 	 *  key, so no card is in a position to spell one that names nothing. */
 	const select = (spec: ShaperSpec): void => {
-		setSpecPick(specKey(spec));
+		setSpecPick(now(), specKey(spec));
 	};
 
 	/** Whether this spec is the selected one — asked by the Candidates table of
@@ -865,7 +909,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * the card is not one this build understands". Collapsing them would make a
 	 * transient worker failure look like a corrupt file.
 	 */
-	const [problem, setProblem] = leasedSignal("");
+	const [problem, setProblem] = session.signal("");
 
 	/**
 	 * What the selected tool's accelerometer setting resolves to on this
@@ -913,8 +957,11 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * cost four downloads on mount, on a board whose HTTP server tolerates very
 	 * few requests, to fill a column most sessions never look at.
 	 */
-	const [macros, setMacros] = createStore<Record<number, MacroRead>>({});
-	const macroFor = (n: number): MacroRead => macros[n] ?? { kind: "closed" };
+	const [macros, setMacrosNow] = session.signal<Readonly<Record<number, MacroRead>>>({});
+	const macroFor = (n: number): MacroRead => macros()[n] ?? { kind: "closed" };
+	const setMacros = (lease: Lease, n: number, read: MacroRead): void => {
+		setMacrosNow(lease, { ...macros(), [n]: read });
+	};
 
 /**
 	 * What installing a shaper is doing right now.
@@ -925,7 +972,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * would take away the only confirmation the operator gets that the machine
 	 * will still be shaped after the next toolchange.
 	 */
-	const [applyState, setApplyState] = leasedSignal<ApplyState>({ kind: "idle" });
+	const [applyState, setApplyState] = session.signal<ApplyState>({ kind: "idle" });
 
 	/**
 	 * Install a shaper, one of the two ways there are.
@@ -963,6 +1010,13 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *      being superseded left an M593 on the machine, or a rewritten
 	 *      tpost<N>.g on the card, with no record of it anywhere and nothing
 	 *      on the reset screen to say so
+	 *          Two things keep the record standing after that. What `record`
+	 *          stores for an apply is a board fact, which RESET's discard of
+	 *          unsaved work cannot reach (shaping/store.ts
+	 *          `a-board-fact-outlives-a-discard`). And when the change was
+	 *          made but writing it to the card failed, `commit` says so
+	 *          (`changed`) and the apply reports it to the CURRENT session
+	 *          rather than through its own, possibly dead, lease
 	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
 	 *       `task` — a new bypass route, which is what rung 6 fails to.
 	 *       Promote to 7 by handing the connector's write methods to this
@@ -1003,14 +1057,32 @@ export function shapingService(base: ServiceBaseCtx) {
 			// And is written down, whatever the screen was reset to meanwhile.
 			record: async (_done, text): Promise<void> => {
 				// The card's own reading of the file is now stale by definition.
-				if (text !== null && macroFor(n).kind !== "closed") setMacros(n, { kind: "line", line });
+				// A row the operator has open is corrected, in whatever session is
+				// on screen now: the file changed, so its old line is wrong there.
+				if (text !== null && macroFor(n).kind !== "closed") setMacros(now(), n, { kind: "line", line });
 				store.setApplied(n, spec);
 				await store.save(n);
 			},
 			screen: (lease, outcome) => {
-				setApplyState(lease, outcome.ok
-					? { kind: "done", how, line }
-					: { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
+				if (outcome.ok) {
+					setApplyState(lease, { kind: "done", how, line });
+					return;
+				}
+				if (!outcome.changed) {
+					setApplyState(lease, { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
+					return;
+				}
+				// The machine HAS the shaper and the results file does not say
+				// so. That is news about the machine, not about the session the
+				// apply began in, so it is told to whichever screen is there
+				// now — the one exception to "a superseded write lands
+				// nowhere", and only for this outcome. The store still holds
+				// it (shaping/store.ts `a-board-fact-outlives-a-discard`), so
+				// the next save writes it.
+				setApplyState(now(), {
+					kind: "failed",
+					why: `${line} is ${how === "send" ? "on the machine" : `in ${path}`}, but ${RESULTS_PATH(n)} could not be written: ${whyOf(outcome.error)}`,
+				});
 			},
 		});
 	};
@@ -1045,7 +1117,7 @@ export function shapingService(base: ServiceBaseCtx) {
 					return;
 				}
 				setRunState(lease, { kind: "saved", tool: n, contributed, total });
-				lease.write(() => { setToolNow(n); });
+				setToolNow(lease, n);
 			},
 		});
 	};
@@ -1056,21 +1128,24 @@ export function shapingService(base: ServiceBaseCtx) {
 	// the whole Lab onto every cold load (#126).
 
 	const toggleMacro = (n: number): void => {
+		// One lease for the gesture: a read that answers after a RESET does not
+		// reopen a row the reset closed.
+		const lease = now();
 		if (macroFor(n).kind !== "closed") {
-			setMacros(n, { kind: "closed" });
+			setMacros(lease, n, { kind: "closed" });
 			return;
 		}
-		setMacros(n, { kind: "reading" });
+		setMacros(lease, n, { kind: "reading" });
 		const path = toolMacroPath(n);
 		void (async () => {
 			try {
 				const line = findShapingLine(await base.connector.download(path));
-				setMacros(n, line === null ? { kind: "no-line" } : { kind: "line", line });
+				setMacros(lease, n, line === null ? { kind: "no-line" } : { kind: "line", line });
 			} catch (err) {
 				// A tool with no post-select macro is ordinary, and is not the same
 				// news as a transfer that failed — the operator can create the one
 				// and can only retry the other.
-				setMacros(n, err instanceof FileNotFoundError ? { kind: "absent" } : { kind: "unreadable" });
+				setMacros(lease, n, err instanceof FileNotFoundError ? { kind: "absent" } : { kind: "unreadable" });
 			}
 		})();
 	};
@@ -1084,7 +1159,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * with itself. Pure compute: no motion, so the gate does not apply; the only
 	 * precondition is a fingerprint to rank.
 	 */
-	const [ranking, setRanking] = leasedSignal(false);
+	const [ranking, setRanking] = session.signal(false);
 	const rank = (): Promise<void> => screen.task(async lease => {
 		const n = tool();
 		const fingerprint = fingerprintOf(resultsFor(n));
@@ -1136,7 +1211,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *      one's move — every step refused, the machine moving anyway, and two
 	 *      restores racing at the end
 	 */
-	const [motion, setMotion] = leasedSignal<MotionState>({ kind: "idle" });
+	const [motion, setMotion] = session.signal<MotionState>({ kind: "idle" });
 
 	/**
 	 * The run that holds the slot, as the three things the service may do to it.
@@ -1181,6 +1256,22 @@ export function shapingService(base: ServiceBaseCtx) {
 		 * a stopped run's partial captures.
 		 */
 		readonly fitted: (records: readonly CaptureRecord[], purpose?: BatchPurpose, under?: Conditions | null) => void;
+		/**
+		 * Bytes this run already paid for, put where the Decay card looks.
+		 *
+		 * On the slot for the reason `fitted` is, with one difference: it is
+		 * dead after a RESET and NOT after a newer run. A file's bytes and its
+		 * fit are true whichever run is on screen; they are only unwanted on a
+		 * screen that was reset, which is to show no fit at all (#278).
+		 */
+		readonly remember: (file: string, csv: string, fit: Mode | NoFit) => void;
+		/**
+		 * This run wrote capture files, so the listing is out of date: read it
+		 * again. Not after a RESET — a reset screen has asked for no listing,
+		 * and a dropped run asking for one would be RESET's own request to the
+		 * board, a moment late.
+		 */
+		readonly listingChanged: () => void;
 	};
 
 	const beginMotion = (): MotionSlot | null => {
@@ -1188,6 +1279,9 @@ export function shapingService(base: ServiceBaseCtx) {
 		// A new run supersedes the last one: whatever that run, or an ABORT of
 		// it, still has in flight writes nowhere from here on.
 		const lease = runs.advance();
+		// The session this run began in, for what must outlive a newer run but
+		// not a RESET (`remember`, `listingChanged`).
+		const begunIn = now();
 		const cancel = new AbortController();
 		const stop = new SendStop();
 		let reporting = true;
@@ -1218,6 +1312,16 @@ export function shapingService(base: ServiceBaseCtx) {
 			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {
 				setFitted(lease, records, purpose, under);
 			},
+			remember: (file, csv, fit): void => {
+				begunIn.write(() => {
+					const ref = boardRef(file);
+					loader.remember(ref, csv);
+					fitCache.remember(ref.key, fit);
+				});
+			},
+			listingChanged: (): void => {
+				begunIn.write(refreshBoard);
+			},
 		};
 	};
 
@@ -1236,7 +1340,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * What ABORT is doing or did. Its own signal, like `applyState`: it is a
 	 * fact about the machine, and it has to be sayable when no run exists.
 	 */
-	const [abortState, setAbortState] = leasedSignal<AbortState>({ kind: "idle" });
+	const [abortState, setAbortState] = session.signal<AbortState>({ kind: "idle" });
 
 	/**
 	 * ABORT: stop all machine motion (Gabe, 2026-12-09, #254).
@@ -1277,14 +1381,19 @@ export function shapingService(base: ServiceBaseCtx) {
 	};
 
 	/**
-	 * RESET: put the screen's run state back to the start, and send the machine
-	 * NOTHING (Gabe, 2026-12-09, #254).
+	 * RESET: put the screen back to what a fresh page load shows, and send the
+	 * machine NOTHING (Gabe, 2026-12-09, #254 and #278).
 	 *
 	 * This is `resetScreen` (shaping/screenReset.ts) and nothing beside it:
-	 * what a reset clears, what it keeps and in what order are decided there,
-	 * in a module that is handed these readers and setters and no connector
-	 * (`reset-sends-nothing`). So nothing is added HERE — a line after the call
-	 * would be a line that can reach `base.connector`.
+	 * what a reset does and in what order are decided there, in a module that
+	 * is handed these four members and no connector (`reset-sends-nothing`).
+	 * So nothing is added HERE — a line after the call would be a line that
+	 * can reach `base.connector`.
+	 *
+	 * There is no list of things to clear, here or there. `restart` is the
+	 * session's own: every `session.signal` and `session.held` above goes back
+	 * to how it began, because the session made it
+	 * (`reset-leaves-a-fresh-screen`).
 	 */
 	const reset = (): void => resetScreen({
 		disarm: disarmAll,
@@ -1298,16 +1407,10 @@ export function shapingService(base: ServiceBaseCtx) {
 		},
 		// Everything in flight from before this point — a run's reports and its
 		// fit, an apply, a rank, a save, an ABORT's answer — writes nowhere
-		// from here on (`a-superseded-write-lands-nowhere`). The setters below
-		// each take a lease on the NEW generation.
-		supersede: () => { screen.advance(); },
+		// from here on (`a-superseded-write-lands-nowhere`), and every piece of
+		// session state is as a fresh load starts it.
+		restart: () => { session.restart(); },
 		setMotion: state => { setMotion(now(), state); },
-		setAbortIdle: () => { setAbortState(now(), { kind: "idle" }); },
-		setApplyIdle: () => { setApplyState(now(), { kind: "idle" }); },
-		setRankingOff: () => { setRanking(now(), false); },
-		clearBatchPhase: () => { if (runState().kind !== "fitted") setRunState(now(), { kind: "idle" }); },
-		clearSweepPhase: () => { if (sweepPhase().kind !== "built") setSweepPhase(now(), { kind: "idle" }); },
-		clearProblem: () => { setProblem(now(), ""); },
 	});
 
 	/**
@@ -1373,13 +1476,6 @@ export function shapingService(base: ServiceBaseCtx) {
 	 */
 	const machineNow = (): MachineNow => ({ tool: tool(), accelMmPerS2: travelAcceleration(base.om.om) });
 
-	/** Bytes a run already paid for, put where the Decay card looks. */
-	const rememberCapture = (file: string, csv: string, fit: Mode | NoFit): void => {
-		const ref = boardRef(file);
-		loader.remember(ref, csv);
-		fitCache.remember(ref.key, fit);
-	};
-
 	/**
 	 * Which cards on THIS screen can actually carry out which step.
 	 *
@@ -1394,7 +1490,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * operator's, and a Shaping screen they have removed the Capture card from
 	 * genuinely cannot measure. Saying which card does it is the useful answer.
 	 */
-	const [offered, setOffered] = createSignal<readonly ShapingStep[]>([]);
+	const [offered, setOffered] = session.kept<readonly ShapingStep[]>([]);
 	const handlers = new Map<ShapingStep, () => void>();
 	const offer = (step: ShapingStep, run: () => void): (() => void) => {
 		handlers.set(step, run);
@@ -1424,16 +1520,20 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *  already exists is the ordinary way these files change, and a reload that
 	 *  kept either would show yesterday's ring-down under today's file name. */
 	const reload = (): void => {
-		loader.forget();
-		fitCache.forget();
+		forgetCaptures();
 		setRevision(r => r + 1);
 	};
 
 	return {
 		store, tool, setTool, resultsFor, reload,
-		motion, beginMotion, abort, abortState, reset, rememberCapture,
+		motion, beginMotion, abort, abortState, reset,
+		// Which session of the screen this is: a new value after every RESET.
+		// The Lab's loader keys every card body on it (cards/ShapingCards.tsx
+		// `ShapingSessionScope`), so a card's own signals and charts are
+		// thrown away with the session rather than cleared one by one.
+		session: session.generation,
 		results: (): ToolResults => resultsFor(tool()),
-		capturePick, setCapturePick, imports, addImport, loadCapture: loader.text,
+		capturePick, setCapturePick, imports, beginImport, loadCapture: loader.text,
 		board, boardState, boardError, wantBoard, refreshBoard, liveness,
 		runState, fitCaptures, saveMeasurement, clearRun, machineNow,
 		fits, families, fullStepFor, sweepState, sweepHeld, buildSweep, saveSweep,
