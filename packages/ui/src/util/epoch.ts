@@ -20,7 +20,7 @@
  *
  * Generic on purpose: nothing here knows what a screen, a run or a machine is.
  */
-import { type Accessor, createSignal } from "solid-js";
+import { type Accessor, batch, createSignal, type Setter } from "solid-js";
 
 /** Thrown by `Lease.hold` when the lease was superseded while the work ran. */
 export class Superseded extends Error {
@@ -187,4 +187,75 @@ export type LeasedSetter<T> = (lease: Lease, value: T) => boolean;
 export function leasedSignal<T>(initial: T): readonly [Accessor<T>, LeasedSetter<T>] {
 	const [value, setValue] = createSignal<T>(initial);
 	return [value, (lease, next) => lease.write(() => { setValue(() => next); })];
+}
+
+/**
+ * One session of a screen: the state that a restart puts back to how it began.
+ *
+ * The problem this is for. "Reset" written as a list of setters is a list
+ * somebody has to keep: the signal added next month is not on it, and the
+ * reset leaves it standing. So the list is not written. A signal that belongs
+ * to the session is MADE by the session, which remembers what it started as,
+ * and `restart` puts every one of them back in one statement.
+ *
+ * `restart` also advances the session's epoch first, so the two halves of a
+ * reset cannot come apart: work started before it is superseded, and then the
+ * state is restored — never restored and then written over by a late answer.
+ *
+ * Three ways to hold state, and each says what a restart does to it:
+ *
+ *  - `signal` — restored to its initial value. Leased, like `leasedSignal`.
+ *  - `held`   — state that is not a signal (a cache, a flag): the session is
+ *               given the statement that empties it.
+ *  - `kept`   — outlives a restart, on purpose. A plain signal; the name is
+ *               the declaration.
+ *
+ * Generic on purpose: nothing here knows what a screen is.
+ */
+export class Session {
+	readonly epoch = new Epoch();
+	readonly #restore: Array<() => void> = [];
+	readonly #generation: Accessor<number>;
+	readonly #setGeneration: Setter<number>;
+
+	constructor() {
+		[this.#generation, this.#setGeneration] = createSignal(1);
+	}
+
+	/**
+	 * Which session this is: 1, then one more per restart. Never zero, so it
+	 * can key a mount (`<Show when={...} keyed>`) — a new value is a new mount.
+	 */
+	get generation(): Accessor<number> {
+		return this.#generation;
+	}
+
+	/** A leased signal that every restart returns to `initial`. */
+	signal<T>(initial: T): readonly [Accessor<T>, LeasedSetter<T>] {
+		const [value, setValue] = createSignal<T>(initial);
+		this.#restore.push(() => { setValue(() => initial); });
+		return [value, (lease, next) => lease.write(() => { setValue(() => next); })];
+	}
+
+	/** State that is not a signal: `restore` is what empties it. */
+	held(restore: () => void): void {
+		this.#restore.push(restore);
+	}
+
+	/** A plain signal that a restart does NOT touch. */
+	kept<T>(initial: T): readonly [Accessor<T>, Setter<T>] {
+		return createSignal<T>(initial);
+	}
+
+	/**
+	 * Supersede everything in flight, then put every `signal` and `held` back.
+	 * One batch: nothing renders a half-restored session.
+	 */
+	restart(): void {
+		this.epoch.advance();
+		batch(() => {
+			for (const restore of this.#restore) restore();
+			this.#setGeneration(n => n + 1);
+		});
+	}
 }

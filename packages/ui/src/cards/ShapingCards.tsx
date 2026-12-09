@@ -48,7 +48,7 @@
  * numeric cell is tabular, and a value that can be absent renders an em dash
  * rather than collapsing its row.
  */
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
+import { For, type JSX, Match, Show, Switch, children, createEffect, createMemo, createSignal, onMount } from "solid-js";
 import { cmd } from "../control/commands.ts";
 import { copyText } from "../shell/copyText.ts";
 import { createArmed } from "../control/armed.ts";
@@ -267,6 +267,41 @@ function MacroLine(props: { tool: number; read: MacroRead }) {
 				<span class="shp-warn-inline">could not read {toolMacroPath(props.tool)}</span>
 			</Match>
 		</Switch>
+	);
+}
+
+/**
+ * One session of the screen around one card body.
+ *
+ * `svc.session()` is a new value after every RESET, and `keyed` makes a new
+ * value a new mount: the body is disposed and built again. So everything a body
+ * holds for itself — its signals, its armed confirms, the chart it drew — is
+ * not reset, it is gone, and what replaces it is what a fresh page load builds
+ * (shaping/screenReset.ts `reset-leaves-a-fresh-screen`).
+ *
+ * One thing a body does NOT hold is how far its card is scrolled: the scroll
+ * box is the card's chrome (shell/Panel.tsx `.panel-body`), which is not
+ * mounted again. Measured on the mock, #278: a Decay card scrolled 50 px was
+ * still at 50 px after RESET, and at 0 after a reload. So each new mount puts
+ * its own card's scroll box back to the top.
+ *
+ * Every body reaches the screen through this: the Lab's one loader
+ * (compose/cards.tsx `lazyShaping`) wraps what it hands the registry in it, so
+ * a ninth body gets it without asking.
+ */
+export function ShapingSessionScope(props: { ctx: CardCtx; body: (props: { ctx: CardCtx }) => JSX.Element }): JSX.Element {
+	const svc = props.ctx.service("shaping");
+	return (
+		<Show when={svc.session()} keyed>
+			{_session => {
+				const body = children(() => <props.body ctx={props.ctx} />);
+				onMount(() => {
+					const first = body.toArray().find((node): node is Element => node instanceof Element);
+					first?.closest(".panel-body")?.scrollTo({ top: 0, behavior: "instant" });
+				});
+				return <>{body()}</>;
+			}}
+		</Show>
 	);
 }
 
@@ -815,7 +850,7 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 			// sweep produces is a family on the card, so the listing is re-read
 			// and the Sweep card's picker finds it.
 			if (result.kind === "sweep") {
-				if (result.captures.length > 0) svc.refreshBoard();
+				if (result.captures.length > 0) slot.listingChanged();
 				return;
 			}
 			if (result.captures.length === 0) return;
@@ -823,7 +858,7 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 				result.captures,
 				(csv, axis) => useEngine().fit(csv, axis),
 				(done, total) => slot.report({ kind: "fitting", run: result.kind, done, total }),
-				svc.rememberCapture,
+				slot.remember,
 			);
 			// Back to the terminal state the run ended in, so the sentence under
 			// the bar is the run's outcome and not a stale "fitting 12 of 12".
@@ -849,7 +884,7 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 					? { kind: "verify", spec: req.spec, baseline }
 					: { kind: "baseline" },
 			);
-			svc.refreshBoard();
+			slot.listingChanged();
 		})();
 	};
 
@@ -1688,10 +1723,13 @@ export function ShapingDecayBody(props: { ctx: CardCtx }) {
 		// Cleared so re-picking the same file fires a change event again — the
 		// obvious second gesture after re-running a capture under the same name.
 		input.value = "";
+		// Begun here, with the gesture, and not after the first file is read: a
+		// file that arrives after a RESET is then not imported (#278).
+		const add = svc.beginImport();
 		void (async () => {
 			let first: string | null = null;
 			for (const file of files) {
-				const key = svc.addImport(file.name, await file.text());
+				const key = add(file.name, await file.text());
 				first ??= key;
 			}
 			// Land on the first of a batch rather than the last: a dozen files

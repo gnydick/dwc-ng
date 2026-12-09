@@ -75,7 +75,7 @@
  *        BACKSTOP for those two lines, not the mechanism for the invariant,
  *        exactly as the `as VerifiedCandidate` residue is above
  */
-import { type Accessor, createSignal } from "solid-js";
+import { type Accessor, batch, createSignal } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
 import type { ConnectorReads, ConnectorWrites } from "@dwc-ng/connector";
 import { newPeaks, type Artefact } from "./engine/artefact.ts";
@@ -183,6 +183,16 @@ export type ShapingStore = {
 	readonly error: Accessor<string>;
 	load(tool: number): Promise<void>;
 	save(tool: number): Promise<void>;
+	/**
+	 * Let go of every tool's unsaved work, at once. What the card's files said
+	 * is untouched, and nothing is read or written: afterwards `resultsFor` is
+	 * the card's copy again, exactly as it was last loaded or saved.
+	 *
+	 * For the screen's RESET (Gabe, 2026-12-09, #278: "unsaved results all
+	 * cleared. Saved files on the SD card are kept"). A save already in flight
+	 * is not undone by it: `save` took what it writes before its first await.
+	 */
+	discardUnsaved(): void;
 	/**
 	 * A whole measurement in one act: the fingerprint, the captures it was
 	 * aggregated from, and where they came from — replacing whatever the tool
@@ -356,6 +366,13 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			// staged copy is still there to try again with.
 			setCards(tool, current);
 			setStaged(tool, undefined);
+		},
+
+		discardUnsaved: (): void => {
+			// The staged container alone: the card mirror is not named here.
+			batch(() => {
+				for (const key of Object.keys(unwrap(staged))) setStaged(Number(key), undefined);
+			});
 		},
 
 		setMeasurement: (tool, measurement): void => {

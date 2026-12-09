@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRoot } from "solid-js";
-import { Epoch, Lease, leasedSignal, Superseded } from "../src/util/epoch.ts";
+import { Epoch, Lease, leasedSignal, Session, Superseded } from "../src/util/epoch.ts";
 
 test("a lease is live until its epoch advances, and never again after", () => {
 	const epoch = new Epoch();
@@ -198,4 +198,57 @@ test("commit runs prepare synchronously, so a `working` state is on screen befor
 	let prepared = false;
 	void epoch.commit({ prepare: () => { prepared = true; }, effect: async () => undefined, screen: () => undefined });
 	assert.equal(prepared, true);
+});
+
+/* ------------------------------------------------------------- a session */
+
+test("a restart puts every session signal back to how it began, and supersedes what was in flight", () => {
+	createRoot(dispose => {
+		const session = new Session();
+		const [count, setCount] = session.signal(0);
+		const [name, setName] = session.signal<string | null>(null);
+		const before = session.epoch.lease();
+		setCount(before, 7);
+		setName(before, "ring");
+		assert.deepEqual([count(), name()], [7, "ring"], "positive control: the state was really changed");
+
+		session.restart();
+
+		assert.deepEqual([count(), name()], [0, null]);
+		assert.equal(before.live, false);
+		assert.equal(setCount(before, 9), false, "a write from before the restart lands nowhere");
+		assert.equal(count(), 0);
+		assert.equal(setCount(session.epoch.lease(), 3), true, "and the new session is writable");
+		dispose();
+	});
+});
+
+test("a restart runs what `held` state gave it, and leaves `kept` state alone", () => {
+	createRoot(dispose => {
+		const session = new Session();
+		const cache = new Map<string, number>([["a", 1]]);
+		session.held(() => { cache.clear(); });
+		const [revision, setRevision] = session.kept(0);
+		setRevision(4);
+
+		session.restart();
+
+		assert.equal(cache.size, 0);
+		assert.equal(revision(), 4, "kept is the declared exception");
+		dispose();
+	});
+});
+
+test("every restart is a new generation, and none of them is zero", () => {
+	createRoot(dispose => {
+		const session = new Session();
+		const seen = [session.generation()];
+		session.restart();
+		seen.push(session.generation());
+		session.restart();
+		seen.push(session.generation());
+		assert.equal(new Set(seen).size, 3);
+		assert.ok(seen.every(n => n > 0), "a keyed mount treats zero as nothing to show");
+		dispose();
+	});
 });

@@ -242,7 +242,7 @@ test("an apply the board REFUSED after a RESET records nothing: there is no effe
 	});
 });
 
-test("a macro apply: RESET after the tpost upload is accepted — the macro cache and the store both match the file", async () => {
+test("a macro apply: RESET after the tpost upload is accepted — the store matches the file, and the macro row is closed rather than stale", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
@@ -261,9 +261,9 @@ test("a macro apply: RESET after the tpost upload is accepted — the macro cach
 		held[2]!.release();
 		await settle();
 
-		const line = svc.macroFor(0);
-		assert.equal(line.kind, "line");
-		assert.match(line.kind === "line" ? line.line : "", /^M593 P"zvd" F40/, "the cache says what the file now says");
+		// #278: RESET closed the row, as a fresh load has it. A closed row
+		// holds no line to go stale, and opening it reads the file again.
+		assert.deepEqual(svc.macroFor(0), { kind: "closed" }, "not the old line the row showed before the reset");
 		assert.deepEqual(svc.resultsFor(0).applied, ZVD);
 		assert.match(held[3]!.what, /^upload .*tool0\.json/, "and the results file is written to match");
 		held[3]!.release();
@@ -274,7 +274,27 @@ test("a macro apply: RESET after the tpost upload is accepted — the macro cach
 	});
 });
 
-test("positive control: with no apply, the macro cache keeps the old line and nothing is recorded", async () => {
+test("positive control: a macro apply nobody reset does correct the open macro row", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		svc.toggleMacro(0);
+		held[0]!.release('M593 P"none"\n');
+		await settle();
+		const applying = svc.applyShaper(0, ZVD, "macro");
+		held[1]!.release('; tpost0\nM593 P"none"\n');
+		await settle();
+		held[2]!.release();
+		await settle();
+		const line = svc.macroFor(0);
+		assert.match(line.kind === "line" ? line.line : "", /^M593 P"zvd" F40/, "the row says what the file now says");
+		held[3]!.release();
+		await applying;
+		dispose();
+	});
+});
+
+test("positive control: with no apply, RESET closes the row and nothing is recorded", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
@@ -282,7 +302,7 @@ test("positive control: with no apply, the macro cache keeps the old line and no
 		held[0]!.release('M593 P"none"\n');
 		await settle();
 		svc.reset();
-		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"none"' });
+		assert.deepEqual(svc.macroFor(0), { kind: "closed" });
 		assert.equal(svc.resultsFor(0).applied, null);
 		dispose();
 	});
@@ -418,7 +438,7 @@ test("positive control: a save nobody reset does move the screen to the saved to
 	});
 });
 
-test("a save the board REFUSED after a RESET writes no failure on the reset screen, and the store keeps the measurement as unsaved work", async () => {
+test("a save the board REFUSED after a RESET writes no failure on the reset screen, and the measurement went with the rest of the unsaved work", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
@@ -429,9 +449,12 @@ test("a save the board REFUSED after a RESET writes no failure on the reset scre
 		held[0]!.fail("HTTP 503");
 		await saving;
 		await settle();
-		// shaping/store.ts keeps a failed save STAGED: that is the store's own
-		// record that this is not on the card yet, and the next save sends it.
-		assert.notEqual(svc.resultsFor(1).measurement, null);
+		// #278: RESET dropped every unsaved result, this one included, and the
+		// board never took it — so it is on neither the card nor the screen.
+		// (A save nobody reset keeps a refused measurement staged to retry:
+		// shaping/store.ts, and the positive control below.)
+		assert.equal(svc.resultsFor(1).measurement, null);
+		assert.equal(svc.store.unsaved(1), false);
 		assert.equal(svc.runState().kind, "idle");
 		dispose();
 	});
@@ -447,6 +470,7 @@ test("positive control: a save the board refused with nobody resetting says so a
 		held[0]!.fail("HTTP 503");
 		await saving;
 		assert.equal(svc.runState().kind, "failed");
+		assert.notEqual(svc.resultsFor(1).measurement, null, "still staged: the next save sends it");
 		dispose();
 	});
 });

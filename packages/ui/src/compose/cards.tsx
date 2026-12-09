@@ -95,8 +95,22 @@ async function loadShapingLab(): Promise<typeof import("../cards/ShapingCards.ts
 	return bodies;
 }
 
-const lazyShaping = <K extends keyof typeof import("../cards/ShapingCards.tsx")>(name: K) =>
-	lazy(async () => ({ default: (await loadShapingLab())[name] as (props: { ctx: CardCtx }) => JSX.Element }));
+/**
+ * One Lab body, as the registry mounts it: inside the screen's SESSION.
+ *
+ * Every body goes through here and nothing else hands one to the registry, so
+ * this is where "RESET leaves a fresh screen" is made true for the cards
+ * (shaping/screenReset.ts `reset-leaves-a-fresh-screen`): the body is wrapped
+ * in the Lab's `ShapingSessionScope`, which mounts it anew for every session.
+ * A body cannot be registered without it, because the name it is asked for by
+ * is the only thing a caller supplies.
+ */
+type LabBody = Extract<keyof typeof import("../cards/ShapingCards.tsx"), `Shaping${string}Body`>;
+const lazyShaping = (name: LabBody) =>
+	lazy(async () => {
+		const lab = await loadShapingLab();
+		return { default: (props: { ctx: CardCtx }): JSX.Element => lab.ShapingSessionScope({ ctx: props.ctx, body: lab[name] }) };
+	});
 
 const ShapingStatusBody = lazyShaping("ShapingStatusBody");
 const ShapingCaptureBody = lazyShaping("ShapingCaptureBody");
