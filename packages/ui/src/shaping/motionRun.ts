@@ -23,14 +23,20 @@
  */
 import type { Refusal } from "./preconditions.ts";
 import type { RunKind } from "./runPlan.ts";
+import type { StoppedBy } from "../control/machineAbort.ts";
 
 /**
  * How a run stopped.
  *
- * Four arms, and none of them collapses into another.
+ * Five arms, and none of them collapses into another.
  *
- *  - `cancelled` is not a failure: the operator pressing Cancel is a deliberate
- *    act, and reporting it as a fault teaches them to distrust the word.
+ *  - `cancelled` is not a failure: the run was ended early on purpose — today
+ *    only by its screen going away — and its restore still went out.
+ *  - `aborted` is the operator's stop (#254): ABORT, or a RESET pressed over a
+ *    run in flight — `by` says which, because only one of them sent the
+ *    machine a stop command. It is NOT `cancelled`, and the difference is the
+ *    machine's state: an aborted run sent nothing after the stop, so its
+ *    restore never went out and the tool and shaper are as the run left them.
  *  - `refused` is not a failure either — the planner declined and NOTHING was
  *    sent, which is the machinery working. It carries the `Refusal` itself
  *    rather than a sentence, so the one copy table writes those words wherever
@@ -45,6 +51,7 @@ export type MotionOutcome =
 	| { readonly kind: "done" }
 	| { readonly kind: "failed"; readonly why: string }
 	| { readonly kind: "cancelled" }
+	| { readonly kind: "aborted"; readonly by: StoppedBy }
 	| { readonly kind: "refused"; readonly refusal: Refusal };
 
 /**
@@ -109,6 +116,39 @@ export function motionBusy(state: MotionState): boolean {
 		case "idle":
 		case "ended":
 			return false;
+		default: {
+			const unhandled: never = state;
+			throw new Error(`unknown motion state: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/**
+ * What a run in this state becomes the moment the operator stops it.
+ *
+ * Pure, and total over the union, so the service that ends a run on ABORT does
+ * not decide what the screen says about it: the tally and `touched` come off
+ * the state the run had itself reported.
+ *
+ *  - `planning` has sent the machine nothing it would need to undo, so the
+ *    result is untouched and the screen does not discuss the shaper.
+ *  - `running` and `restoring` have. `restored` is false for both, including a
+ *    restore that was part-way out: a restore that did not finish is not one
+ *    the operator can rely on.
+ *  - `idle`, `fitting` and `ended` have no machine run to stop and are returned
+ *    as they are.
+ */
+export function stoppedShort(state: MotionState, by: StoppedBy): MotionState {
+	switch (state.kind) {
+		case "planning":
+			return { kind: "ended", run: state.run, outcome: { kind: "aborted", by }, captured: 0, expected: 0, touched: false, restored: false };
+		case "running":
+		case "restoring":
+			return { kind: "ended", run: state.run, outcome: { kind: "aborted", by }, captured: state.captured, expected: state.expected, touched: true, restored: false };
+		case "idle":
+		case "fitting":
+		case "ended":
+			return state;
 		default: {
 			const unhandled: never = state;
 			throw new Error(`unknown motion state: ${String((unhandled as { kind: unknown }).kind)}`);

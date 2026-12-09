@@ -52,7 +52,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from
 import { cmd } from "../control/commands.ts";
 import { copyText } from "../shell/copyText.ts";
 import { createArmed } from "../control/armed.ts";
-import { armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
+import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
 import type { CardCtx } from "../compose/ctx.ts";
 import type { MacroRead } from "../compose/shapingService.ts";
 /**
@@ -317,7 +317,7 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	});
 	const shaping = (): Shaping => props.ctx.om.om.move.shaping;
 	const selected = (): ToolResults => svc.results();
-	const message = (): string => statusMessageText(svc.store.error(), svc.problem());
+	const message = (): string => statusMessageText(svc.store.error(), svc.problem(), abortStateText(svc.abortState()));
 
 	const inputsFor = (spec: StepSpec): StepInputs => ({
 		refusal: svc.gate(),
@@ -745,7 +745,7 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 	 * Start the run, or arm it.
 	 *
 	 * The confirm claims the screen's one motion slot (`beginMotion`) and gets
-	 * back the only writer of it plus the signal that cancels it. A second run
+	 * back the only writer of it plus the two signals that end it. A second run
 	 * cannot start while this one holds the slot — not because a button is
 	 * disabled, but because there is no reporter to be had.
 	 */
@@ -781,6 +781,9 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 				prefix: safeName(),
 				report: slot.report,
 				signal: slot.signal,
+				// The operator's ABORT and RESET reach the run through this and
+				// nothing else (control/machineAbort.ts).
+				stop: slot.stop,
 			});
 			// A sweep's captures are one move at many speeds and must NOT be
 			// aggregated into a fingerprint — the medians would mix speeds. What a
@@ -813,7 +816,9 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 			// measured the machine WITH a shaper on, so its fingerprint must
 			// never reach `setMeasurement` — `BatchPurpose` is what makes that
 			// unrepresentable rather than merely avoided here.
-			svc.setFitted(
+			// Through the SLOT, not the service: a run RESET dropped while this
+			// was fitting has nowhere to deliver to.
+			slot.fitted(
 				records,
 				req.kind === "verify" && baseline !== null
 					? { kind: "verify", spec: req.spec, baseline }
@@ -1104,16 +1109,11 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 				>
 					{armed()?.kind === "run" ? "Confirm" : `${runKindText(kind())} T${svc.tool()} — ${captureCount()}`}
 				</button>
-				{/* Always present, only sometimes live: a Cancel that appeared with
-				    the run would move the bar under it at the moment the machine
-				    started moving. */}
-				<button
-					class="fb-tool shp-run-stop"
-					disabled={!motionBusy(svc.motion())}
-					onClick={() => svc.cancelMotion()}
-				>
-					Cancel
-				</button>
+				{/* No Cancel here (Gabe, 2026-12-09, #254: "Remove it"). It was live
+				    only while this tab's own run was busy, so it was grey in exactly
+				    the states an operator reached for it. Stopping is the Shaping
+				    card's ABORT, and un-sticking is its RESET — both in that card's
+				    header, both always live (compose/cards.tsx). */}
 				<button
 					class="fb-tool shp-run-save"
 					classList={{ "shp-arming": armed()?.kind === "save" }}

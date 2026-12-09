@@ -103,8 +103,25 @@ kinematics names are the 3.7 ones. Feed hold: `M25.1` makes the status `held`
 and stops the job advancing, `M24` releases it back to the status beneath
 (a job paused before the hold is still paused), `M25` is refused during it
 and `M0` cancels a held job; in 3.6.3 mode `M25.1` answers "Command is not
-supported" and changes nothing. **Not modelled in 3.7.1 mode:** `M25.1 S1`
-(stop and abort), jogging during a hold, and the M581 feed-hold trigger;
+supported" and changes nothing. Stop and abort (GIT_254, the Shaping screen's
+ABORT): in 3.7.1 mode `M25.1 S1` aborts the job with no macro run (status
+`idle`, heaters off, axes still homed) and ends any feed hold; in 3.6.3 mode it
+is refused like the bare code. The `abort` meta-command ends the print file at
+both lines, and is matched only as the lower-case first word of a line.
+**Unmeasured on a board, for both codes:** whether `abort` sent from a console
+or HTTP stops a move that is already queued or executing (the documentation
+says only that it terminates nested macros and the print file, and the
+meta-command page is not vendored under `reference/`); what `abort` does to
+heaters (the mock turns them off, as it does for every job that ends); the
+reply either code gives; `job.lastFileAborted` and `job.lastFileCancelled`
+afterwards (the mock reports them as for `M0`); whether `abort` releases a feed
+hold that has no job beneath it (the mock leaves it); whether an upper-case
+`ABORT` is accepted (the mock ignores it); and whether `M25.1 S1` reaches the
+board ahead of a code already running on the same input in standalone mode as
+the documentation says it does. **Not modelled for either code:** queued moves
+(a console G0/G1 is applied whole when it arrives, so there is never one to
+discard), running macros (the mock runs none), and `abort`'s optional message.
+**Not modelled in 3.7.1 mode:** jogging during a hold, and the M581 feed-hold trigger;
 a heater fault during a hold (the mock pauses the job beneath the hold; what RRF 3.7.1 does is unverified);
 `move.motionSystems` in the live (`f`) projection; the other
 fields 3.7 flags obsolete (`move.printingAcceleration`, `move.rotation`,

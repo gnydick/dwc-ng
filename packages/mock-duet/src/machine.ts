@@ -424,21 +424,60 @@ export class Machine {
 	 * M25.1.g answers a warning (src/GCodes/GCodes2.cpp at tag 3.6.3:
 	 * HandleMcode, TryMacroFile, HandleResult). The mock runs no macros.
 	 *
-	 * Not modelled: "M25.1 S1" (stop and abort) does nothing here, and the hold
-	 * stops only the job, the one motion the mock has that takes time.
+	 * "M25.1 S1" is stop and abort (same section): "the motion stops in the same
+	 * way but nothing is kept. A job in progress is aborted, which turns all
+	 * heaters off without running stop.g or cancel.g, and all running macros
+	 * are aborted. The motors stay energised and the axes stay homed". Here
+	 * that is `abortJob` plus the end of any hold — nothing is kept, so there
+	 * is nothing for M24 to carry on with.
+	 *
+	 * Not modelled: the hold stops only the job, the one motion the mock has
+	 * that takes time. A G0/G1 from a console is applied whole when it
+	 * arrives, so there is never a queued move for S1 to discard, and the mock
+	 * runs no macros for it to abort.
 	 */
 	feedHold(abort: boolean): string {
 		switch (this.firmware) {
 			case "3.6.3":
 				return "Warning: M25.1: Command is not supported";
 			case "3.7.1":
-				if (abort || this.#feedHeld) return "";
+				if (abort) {
+					this.abortJob();
+					// With no job there was nothing for abortJob to end, and a
+					// hold with no job is still a hold.
+					if (this.#feedHeld) {
+						this.#feedHeld = false;
+						this.bump("state");
+					}
+					return "";
+				}
+				if (this.#feedHeld) return "";
 				this.#feedHeld = true;
 				this.bump("state");
 				return "";
 			default:
 				return unknownFirmware(this.firmware);
 		}
+	}
+
+	/**
+	 * End the print file where it is, with no macro run.
+	 *
+	 * The one thing both of the Shaping screen's ABORT codes do to a job
+	 * (GIT_254): `M25.1 S1` at 3.7.1 ("abort the current job") and the `abort`
+	 * meta-command at either line ("the current print file (if any) to be
+	 * terminated"). One method, so the two cannot come to mean different
+	 * things to the object model.
+	 *
+	 * It is `finishJob(true)` and nothing more, which is right for what the
+	 * documentation states — the job is gone, the status is idle, and M25.1's
+	 * "turns all heaters off" is what finishJob already does. What a real
+	 * board reports in `job.lastFileAborted` and `job.lastFileCancelled`
+	 * afterwards is unmeasured; the mock reports them as it does for M0
+	 * (docs/mock-parity.md).
+	 */
+	abortJob(): void {
+		this.finishJob(true);
 	}
 
 	/**

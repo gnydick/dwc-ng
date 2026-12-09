@@ -26,6 +26,7 @@ import {
 import { FIT_DEFAULTS } from "../src/shaping/engine/fit.ts";
 import { hz, mm, mmPerS, mmPerS2 } from "../src/shaping/engine/units.ts";
 import { runMotion } from "../src/shaping/runner.ts";
+import { SendStop } from "../src/control/machineAbort.ts";
 import type { MotionState } from "../src/shaping/motionRun.ts";
 import {
 	M955_REPLY, NOW, RATE, config, drain, errorOf, fakeBoard, freshPre, kinds,
@@ -275,6 +276,7 @@ test("a run whose board will not report a rate refuses before it moves", async (
 		prefix: "t0_ring",
 		report: s => { states.push(s); },
 		signal: new AbortController().signal,
+		stop: new SendStop(),
 		...testClock(),
 	});
 	assert.deepEqual(result.outcome, { kind: "refused", refusal: { kind: "no-sample-rate" } });

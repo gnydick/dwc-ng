@@ -56,6 +56,7 @@
 import type { ConnectorReads, ConnectorWrites } from "@dwc-ng/connector";
 import type { ShapingConfig } from "../config/types.ts";
 import type { ObjectModel } from "../om/types.ts";
+import type { SendStop } from "../control/machineAbort.ts";
 import type { AccelTarget } from "./accelPresence.ts";
 import { captureNameParts } from "./captures.ts";
 import type { Axis, Mode, NoFit } from "./engine/fit.ts";
@@ -97,6 +98,13 @@ export type RunDeps = {
 	/** The one writer of the screen's motion slot (compose/services.ts). */
 	readonly report: (state: MotionState) => void;
 	readonly signal: AbortSignal;
+	/**
+	 * The operator's stop for THIS run (control/machineAbort.ts). Required, not
+	 * optional: a run started without one is a run ABORT cannot keep from
+	 * sending its restore, and that must not be something a call site can
+	 * leave out.
+	 */
+	readonly stop: SendStop;
 	/** Test seams, forwarded to `Procedure.run` and used nowhere else. The
 	 *  capture wait polls on a clock; without both halves a test would either
 	 *  sleep for the real ten-second budget or never reach it. Neither can skip
@@ -214,6 +222,10 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 	let rate: SampleRate | null = null;
 
 	for (const plan of plans) {
+		// The operator's stop first: it is the stronger of the two, and a run
+		// that was both stopped and cancelled did not restore.
+		const stoppedBefore = deps.stop.stoppedBy;
+		if (stoppedBefore !== null) return finish({ kind: "aborted", by: stoppedBefore });
 		if (deps.signal.aborted) return finish({ kind: "cancelled" });
 
 		// FRESH, per leg. See the invariant at the top of this file.
@@ -222,6 +234,10 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 
 		if (rate === null) {
 			rate = await readSampleRate(deps.conn, deps.accel);
+			// Asked again after the await: a stop that landed while the board
+			// was answering must not be reported as the board's refusal.
+			const stoppedAsking = deps.stop.stoppedBy;
+			if (stoppedAsking !== null) return finish({ kind: "aborted", by: stoppedAsking });
 			if (rate === null) return finish({ kind: "refused", refusal: { kind: "no-sample-rate" } });
 		}
 
@@ -241,10 +257,14 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 		// `for await` and not `.next()` in a while loop: a `break` out of this
 		// calls the generator's `return`, which runs the `finally` that sends the
 		// restore. Driving the generator by hand is where that guarantee is lost.
-		for await (const ev of planned.proc.run(deps.conn, deps.om, { signal: deps.signal, now: deps.now, sleep: deps.sleep })) {
+		for await (const ev of planned.proc.run(deps.conn, deps.om, { signal: deps.signal, stop: deps.stop, now: deps.now, sleep: deps.sleep })) {
 			const problem = handle(ev);
 			if (problem !== null) failed = problem;
 		}
+		// Before `failed`: whatever a step said while the operator was stopping
+		// it, the fact to report is that it was stopped and nothing was put back.
+		const stoppedRunning = deps.stop.stoppedBy;
+		if (stoppedRunning !== null) return finish({ kind: "aborted", by: stoppedRunning });
 		if (failed !== null) return finish({ kind: "failed", why: failed });
 		if (deps.signal.aborted) return finish({ kind: "cancelled" });
 	}

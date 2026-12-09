@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 import { motionBad, motionBusy, motionProgress, type MotionState } from "../src/shaping/motionRun.ts";
 import { motionStateText, armedRunText, runKindText, refusalText } from "../src/shaping/copy.ts";
 import { runMotion, fitCapturesOf, type RawCapture } from "../src/shaping/runner.ts";
+import { SendStop } from "../src/control/machineAbort.ts";
 import type { RunKind } from "../src/shaping/runPlan.ts";
 import type { Refusal } from "../src/shaping/preconditions.ts";
 import type { Mode, NoFit } from "../src/shaping/engine/fit.ts";
@@ -44,6 +45,8 @@ const EVERY_STATE: readonly MotionState[] = [
 	{ kind: "fitting", run: RUN, done: 4, total: 12 },
 	{ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, restored: true },
 	{ kind: "ended", run: RUN, outcome: { kind: "cancelled" }, captured: 5, expected: 12, touched: true, restored: true },
+	{ kind: "ended", run: RUN, outcome: { kind: "aborted", by: "abort" }, captured: 5, expected: 12, touched: true, restored: false },
+	{ kind: "ended", run: RUN, outcome: { kind: "aborted", by: "reset" }, captured: 5, expected: 12, touched: true, restored: false },
 	{ kind: "ended", run: RUN, outcome: { kind: "failed", why: "no capture appeared" }, captured: 8, expected: 12, touched: true, restored: true },
 	{ kind: "ended", run: RUN, outcome: { kind: "refused", refusal: { kind: "no-envelope" } }, captured: 0, expected: 12, touched: false, restored: false },
 ];
@@ -182,6 +185,9 @@ function harness(over: {
 			prefix: "t0_ring",
 			report: (s) => { states.push(s); },
 			signal: abort.signal,
+			// Never tripped in this file: these runs are about everything
+			// EXCEPT the operator's stop, which test/machine-abort.test.ts owns.
+			stop: new SendStop(),
 			now: clock.now,
 			sleep: clock.sleep,
 		},

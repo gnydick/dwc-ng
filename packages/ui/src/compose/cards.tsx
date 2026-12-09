@@ -235,10 +235,37 @@ export const CARD_RENDER: Record<CardId, CardRender> = {
 		// landed), and the service cannot be built until that chunk has filled
 		// the slot. Awaiting the same already-in-flight import means an early
 		// click reloads a beat later instead of throwing.
+		//
+		// RESET and ABORT are the screen's, not this card's (Gabe, 2026-12-09,
+		// #254: "they would naturally sit together as global for the screen").
+		// They are HERE because this card is already where the screen-wide
+		// controls live — the one tool picker, and the Reload above — and
+		// because the header is chrome: it is drawn in every state of the body,
+		// its height is fixed, and adding to it moves nothing on the canvas.
+		// Neither carries a `disabled`, in any state: "cancel should cancel,
+		// period". What each does is the service's (`reset`, `abort` in
+		// compose/shapingService.ts); a click before the chunk has landed acts
+		// when it lands, exactly as Reload does.
 		actions: ctx => (
-			<button class="link-btn" onClick={() => void loadShapingLab().then(() => ctx.service("shaping").reload())}>
-				Reload
-			</button>
+			<>
+				<button class="link-btn" onClick={() => void loadShapingLab().then(() => ctx.service("shaping").reload())}>
+					Reload
+				</button>
+				<button
+					class="btn"
+					title="Reset this screen's run state. Sends nothing to the machine."
+					onClick={() => void loadShapingLab().then(() => ctx.service("shaping").reset())}
+				>
+					RESET
+				</button>
+				<button
+					class="btn btn-danger"
+					title="Stop all machine motion. The tool and the shaper are not put back."
+					onClick={() => void loadShapingLab().then(() => ctx.service("shaping").abort())}
+				>
+					ABORT
+				</button>
+			</>
 		),
 	},
 	"shaping-capture": { body: ctx => <Lazy component={ShapingCaptureBody} ctx={ctx} /> },

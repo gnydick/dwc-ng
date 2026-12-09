@@ -35,6 +35,7 @@ import type { Refusal } from "./preconditions.ts";
 import type { Provenance, Supersede } from "./evidence/evidence.ts";
 import type { StepBlock, StepNeed, StepStatus } from "./steps.ts";
 import type { MotionOutcome, MotionState } from "./motionRun.ts";
+import type { AbortState, StoppedBy } from "../control/machineAbort.ts";
 import type { RunKind, RunRequest } from "./runPlan.ts";
 import type { BatchPurpose } from "../compose/shapingService.ts";
 import type { ApplyHow, ApplyIntent, ApplyState } from "./applyRun.ts";
@@ -573,12 +574,33 @@ const restoreClause = (restored: boolean): string =>
 		? " The machine's shaper is back as it was found."
 		: " THE SHAPER WAS NOT PUT BACK — check M593 before printing.";
 
+function abortedLead(by: StoppedBy): string {
+	switch (by) {
+		case "abort":
+			return "Aborted";
+		case "reset":
+			return "Dropped by RESET";
+		default: {
+			const unhandled: never = by;
+			throw new Error(`unknown stop: ${String(unhandled)}`);
+		}
+	}
+}
+
 function outcomeText(outcome: MotionOutcome, captured: number, expected: number): string {
 	switch (outcome.kind) {
 		case "done":
 			return `Ran ${captureTally(captured, expected)}.`;
 		case "cancelled":
 			return `Cancelled after ${captureTally(captured, expected)}.`;
+		case "aborted":
+			// A stopped run's restore goes nowhere (control/machineAbort.ts),
+			// and a restore is two things: the tool and the shaper. The tool is
+			// said here; the shaper is `restoreClause`'s sentence, which follows
+			// this one whenever the run had touched the machine. The two
+			// openings differ because the two buttons do: ABORT sent the machine
+			// a stop, and RESET sent it nothing at all.
+			return `${abortedLead(outcome.by)} after ${captureTally(captured, expected)} — nothing more was sent, so the tool was not put back.`;
 		case "refused":
 			// The planner's own words, unchanged: one refusal, one sentence,
 			// wherever it is shown.
@@ -812,6 +834,40 @@ export function applyStateText(s: ApplyState): string {
  * else the card shows suspect. Empty when neither has anything to say, which
  * is the ordinary case and the one #98 stopped reserving a row for.
  */
-export function statusMessageText(storeError: string, problem: string): string {
-	return storeError || problem;
+export function statusMessageText(storeError: string, problem: string, abort: string): string {
+	// ABORT first. It is the newest thing on the screen by construction — the
+	// operator has just pressed it — and whether a stop reached the machine
+	// must not sit behind an older sentence about a results file.
+	return abort || storeError || problem;
+}
+
+/**
+ * What ABORT did, for the status card's message line.
+ *
+ * The three endings are different jobs for the operator, so each says what
+ * reached the machine: a code the board took, a code that never arrived, and
+ * no code at all. The last two name the emergency stop, because they are the
+ * two in which the machine may still be moving.
+ */
+export function abortStateText(state: AbortState): string {
+	switch (state.kind) {
+		case "idle":
+			return "";
+		case "sending":
+			return `ABORT: sending ${state.code}…`;
+		case "sent":
+			return state.reply === ""
+				? `ABORT sent (${state.code}).`
+				: `ABORT sent (${state.code}). The board answered: ${state.reply}`;
+		case "failed":
+			return `ABORT (${state.code}) DID NOT REACH THE MACHINE: ${state.why}. If it is still moving, use the emergency stop.`;
+		case "no-form":
+			return `ABORT sent nothing: ${
+				state.reported === "" ? "the board has not reported its firmware version" : `there is no stop command here for firmware ${state.reported}`
+			}. If the machine is moving, use the emergency stop.`;
+		default: {
+			const unhandled: never = state;
+			throw new Error(`unknown abort state: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
 }

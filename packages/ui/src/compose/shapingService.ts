@@ -53,6 +53,7 @@ import { ACCEL_DIR, type BoardListingState, boardRef, byNewest, captureLiveness,
 import type { AccelResolution } from "../shaping/accelPresence.ts";
 import { accelResolutionFor } from "./accelService.ts";
 import { disarmAll } from "../control/armed.ts";
+import { abandonRun, abortMachine, type AbortState, SendStop } from "../control/machineAbort.ts";
 import { type FileListEntry, FileNotFoundError } from "@dwc-ng/connector";
 import { aggregate, type Axis, type Fingerprint, type Mode, type NoFit } from "../shaping/engine/fit.ts";
 import { type FullStep, fullStepPerMm } from "../shaping/fullStep.ts";
@@ -62,7 +63,8 @@ import type { ApplyState } from "../shaping/applyRun.ts";
 import type { ShaperSpec } from "../shaping/engine/shapers.ts";
 import { cmd } from "../control/commands.ts";
 import { sweepSentence, type SweepPhase, type SweepState } from "../shaping/sweepRun.ts";
-import { motionBusy, type MotionState } from "../shaping/motionRun.ts";
+import { motionBusy, type MotionState, stoppedShort } from "../shaping/motionRun.ts";
+import { resetScreen } from "../shaping/screenReset.ts";
 import { createFitCache } from "../shaping/fitCache.ts";
 import type { ServiceBaseCtx } from "./services.ts";
 
@@ -1040,15 +1042,67 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *      restores racing at the end
 	 */
 	const [motion, setMotionNow] = createSignal<MotionState>({ kind: "idle" });
-	let motionAbort: AbortController | null = null;
 
-	const beginMotion = (): { readonly signal: AbortSignal; readonly report: (state: MotionState) => void } | null => {
+	/**
+	 * The run that holds the slot, as the three things the service may do to it.
+	 *
+	 * `stop` is the operator's (ABORT, RESET): nothing more is sent, the restore
+	 * included. `cancel` is the screen's (it went away): the run ends early and
+	 * the restore still goes out. They are separate values on purpose — one
+	 * skips a restore and one may not — and `let go` ends the run's say over the
+	 * screen without touching the machine at all.
+	 */
+	type LiveRun = {
+		readonly stop: SendStop;
+		readonly cancel: AbortController;
+		/** This run's reports stop reaching the screen. */
+		readonly mute: () => void;
+		/** Mute, and what it measured is not delivered either. */
+		readonly drop: () => void;
+	};
+	let current: LiveRun | null = null;
+
+	/**
+	 * A run's handle on the screen: the only writer of the motion slot, the
+	 * only route by which a run's captures become a batch, and the two signals
+	 * that end it.
+	 */
+	type MotionSlot = {
+		readonly signal: AbortSignal;
+		/** Read-only here: tripping it is control/machineAbort.ts's alone. */
+		readonly stop: SendStop;
+		readonly report: (state: MotionState) => void;
+		/**
+		 * Hand over what THIS run measured.
+		 *
+		 * On the slot and not on the service, so that a run RESET has dropped
+		 * has nowhere to deliver to: the batch writer is reachable only through
+		 * a slot, and a dropped slot's is a no-op. A service-level setter would
+		 * let a run the operator reset a minute ago replace the state they
+		 * reset to.
+		 */
+		readonly fitted: (records: readonly CaptureRecord[], purpose?: BatchPurpose, under?: Conditions | null) => void;
+	};
+
+	const beginMotion = (): MotionSlot | null => {
 		if (motionBusy(motion())) return null;
-		const controller = new AbortController();
-		motionAbort = controller;
+		const cancel = new AbortController();
+		const stop = new SendStop();
 		let live = true;
+		let dropped = false;
+		const run: LiveRun = {
+			stop,
+			cancel,
+			mute: (): void => { live = false; },
+			drop: (): void => { live = false; dropped = true; },
+		};
+		current = run;
+		// A new run is a new subject: what the last ABORT did is no longer the
+		// thing to read under the bar.
+		setAbortState({ kind: "idle" });
 		return {
-			signal: controller.signal,
+			signal: cancel.signal,
+			stop,
 			report: (state: MotionState): void => {
 				if (!live) return;
 				setMotionNow(state);
@@ -1057,30 +1111,96 @@ export function shapingService(base: ServiceBaseCtx) {
 				// that forgot cannot leave the screen unable to run again.
 				if (!motionBusy(state)) {
 					live = false;
-					if (motionAbort === controller) motionAbort = null;
+					if (current === run) current = null;
 				}
+			},
+			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {
+				if (dropped) return;
+				setFitted(records, purpose, under);
 			},
 		};
 	};
 
-	/**
-	 * Stop the run. Both cancellation routes end in `Procedure.run`'s `finally`,
-	 * so the shaper still goes back — the abort is checked between steps and
-	 * inside the capture wait, and neither path can skip the restore.
-	 */
-	const cancelMotion = (): void => {
-		motionAbort?.abort();
-	};
-
 	// A screen that goes away takes its run with it. Services die with their
 	// screen (see the module header), and an unattended run whose progress
-	// nobody can see is worse than a cancelled one — the restore is sent either
-	// way, because the abort reaches the generator's `finally`.
-	onCleanup(cancelMotion);
+	// nobody can see is worse than a cancelled one. This is `cancel` and not
+	// `stop`: nobody asked for the machine to be left as it is, so the restore
+	// is sent — the abort reaches the generator's `finally`.
+	//
+	// It is also the ONLY cancel left. The Capture card's own Cancel button was
+	// removed (Gabe, 2026-12-09, #254: "Remove it"); ABORT and RESET below are
+	// what the operator has instead.
+	onCleanup(() => current?.cancel.abort());
+
+	/**
+	 * What ABORT is doing or did. Its own signal, like `applyState`: it is a
+	 * fact about the machine, and it has to be sayable when no run exists.
+	 */
+	const [abortState, setAbortState] = createSignal<AbortState>({ kind: "idle" });
+
+	/**
+	 * ABORT: stop all machine motion (Gabe, 2026-12-09, #254).
+	 *
+	 * Always callable — there is no state it refuses in, which is the ruling
+	 * ("cancel should cancel, period"). In order, and the first three are
+	 * synchronous:
+	 *
+	 *  1. every armed confirm is disarmed, so the next click cannot start a run;
+	 *  2. this tab's run, if there is one, is stopped — it sends nothing more,
+	 *     and NOT its restore, which is a tool change and a move
+	 *     (control/machineAbort.ts trips it before the code goes out);
+	 *  3. the screen shows that run as ended by ABORT, from the tally it had
+	 *     itself reported, and the slot is free. Not when the run notices: a run
+	 *     stuck on a board that is not answering never would;
+	 *  4. the firmware line's stop command is sent, through the same connector
+	 *     every other code uses — so the dev write guard applies to it.
+	 */
+	const abort = async (): Promise<void> => {
+		disarmAll();
+		const run = current;
+		const sending = abortMachine({ connector: base.connector, om: base.om.om }, run === null ? [] : [run.stop], setAbortState);
+		if (run !== null) {
+			setMotionNow(stoppedShort(motion(), "abort"));
+			run.mute();
+			current = null;
+		}
+		await sending;
+	};
+
+	/**
+	 * RESET: put the screen's run state back to the start, and send the machine
+	 * NOTHING (Gabe, 2026-12-09, #254).
+	 *
+	 * This is `resetScreen` (shaping/screenReset.ts) and nothing beside it:
+	 * what a reset clears, what it keeps and in what order are decided there,
+	 * in a module that is handed these readers and setters and no connector
+	 * (`reset-sends-nothing`). So nothing is added HERE — a line after the call
+	 * would be a line that can reach `base.connector`.
+	 */
+	const reset = (): void => resetScreen({
+		disarm: disarmAll,
+		motion,
+		dropRun: (): boolean => {
+			const run = current;
+			if (run === null) return false;
+			abandonRun(run.stop);
+			run.drop();
+			current = null;
+			return true;
+		},
+		setMotion: state => { setMotionNow(state); },
+		setAbortIdle: () => { setAbortState({ kind: "idle" }); },
+		setApplyIdle: () => { setApplyState({ kind: "idle" }); },
+		setRankingOff: () => { setRanking(false); },
+		clearBatchPhase: () => { if (runState().kind !== "fitted") setRunState({ kind: "idle" }); },
+		clearSweepPhase: () => { if (sweepPhase().kind !== "built") setSweepPhase({ kind: "idle" }); },
+		clearProblem: () => { setProblem(""); },
+	});
 
 	/**
 	 * Hand a finished measure run's captures to the batch state the Decay card
-	 * already reports and saves from.
+	 * already reports and saves from. Reached only through a run's own slot
+	 * (`MotionSlot.fitted` above) — it is not a member of the service.
 	 *
 	 * Two states rather than one, on purpose. `MotionState` is what the MACHINE
 	 * did; `BatchState` is what the MEASUREMENT came to, and it is the thing
@@ -1197,7 +1317,7 @@ export function shapingService(base: ServiceBaseCtx) {
 
 	return {
 		store, tool, setTool, resultsFor, reload,
-		motion, beginMotion, cancelMotion, setFitted, rememberCapture,
+		motion, beginMotion, abort, abortState, reset, rememberCapture,
 		results: (): ToolResults => resultsFor(tool()),
 		capturePick, setCapturePick, imports, addImport, loadCapture: loader.text,
 		board, boardState, boardError, wantBoard, refreshBoard, liveness,
