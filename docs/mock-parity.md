@@ -113,7 +113,14 @@ fields 3.7 flags obsolete (`move.printingAcceleration`, `move.rotation`,
 shown without `o`; `network.interfaces[].type` becoming verbose-only; and the
 smaller `inputs[]` in live responses. **Unverified:** no standalone 3.7.1
 `rr_model` capture exists yet — the rr view is built from the changelog and the
-RRF source, not from a board's own replies.
+RRF source, not from a board's own replies. The mock's `/machine` WebSocket
+sends every subscriber the whole stored model. Measured 2026-12-08 on the real
+DSF 3.7.1 printer: the first frame of a `/machine` subscription carries
+`boards[0].uniqueId`, `firmwareFileName`, `firmwareDate`,
+`move.travelAcceleration` and `heat.bedHeaters` with or without
+`?verbose=true&obsolete=true`, so the mock's whole-model first frame matches.
+Whether later patches keep an obsolete field such as `travelAcceleration`
+current after `M204` is not measured (GIT_246).
 
 **Not served, and not currently read by the UI:** `httpEndpoints`,
 `userSessions`, `scanner`. SBC-only keys (`sbc`, `plugins`) are dropped from
