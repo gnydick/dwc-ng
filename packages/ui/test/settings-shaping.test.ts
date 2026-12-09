@@ -35,6 +35,7 @@ import {
 } from "../src/shaping/settingsDraft.ts";
 import { resolveAccel, type AccelResolution } from "../src/shaping/accelPresence.ts";
 import { board, modelWith } from "./helpers/shapingMachine.ts";
+import { appStyles } from "./helpers/styles.ts";
 
 /**
  * What `resolveAccel` says about a stored address on a 3.6.3 machine that does
@@ -320,7 +321,7 @@ test("typing is not refusing: an uncommitted edit reads as pending", () => {
  * what stops it being undone by an edit to the stylesheet.
  */
 test("the status slots are reserved, not conditional", () => {
-	const css = src("app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	const css = appStyles().replace(/\/\*[\s\S]*?\*\//g, "");
 	const rule = (sel: string): string => {
 		const found = [...css.matchAll(new RegExp(`(^|[,}])\\s*${sel.replace(/[.[\]"=]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "g"))];
 		assert.ok(found.length > 0, `no rule for ${sel}`);

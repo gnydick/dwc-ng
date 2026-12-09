@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { appStyles } from "./helpers/styles.ts";
 
 /**
  * Cards are sized from their content: panelCanvas.contentColSpan() measures the
@@ -30,7 +31,7 @@ import { fileURLToPath } from "node:url";
 
 const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const appCss = stripComments(
-	readFileSync(fileURLToPath(new URL("../src/app.css", import.meta.url)), "utf8"),
+	appStyles(),
 );
 
 /** The declaration block of the LAST rule whose selector list contains `sel`. */

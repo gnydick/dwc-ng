@@ -739,7 +739,7 @@ export const CARD_DEFS = {
 		// The COLUMN floor came down rather than up, 171 -> 125: the step
 		// sentences were voting their longest nowrap line into the card's
 		// minimum width, which had this card's floor 15 cells WIDER than the
-		// card itself (see .shp-step-note in app.css). 125 is now the tools
+		// card itself (see .shp-step-note in cards/ShapingCards.css). 125 is now the tools
 		// table's declared tracks and nothing else.
 		//
 		// 156 -> 158 for the tool picker (GIT_90): a `.shp-active` row (5u

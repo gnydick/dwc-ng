@@ -32,6 +32,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type AppSheet, sheetText } from "./helpers/styles.ts";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 
@@ -378,4 +379,175 @@ test("the eager-caller rule would catch the mistake it is here for", () => {
 	assert.equal(judge('\tconst svc = props.ctx.service("shaping");'), true, "the mistake");
 	assert.equal(judge('\t\tonClick={() => void loadShapingLab().then(() => ctx.service("shaping").reload())}'), false, "the awaited form");
 	assert.equal(judge('\t * reachable only from `ctx.service("shaping")`, whose every call site'), false, "prose");
+});
+
+/**
+ * ────────────────────────────────────────────────────────────────────────────
+ * THE EAGER STYLESHEET, and the Lab's rules that must stay out of it (#276).
+ *
+ * The same failure as the two above, in the one asset neither of them reads.
+ * The Lab's cards were lazy and the Lab's service was lazy, and all 201 of the
+ * Lab's CSS rules were in `app.css`, which `App.tsx` imports: 20,308 B of the
+ * eager payload, measured 2026-12-09, on every cold load. Nothing fired,
+ * because every rule in this file is about a module and a stylesheet is not
+ * one — `resolveImport` above says so in as many words.
+ *
+ * They are in `cards/ShapingCards.css` now, which the Lab's chunk imports as
+ * text (`?inline`) and installs itself, so the rules arrive in the Lab's one
+ * request and in no other. Three rules keep it there, and a
+ * fourth keeps the split from costing what it could cost — an eager card
+ * styled by a sheet that has not been served:
+ *
+ *  1. only a DYNAMIC_ONLY module imports the Lab's sheet;
+ *  2. every selector in the Lab's sheet names a `.shp-` class, so no rule for
+ *     anything else can be put there;
+ *  3. a `.shp-` rule is in `app.css` only if an eager module names its class,
+ *     so the Lab's rules cannot drift back one at a time;
+ *  4. no eager module names a class that only the Lab's sheet styles.
+ *
+ * Rung 4, like the rest of this file: source text, read by the suite.
+ * ────────────────────────────────────────────────────────────────────────────
+ */
+
+const LAB_SHEET: AppSheet = "cards/ShapingCards.css";
+
+/** Index just past the `}` that closes the block opened at `open`. */
+function blockEnd(text: string, open: number): number {
+	let depth = 1;
+	let i = open + 1;
+	while (i < text.length && depth > 0) {
+		if (text[i] === "{") depth++;
+		else if (text[i] === "}") depth--;
+		i++;
+	}
+	return i;
+}
+
+/** Every selector of every rule, one entry per comma-separated selector. */
+function selectorsOf(css: string): string[] {
+	const out: string[] = [];
+	const scan = (text: string): void => {
+		let i = 0;
+		while (i < text.length) {
+			const open = text.indexOf("{", i);
+			if (open === -1) return;
+			const prelude = text.slice(i, open).trim();
+			const end = blockEnd(text, open);
+			// A conditional group holds rules; any other at-rule (keyframes,
+			// font-face) holds none that select an element.
+			if (/^@(?:media|container|supports|layer)\b/.test(prelude)) scan(text.slice(open + 1, end - 1));
+			else if (!prelude.startsWith("@")) out.push(...prelude.split(",").map(s => s.trim()));
+			i = end;
+		}
+	};
+	scan(css.replace(/\/\*[\s\S]*?\*\//g, ""));
+	return out.filter(s => s !== "");
+}
+
+/** The `.shp-` classes a sheet writes a rule for. */
+function labClassesOf(css: string): Set<string> {
+	const found = new Set<string>();
+	for (const selector of selectorsOf(css)) {
+		for (const m of selector.matchAll(/\.(shp-[\w-]+)/g)) found.add(m[1]!);
+	}
+	return found;
+}
+
+/** Does this module's CODE (not its comments) name the class? */
+function namesClass(source: string, cls: string): boolean {
+	const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(?<!:)\/\/.*$/gm, "");
+	return new RegExp(`(?<![\\w-])${cls}(?![\\w-])`).test(code);
+}
+
+test("the Lab's stylesheet is imported by the Lab's chunk and by nothing else", () => {
+	const importers = sourceFiles()
+		.filter(f => /^\s*import\b[^\n]*ShapingCards\.css/m.test(readFileSync(f, "utf8")))
+		.map(rel);
+	assert.deepEqual(importers, ["cards/ShapingCards.tsx"], "one importer: the Lab's bodies");
+	for (const importer of importers) assert.ok(DYNAMIC_ONLY.includes(importer), `${importer} must be dynamic-only`);
+	// And through the graph, so a second spelling of the import is seen too.
+	const eagerEdges = eagerGraph().flatMap(m =>
+		staticImportsOf(join(SRC, m)).filter(s => /\.css(?:\?|$)/.test(s)).map(s => `${m} -> ${s}`));
+	assert.deepEqual(eagerEdges.filter(e => e.includes("ShapingCards.css")), [], "an eager module imports the Lab's sheet");
+	assert.ok(eagerEdges.some(e => e.endsWith("app.css")), "the walk sees stylesheet edges at all (App.tsx -> app.css)");
+	// As TEXT, and installed by the chunk itself. A bare `import "./x.css"`
+	// here would also be lazy, but the bundler would emit the sheet as a second
+	// file: two requests to open the screen where there is one.
+	const cards = readFileSync(join(SRC, "cards", "ShapingCards.tsx"), "utf8");
+	assert.match(cards, /^import labSheet from "\.\/ShapingCards\.css\?inline";$/m);
+	assert.match(cards, /^installStyleSheet\("shaping-lab", labSheet\);$/m, "installed at module scope, before any body renders");
+});
+
+test("every rule in the Lab's stylesheet is a Lab rule", () => {
+	const selectors = selectorsOf(sheetText(LAB_SHEET));
+	assert.ok(selectors.length > 150, `only ${selectors.length} selectors found in ${LAB_SHEET} — the scan is not reading rules`);
+	assert.deepEqual(
+		selectors.filter(s => !/\.shp-/.test(s)),
+		[],
+		`${LAB_SHEET} is served only with the Shaping Lab, so a rule there for anything else is unstyled until that screen is opened`,
+	);
+});
+
+test("app.css holds a Lab rule only when an eager module names its class", () => {
+	const eager = eagerGraph().map(m => readFileSync(join(SRC, m), "utf8"));
+	const unused = [...labClassesOf(sheetText("app.css"))].filter(cls => !eager.some(source => namesClass(source, cls)));
+	assert.deepEqual(
+		unused,
+		[],
+		"these `.shp-` rules are in the eager stylesheet and no eager module uses them.\n" +
+			`Move them to ${LAB_SHEET}: they are bytes on every cold load for a lazy screen.`,
+	);
+});
+
+test("no eager module names a class that only the Lab's stylesheet styles", () => {
+	const inApp = labClassesOf(sheetText("app.css"));
+	const labOnly = [...labClassesOf(sheetText(LAB_SHEET))].filter(cls => !inApp.has(cls));
+	assert.ok(labOnly.length > 100, `only ${labOnly.length} Lab classes found`);
+	const offenders: string[] = [];
+	for (const module of eagerGraph()) {
+		const source = readFileSync(join(SRC, module), "utf8");
+		for (const cls of labOnly) if (namesClass(source, cls)) offenders.push(`${module} names .${cls}`);
+	}
+	assert.deepEqual(
+		offenders,
+		[],
+		`an eager module uses a class whose rule is served only with the Shaping Lab:\n${offenders.join("\n")}\n` +
+			"Its rule belongs in app.css (see `.shp-arming` there).",
+	);
+});
+
+test("the stylesheet fence would catch the mistakes it is here for", () => {
+	// Red check: every rule above is a scan, and a scan that finds nothing passes.
+	assert.deepEqual(
+		selectorsOf(".a, .shp-b > i { x: y }\n@media (max-width: 1px) { .c { x: y } }\n/* .d { } */\n@keyframes k { from { x: y } }"),
+		[".a", ".shp-b > i", ".c"],
+	);
+	assert.deepEqual([...labClassesOf(".shp-one .shp-two-x { } .other { }")], ["shp-one", "shp-two-x"]);
+	assert.equal(namesClass('classList={{ "shp-arming": on() }}', "shp-arming"), true, "a class in code");
+	assert.equal(namesClass("// see .shp-arming in app.css", "shp-arming"), false, "a class in a line comment");
+	assert.equal(namesClass("/* .shp-arming */", "shp-arming"), false, "a class in a block comment");
+	assert.equal(namesClass('class="shp-arming-row"', "shp-arming"), false, "a longer class is another class");
+	// The real tree, both directions: the shared class is in app.css and used
+	// eagerly, and a Lab-only class is not in app.css.
+	assert.ok(labClassesOf(sheetText("app.css")).has("shp-arming"));
+	assert.ok(labClassesOf(sheetText(LAB_SHEET)).has("shp-said"));
+	assert.ok(!labClassesOf(sheetText("app.css")).has("shp-said"));
+});
+
+test("stylesheet tests read the whole cascade, not app.css alone", () => {
+	// A scan over app.css alone passes for the Lab's 200 rules by not seeing
+	// them. test/helpers/styles.ts is the one reader; a test that needs ONE
+	// sheet says which through `sheetText`.
+	const testDir = join(SRC, "..", "test");
+	// A path that ends in the file, or the file handed to a local reader:
+	// `"../src/app.css"`, `src("app.css")`. Prose that names the file is neither.
+	const opensIt = /(?:\/|\(\s*["'`])app\.css["'`]/;
+	const self = "lazy-bundle.test.ts"; // this file spells both forms, in the two lines below
+	const offenders = readdirSync(testDir)
+		.filter(name => name.endsWith(".test.ts") && name !== self)
+		.filter(name => opensIt.test(readFileSync(join(testDir, name), "utf8").replace(/sheetText\(\s*"app\.css"\s*\)/g, "")));
+	assert.deepEqual(offenders, [], "read the stylesheet with appStyles() from test/helpers/styles.ts");
+	assert.equal(opensIt.test('readFileSync(new URL("../src/app.css", import.meta.url))'), true, "the form this is here to catch");
+	assert.equal(opensIt.test('const css = src("app.css");'), true, "and through a local reader");
+	assert.equal(opensIt.test("`no .preflight rule in app.css`"), false, "a message is not a read");
 });

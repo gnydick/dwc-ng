@@ -3,7 +3,7 @@
  * reachable from here by a static import is served on every board load.
  *
  * @invariant heavy-libraries-stay-behind-a-dynamic-import
- * @rung 4  static analysis — test/lazy-bundle.test.ts checks three things, and
+ * @rung 4  static analysis — test/lazy-bundle.test.ts checks four things, and
  *          no two of them catch the same mistake. (1) Only editor/setup.ts,
  *          gcode/scene.ts and heightmap/surface3d.ts may name a heavy package
  *          at all. (2) Every module on the DYNAMIC_ONLY list — those three plus
@@ -13,8 +13,15 @@
  *          import of scene.ts pulls Babylon in exactly as a direct import
  *          would. (3) The transitive static-import closure of THIS file is
  *          walked, and the `src/shaping/**` modules it reaches must equal a
- *          committed list exactly — which is the only one of the three that
- *          catches a module nobody thought to name in advance
+ *          committed list exactly — which is the only one of the first three
+ *          that catches a module nobody thought to name in advance. (4) The
+ *          Shaping Lab's CSS rules (#276): only cards/ShapingCards.tsx imports
+ *          cards/ShapingCards.css, as text inside the Lab's chunk; a `.shp-`
+ *          rule is in app.css only when a module in that same closure names
+ *          its class; and no module in the closure names a class that only
+ *          the Lab's sheet styles. Before it, all 201 of those rules were in
+ *          the eager sheet, 20,308 B, and (1) to (3) could not see them: a
+ *          stylesheet is not a module
  * @why-3 (1) and (2) are per-FILE text matches, so they can only stop a
  *          regrowth someone predicted. Twice they did not: GIT_108 added
  *          shaping/selection.ts and GIT_51 added shaping/preconditions.ts to
