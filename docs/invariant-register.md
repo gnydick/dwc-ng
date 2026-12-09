@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 203 invariants · 176 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 205 invariants · 178 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -111,7 +111,17 @@ in the diff that drops it.
 
 **Why.** a baseline measured through a shaper ranks against modes that are not there, applies, and re-measures — nothing downstream can detect it and the output looks clean
 
-`packages/ui/src/compose/shapingService.ts:155`
+`packages/ui/src/compose/shapingService.ts:156`
+
+### `compose/a-superseded-write-lands-nowhere` — rung 6
+
+**Mechanism.** choke-point — every piece of session state RESET clears (`motion`, `abortState`, `applyState`, `ranking`, `problem`, `runState`, `sweepPhase`) is a `leasedSignal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
+
+**Why.** the work in flight cannot be taken back — a code on the wire, a fit in the worker, an upload. Before this an apply that finished after a RESET wrote `done` over the reset screen, and an aborted run's fit could replace the batch of the run started after it
+
+**Debt — promotion.** a flow that asked for a FRESH lease after an `await` would write as if it were new — a bypass route, which is what rung 6 fails to. Promote to 7 by making `Epoch.lease` private to `task` and to the synchronous `act`, so a lease cannot be taken mid-flow
+
+`packages/ui/src/compose/shapingService.ts:430`
 
 ### `compose/additive-placement` — rung 7
 
@@ -191,6 +201,14 @@ in the diff that drops it.
 
 `packages/ui/src/compose/defs.ts:18`
 
+### `compose/header-abort-sends-without-the-lab` — rung 6
+
+**Mechanism.** choke-point — `abortFromHeader` is the header ABORT's whole click handler (compose/cards.tsx calls it and nothing beside it), and it has two arms that both send: the Lab's service when the chunk has landed, `abortMachine` directly when it has not. It never awaits the chunk, so a chunk that is slow, pending for ever or failed cannot stand between the click and the send. The direct arm uses the same `abortMachine`, so the code is `cmd.abortMotion`'s and the unknown-firmware rule is the same one
+
+**Why.** the chunk failing to load is a state in which the operator cannot see the screen and may still have a machine moving — from another tab, a macro, or a run started before a reload. Before this the click awaited the import, so a rejected import sent nothing and left an unhandled rejection
+
+`packages/ui/src/compose/shapingHeader.ts:18`
+
 ### `compose/no-duplicate-card` — rung 8
 
 **Mechanism.** illegal state unrepresentable — a composition is Partial<Record<CardId, PanelRect>>, so a second copy of a card has nowhere to live. The picker and the import layer cannot express one even by trying. Was design I2
@@ -209,11 +227,11 @@ in the diff that drops it.
 
 ### `compose/one-run-at-a-time-per-screen` — rung 7
 
-**Mechanism.** capability object — a card cannot report motion without a reporter, the only producer of a reporter is `beginMotion`, and `beginMotion` returns null while `motionBusy` holds. The signal's setter is closed over and never handed out, so "two cards each driving the machine and each reporting over the other" is not expressible. A reporter also stops working once its own run has reported a terminal state, so a late event from an abandoned run cannot overwrite a fresh one's progress
+**Mechanism.** capability object — a card cannot report motion without a reporter, the only producer of a reporter is `beginMotion`, and `beginMotion` returns null while `motionBusy` holds. The signal's setter is closed over and never handed out, so "two cards each driving the machine and each reporting over the other" is not expressible. A reporter also stops working once its own run has ended — by its own terminal report or by ABORT — and it writes through its run's lease (`a-superseded-write-lands-nowhere`), so a late event from an abandoned run cannot overwrite a fresh one's progress
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1029`
+`packages/ui/src/compose/shapingService.ts:1069`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -283,7 +301,7 @@ in the diff that drops it.
 
 **Why.** before this, an arm payload carrying its OWN tool (`{ kind: "save", tool }`) was how a stale arm was DETECTED — `save()` compared `armed().tool` against `svc.tool()` on every click. The review that closed GIT_90 round 2 traced every such comparison and found no reachable mis-save, but the mismatch was still REPRESENTABLE: two copies of "which tool" existed in the running code, and only careful reading kept them from disagreeing. Gabe, invoking cant-break-by-design: "it shouldn't be possible to mismatch tool identification in the same active code." Removing the second copy (the arm payloads no longer carry a tool at all — ShapingCards.tsx's Decay/Sweep/Capture save arms) and disarming on every tool change makes a stale arm impossible to CLICK rather than merely unprofitable to click: by the time a second click could fire a write, the control has already reverted to unarmed.
 
-`packages/ui/src/compose/shapingService.ts:673`
+`packages/ui/src/compose/shapingService.ts:709`
 
 ## config
 
@@ -661,7 +679,7 @@ in the diff that drops it.
 
 **Why.** see the module header: a run that outlives the abort sends the next move behind it An unknown firmware line sends NOTHING — the pattern every other line-dependent command here follows (shaping/accelPresence.ts `firmware-unknown`, om/bedChamberHeaters.ts): no form is guessed for a board that is on neither pinned line. The runs are still stopped, which is the half of ABORT that does not depend on the board. Never rejects: a stop button whose failure is an unhandled rejection is a stop button that fails silently.
 
-`packages/ui/src/control/machineAbort.ts:115`
+`packages/ui/src/control/machineAbort.ts:146`
 
 ### `control/an-arm-never-outlives-its-move` — rung 7
 
@@ -1607,7 +1625,7 @@ in the diff that drops it.
 
 ### `shaping/reset-sends-nothing` — rung 6
 
-**Mechanism.** choke-point — `resetScreen` is the whole of what RESET does (the service's `reset` is this call and nothing beside it), and what it can reach is `ScreenState`: readers and setters of signals, and the run's `drop`. No connector is a member, this module imports none, and a call to the connector's send is fenced out of this directory (test/shaping-motion-fence.test.ts), so a send has nothing to be written with here. test/machine-abort.test.ts drives the real service through a connector that records every call of every method and asserts the list is empty
+**Mechanism.** choke-point — `resetScreen` is the whole of what RESET does (the service's `reset` is this call and nothing beside it), and what it can reach is `ScreenState`: readers and setters of signals, `dropRun` and `supersede`. No connector is a member, this module imports none, and a call to the connector's send is fenced out of this directory (test/shaping-motion-fence.test.ts), so a send has nothing to be written with here. test/machine-abort.test.ts drives the real service through a connector that records every call of every method and asserts the list is empty
 
 **Why.** RESET is the button for a screen the operator no longer trusts. If it could move the machine it would not be safe to press in exactly the state it exists for
 
@@ -1827,7 +1845,7 @@ in the diff that drops it.
 
 **Debt — promotion.** ONLY WHAT THE STYLESHEET CAN SAY. The predicate reads app.css text, so it does not see a height arriving from an inline style, from a `classList` addition, or from a JS-set custom property, and it does not resolve specificity — a floor declared in a rule that loses the cascade reads as present. It also cannot distinguish a flex COLUMN item, where the collapse actually happens, from a flex ROW item, where the fixed height is the cross size and the block axis was never at risk; both are required to declare the floor, which is conservative in the right direction but is the reason `.color-clash` and `.accel-status` carry a min-height equal to their own height rather than a measured one. Promote by making the guard travel with the geometry instead of beside it: ONE shared declaration that every fixed-height clipped row extends, so the floor is not something a new row can be written without, and this scan becomes structurally unnecessary rather than merely green
 
-`packages/ui/src/app.css:5242`
+`packages/ui/src/app.css:5247`
 
 ### `ui/heavy-libraries-stay-behind-a-dynamic-import` — rung 4
 

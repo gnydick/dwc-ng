@@ -103,6 +103,37 @@ export type AbortState =
 
 export type AbortResult = Exclude<AbortState, { readonly kind: "idle" | "sending" }>;
 
+/**
+ * What ABORT did, in the one sentence every surface that reports it uses.
+ *
+ * The three endings are different jobs for the operator, so each says what
+ * reached the machine: a code the board took, a code that never arrived, and
+ * no code at all. The last two name the emergency stop, because they are the
+ * two in which the machine may still be moving.
+ */
+export function abortStateText(state: AbortState): string {
+	switch (state.kind) {
+		case "idle":
+			return "";
+		case "sending":
+			return `ABORT: sending ${state.code}…`;
+		case "sent":
+			return state.reply === ""
+				? `ABORT sent (${state.code}).`
+				: `ABORT sent (${state.code}). The board answered: ${state.reply}`;
+		case "failed":
+			return `ABORT (${state.code}) DID NOT REACH THE MACHINE: ${state.why}. If it is still moving, use the emergency stop.`;
+		case "no-form":
+			return `ABORT sent nothing: ${
+				state.reported === "" ? "the board has not reported its firmware version" : `there is no stop command here for firmware ${state.reported}`
+			}. If the machine is moving, use the emergency stop.`;
+		default: {
+			const unhandled: never = state;
+			throw new Error(`unknown abort state: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
 export type AbortTarget = {
 	readonly connector: Pick<ConnectorWrites, "sendCode">;
 	/** The object model as it is NOW; the firmware line is read off it here. */

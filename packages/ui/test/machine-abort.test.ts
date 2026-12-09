@@ -412,52 +412,14 @@ test("red check: the reset scan would see a send if one were written there", () 
 
 /* --------------------------------------------------------- the two buttons */
 
-/** The `shaping-status` entry of the render map, as source. */
-function statusEntry(): string {
-	const cards = src("compose/cards.tsx");
-	const from = cards.indexOf('"shaping-status": {');
-	const to = cards.indexOf('"shaping-capture":', from);
-	assert.ok(from > 0 && to > from, "the shaping-status entry must be found, or every check below passes on nothing");
-	return cards.slice(from, to);
-}
+// The header's RESET and ABORT are driven as clicks in
+// test/shaping-header.test.ts, against the handlers the buttons call.
 
-test("RESET and ABORT sit together in the Shaping card's header, and neither can be greyed out", () => {
-	const entry = statusEntry();
-	const buttons: string[] = [...(entry.match(/<button[\s\S]*?<\/button>/g) ?? [])];
-	const reset = buttons.find(b => />\s*RESET\s*</.test(b));
-	const abort = buttons.find(b => />\s*ABORT\s*</.test(b));
-	assert.ok(reset !== undefined, "RESET button");
-	assert.ok(abort !== undefined, "ABORT button");
-	for (const button of [reset, abort]) {
-		assert.doesNotMatch(button, /disabled/, "always clickable: there is no state these are disabled in, so there is no attribute");
-	}
-	assert.match(reset, /\.reset\(\)/);
-	assert.match(abort, /\.abort\(\)/);
-	assert.equal(Math.abs(buttons.indexOf(reset) - buttons.indexOf(abort)), 1, "adjacent");
-	// Header actions are in the card's chrome, which is drawn for every state
-	// of the body — including before the Lab's chunk has landed.
-	assert.match(entry, /actions:/);
-});
-
-test("red check: the scan would see a disabled attribute if one were added", () => {
-	assert.match('<button class="btn" disabled={busy()} onClick={go}>RESET</button>', /disabled/);
-});
-
-test("the Capture card's own Cancel is gone, and so is the service member it called", () => {
-	const cards = src("cards/ShapingCards.tsx");
-	assert.doesNotMatch(cards, /cancelMotion/);
-	assert.doesNotMatch(cards, /shp-run-stop/);
-	assert.doesNotMatch(src("app.css"), /shp-run-stop/);
-	createRoot(dispose => {
-		const svc = shapingService(serviceWith("3.7.1").base);
-		assert.equal("cancelMotion" in svc, false);
-		dispose();
-	});
-});
-
-test("only the service can stop a run: nothing else calls abortMachine or abandonRun", () => {
+test("only the service can stop a run: nothing else calls abandonRun, and the one other abortMachine caller has no run to give it", () => {
 	// `SendStop` is what skips a restore, so who may trip one is the whole of
-	// who may leave a machine un-restored.
+	// who may leave a machine un-restored. The header (compose/shapingHeader.ts)
+	// sends an ABORT when the Lab has not loaded; it holds no `SendStop` and
+	// passes an empty list, which the last assertion pins.
 	const callers: string[] = [];
 	const walk = (dir: string): void => {
 		for (const entry of readdirSyncDeep(dir)) {
@@ -469,7 +431,10 @@ test("only the service can stop a run: nothing else calls abortMachine or abando
 		}
 	};
 	walk(new URL("../src", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
-	assert.deepEqual(callers, ["compose/shapingService.ts"]);
+	assert.deepEqual(callers.sort(), ["compose/shapingHeader.ts", "compose/shapingService.ts"]);
+	const header = src("compose/shapingHeader.ts");
+	assert.doesNotMatch(header, /\babandonRun\b|\bSendStop\b/);
+	assert.match(header, /abortMachine\(deps\.target\(\), \[\],/);
 });
 
 import { readdirSync } from "node:fs";

@@ -343,9 +343,11 @@ test("no eager module builds the Lab's service synchronously", () => {
 	// `loadShapingLab` has resolved the factory — so an eager caller is either a
 	// throw on first navigation or a card that has to await the chunk itself.
 	//
-	// One exception, and it must SAY so on the line: `compose/cards.tsx`'s
-	// Reload action. The card chrome is eager and on screen before the body's
-	// chunk lands, so the click goes through `loadShapingLab()` first.
+	// Two exceptions, both in `compose/cards.tsx`'s header, and each must SAY
+	// so on the line. The card chrome is eager and on screen before the body's
+	// chunk lands, so Reload's click goes through `loadShapingLab()` first —
+	// and RESET and ABORT, which may not wait for the chunk (#254), ask
+	// `shapingLabReady()` in the same expression and take null when it is not.
 	const offenders: string[] = [];
 	for (const module of eagerGraph()) {
 		readFileSync(join(SRC, module), "utf8").split("\n").forEach((line, i) => {
@@ -354,6 +356,7 @@ test("no eager module builds the Lab's service synchronously", () => {
 			// quotes the very call it exists to guard.
 			if (/^\s*(?:\*|\/\/)/.test(line)) return;
 			if (line.includes("loadShapingLab")) return;
+			if (/shapingLabReady\(\) \? [\w.]*service\("shaping"\) : null/.test(line)) return;
 			offenders.push(`${module}:${i + 1}  ${line.trim()}`);
 		});
 	}

@@ -16,8 +16,8 @@
  * @invariant reset-sends-nothing
  * @rung 6  choke-point — `resetScreen` is the whole of what RESET does (the
  *          service's `reset` is this call and nothing beside it), and what it
- *          can reach is `ScreenState`: readers and setters of signals, and the
- *          run's `drop`. No connector is a member, this module imports none,
+ *          can reach is `ScreenState`: readers and setters of signals,
+ *          `dropRun` and `supersede`. No connector is a member, this module imports none,
  *          and a call to the connector's send is fenced out of this directory
  *          (test/shaping-motion-fence.test.ts), so a send has nothing to be
  *          written with here. test/machine-abort.test.ts drives the real
@@ -50,6 +50,12 @@ export type ScreenState = {
 	 * when there was no run.
 	 */
 	readonly dropRun: () => boolean;
+	/**
+	 * Everything that was in flight before this call writes nowhere after it:
+	 * a run's reports and its fit, an apply, a rank, a save, an ABORT's answer
+	 * (util/epoch.ts). The setters below write to the generation after it.
+	 */
+	readonly supersede: () => void;
 	readonly setMotion: (state: MotionState) => void;
 	readonly setAbortIdle: () => void;
 	readonly setApplyIdle: () => void;
@@ -78,11 +84,18 @@ export type ScreenState = {
  * than going straight to idle. That state is not busy, so every step is free
  * again, and a second RESET clears it like any other ended run. A run that had
  * sent nothing leaves nothing to say, and goes to idle.
+ *
+ * Work in flight that is NOT a run — an apply, a rank, a save, a batch fit —
+ * cannot be taken back either, so it is superseded: what it writes when it
+ * ends reaches nothing, and it starts no further step.
  */
 export function resetScreen(state: ScreenState): void {
 	state.disarm();
 	const was = state.motion();
 	const dropped = state.dropRun();
+	// Before any setter: what this reset writes must be the last word, and a
+	// promise from before it that resolves a moment later must not get one.
+	state.supersede();
 	// `stoppedShort` is the one reading of "what did stopping this run leave
 	// behind": touched only for a run that had sent the machine something.
 	// A slot that still shows an EARLIER run's ending (the new run has begun

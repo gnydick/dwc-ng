@@ -123,6 +123,9 @@ export function motionBusy(state: MotionState): boolean {
 	}
 }
 
+/** The two states in which nothing is busy: the slot is free. */
+export type MotionAtRest = Extract<MotionState, { readonly kind: "idle" | "ended" }>;
+
 /**
  * What a run in this state becomes the moment the operator stops it.
  *
@@ -130,23 +133,32 @@ export function motionBusy(state: MotionState): boolean {
  * not decide what the screen says about it: the tally and `touched` come off
  * the state the run had itself reported.
  *
+ * It returns a `MotionAtRest`, and that is the mechanism behind "ABORT leaves
+ * the slot free in every state": an arm that handed a busy state back would
+ * not compile. It used to return `fitting` unchanged, which left the screen
+ * busy for good once the run that was fitting had been let go of.
+ *
  *  - `planning` has sent the machine nothing it would need to undo, so the
  *    result is untouched and the screen does not discuss the shaper.
  *  - `running` and `restoring` have. `restored` is false for both, including a
  *    restore that was part-way out: a restore that did not finish is not one
  *    the operator can rely on.
- *  - `idle`, `fitting` and `ended` have no machine run to stop and are returned
- *    as they are.
+ *  - `fitting` is the browser's arithmetic, after the machine's part ended and
+ *    reported its own outcome. There is no machine run left to stop and this
+ *    state does not carry that outcome, so nothing is claimed about a restore:
+ *    the slot goes to `idle`.
+ *  - `idle` and `ended` have no run to stop and are returned as they are.
  */
-export function stoppedShort(state: MotionState, by: StoppedBy): MotionState {
+export function stoppedShort(state: MotionState, by: StoppedBy): MotionAtRest {
 	switch (state.kind) {
 		case "planning":
 			return { kind: "ended", run: state.run, outcome: { kind: "aborted", by }, captured: 0, expected: 0, touched: false, restored: false };
 		case "running":
 		case "restoring":
 			return { kind: "ended", run: state.run, outcome: { kind: "aborted", by }, captured: state.captured, expected: state.expected, touched: true, restored: false };
-		case "idle":
 		case "fitting":
+			return { kind: "idle" };
+		case "idle":
 		case "ended":
 			return state;
 		default: {

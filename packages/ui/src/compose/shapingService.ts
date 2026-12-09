@@ -65,6 +65,7 @@ import { cmd } from "../control/commands.ts";
 import { sweepSentence, type SweepPhase, type SweepState } from "../shaping/sweepRun.ts";
 import { motionBusy, type MotionState, stoppedShort } from "../shaping/motionRun.ts";
 import { resetScreen } from "../shaping/screenReset.ts";
+import { Epoch, type Lease, leasedSignal } from "../util/epoch.ts";
 import { createFitCache } from "../shaping/fitCache.ts";
 import type { ServiceBaseCtx } from "./services.ts";
 
@@ -418,7 +419,42 @@ export function shapingService(base: ServiceBaseCtx) {
 	const [fits, setFits] = createSignal<ReadonlyMap<string, Mode | NoFit>>(new Map());
 	const fitCache = createFitCache(setFits);
 
-	const [runState, setRunState] = createSignal<BatchState>({ kind: "idle" });
+	/**
+	 * Which generation of this screen a write belongs to (util/epoch.ts).
+	 *
+	 * Two epochs, one mechanism. `screen` is advanced by RESET and by nothing
+	 * else. `runs` is its child, advanced when a run takes the motion slot — so
+	 * a newer run supersedes the last run's late writes, and a RESET supersedes
+	 * everything, runs included.
+	 *
+	 * @invariant a-superseded-write-lands-nowhere
+	 * @rung 6  choke-point — every piece of session state RESET clears
+	 *          (`motion`, `abortState`, `applyState`, `ranking`, `problem`,
+	 *          `runState`, `sweepPhase`) is a `leasedSignal`: its plain setter
+	 *          is never returned, so the only way to write one is with a
+	 *          `Lease`, and a lease taken before a RESET (or, for a run, before
+	 *          a newer run) writes nothing. An asynchronous flow takes ONE
+	 *          lease when it starts (`screen.task`) and awaits through
+	 *          `lease.hold`, which ends the flow at the first step that
+	 *          finishes after it was superseded — so it also sends and stores
+	 *          nothing further. test/shaping-supersede.test.ts holds a send or
+	 *          an upload open across a RESET and across a new run, lets it
+	 *          finish, and reads the state
+	 * @why the work in flight cannot be taken back — a code on the wire, a fit
+	 *      in the worker, an upload. Before this an apply that finished after a
+	 *      RESET wrote `done` over the reset screen, and an aborted run's fit
+	 *      could replace the batch of the run started after it
+	 * @debt a flow that asked for a FRESH lease after an `await` would write as
+	 *       if it were new — a bypass route, which is what rung 6 fails to.
+	 *       Promote to 7 by making `Epoch.lease` private to `task` and to the
+	 *       synchronous `act`, so a lease cannot be taken mid-flow
+	 */
+	const screen = new Epoch();
+	const runs = screen.child();
+	/** For a write made in the same tick as the gesture that caused it. */
+	const now = (): Lease => screen.lease();
+
+	const [runState, setRunState] = leasedSignal<BatchState>({ kind: "idle" });
 
 	/**
 	 * Fit a set of captures and aggregate them into a fingerprint, WITHOUT
@@ -444,25 +480,25 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * `contributed` says how many of how many, which is the figure that keeps a
 	 * partial aggregate from reading as a complete one.
 	 */
-	const fitCaptures = async (refs: readonly CaptureRef[], purpose: BatchPurpose = { kind: "baseline" }): Promise<void> => {
+	const fitCaptures = (refs: readonly CaptureRef[], purpose: BatchPurpose = { kind: "baseline" }): Promise<void> => screen.task(async lease => {
 		if (refs.length === 0 || runState().kind === "running") return;
 		// The cap lives HERE rather than on the button, so the one route that
 		// downloads a batch is the one that refuses an unreasonable one. A
 		// disabled button is a suggestion; this is the thing that would issue
 		// the requests.
 		if (refs.length > MAX_BATCH) {
-			setRunState({ kind: "failed", why: `${refs.length} captures is more than one measurement run — filter to at most ${MAX_BATCH} before fitting.` });
+			setRunState(lease, { kind: "failed", why: `${refs.length} captures is more than one measurement run — filter to at most ${MAX_BATCH} before fitting.` });
 			return;
 		}
 		const records: CaptureRecord[] = [];
 		for (const [index, ref] of refs.entries()) {
-			setRunState({ kind: "running", done: index, total: refs.length, file: ref.file });
+			setRunState(lease, { kind: "running", done: index, total: refs.length, file: ref.file });
 			const parts = captureNameParts(ref.file);
 			try {
 				// One route whatever the origin: the cached loader answers a board
 				// file with a download and an import from the bytes it already
 				// holds, so this loop cannot care which it was handed.
-				const result = await useEngine().fit(await loader.text(ref), parts.axis);
+				const result = await lease.hold(useEngine().fit(await lease.hold(loader.text(ref)), parts.axis));
 				records.push({ file: ref.file, axis: parts.axis, dir: parts.dir, rep: parts.rep, fit: result.fit, tStop: result.tStop });
 				// Remembered as it lands rather than at the end, so a batch that
 				// fails on its ninth file keeps the eight it already paid for. By
@@ -470,13 +506,13 @@ export function shapingService(base: ServiceBaseCtx) {
 				// imports can share a file name and neither is the board's file.
 				fitCache.remember(ref.key, result.fit);
 			} catch (err) {
-				setRunState({ kind: "failed", why: `${ref.file}: ${err instanceof Error ? err.message : String(err)}` });
+				setRunState(lease, { kind: "failed", why: `${ref.file}: ${err instanceof Error ? err.message : String(err)}` });
 				return;
 			}
 		}
 		const fingerprint = aggregate(records.map(r => ({ axis: r.axis, fit: r.fit })));
 		const imported = importedCount(refs);
-		setRunState({
+		setRunState(lease, {
 			kind: "fitted",
 			fingerprint,
 			purpose,
@@ -506,7 +542,7 @@ export function shapingService(base: ServiceBaseCtx) {
 			contributed: fingerprint.n.X + fingerprint.n.Y,
 			total: records.length,
 		});
-	};
+	});
 
 	/**
 	 * Write a fitted batch against a tool. The tool is an ARGUMENT rather than
@@ -523,7 +559,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * writers, and a signature that read the signal internally would force
 	 * both of them, and any future caller, through it to get one.
 	 */
-	const saveMeasurement = async (tool: number): Promise<void> => {
+	const saveMeasurement = (tool: number): Promise<void> => screen.task(async lease => {
 		const run = runState();
 		// Both halves are the type's, not a policy written here: there are no
 		// records to write unless the run is `fitted` AND its captures were this
@@ -533,27 +569,27 @@ export function shapingService(base: ServiceBaseCtx) {
 		// and must never be written as this tool's baseline. It has its own
 		// writer below.
 		if (run.kind !== "fitted" || run.purpose.kind !== "baseline" || run.attribution.kind !== "machine") return;
-		setRunState({ kind: "saving", tool });
+		setRunState(lease, { kind: "saving", tool });
 		try {
 			store.setMeasurement(tool, {
 				fingerprint: run.fingerprint,
 				captures: run.attribution.records,
 				provenance: run.attribution.provenance,
 			});
-			await store.save(tool);
-			setRunState({ kind: "saved", tool, contributed: run.contributed, total: run.total });
+			await lease.hold(store.save(tool));
+			setRunState(lease, { kind: "saved", tool, contributed: run.contributed, total: run.total });
 			// The screen follows the tool just measured: every other card on it
 			// is about `tool()`, and leaving them on a different head after a
 			// save would show the operator someone else's fingerprint.
 			setToolNow(tool);
 			setCapturePick(null);
 		} catch (err) {
-			setRunState({ kind: "failed", why: `could not write ${RESULTS_PATH(tool)}: ${err instanceof Error ? err.message : String(err)}` });
+			setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(tool)}: ${err instanceof Error ? err.message : String(err)}` });
 		}
-	};
+	});
 
 	const clearRun = (): void => {
-		setRunState({ kind: "idle" });
+		setRunState(now(), { kind: "idle" });
 	};
 
 	/* ------------------------------------------------------------- speed sweep */
@@ -578,7 +614,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 */
 	const fullStepFor = (axis: Axis): FullStep => fullStepPerMm(base.om.om.move.axes, axis);
 
-	const [sweepPhase, setSweepPhase] = createSignal<SweepPhase>({ kind: "idle" });
+	const [sweepPhase, setSweepPhase] = leasedSignal<SweepPhase>({ kind: "idle" });
 
 	/**
 	 * Turn one family of speed-suffixed captures into a `SweepMatrix`.
@@ -605,24 +641,24 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * then). Nothing is written to the card here; `saveSweep` is the separate,
 	 * explicit act, for the same reason `saveMeasurement` is.
 	 */
-	const buildSweep = async (family: SweepFamily): Promise<void> => {
+	const buildSweep = (family: SweepFamily): Promise<void> => screen.task(async lease => {
 		const state = sweepPhase().kind;
 		if (state === "loading" || state === "computing") return;
 		if (family.members.length === 0) return;
 		// The cap lives here, on the one route that would issue the requests —
 		// a disabled button is a suggestion, this is the thing that downloads.
 		if (family.members.length > MAX_SWEEP) {
-			setSweepPhase({ kind: "failed", why: `${family.id} has ${family.members.length} captures; a sweep is capped at ${MAX_SWEEP}.` });
+			setSweepPhase(lease, { kind: "failed", why: `${family.id} has ${family.members.length} captures; a sweep is capped at ${MAX_SWEEP}.` });
 			return;
 		}
 		const step = fullStepFor(family.axis);
 		if (!step.known) {
-			setSweepPhase({ kind: "failed", why: step.why });
+			setSweepPhase(lease, { kind: "failed", why: step.why });
 			return;
 		}
 		const distMm = base.config.config.shaping.defaults.distMm;
 		if (!(Number.isFinite(distMm) && distMm > 0)) {
-			setSweepPhase({ kind: "failed", why: "the excitation move has no length — set one in Settings › Input shaping." });
+			setSweepPhase(lease, { kind: "failed", why: "the excitation move has no length — set one in Settings › Input shaping." });
 			return;
 		}
 		const n = tool();
@@ -630,22 +666,22 @@ export function shapingService(base: ServiceBaseCtx) {
 		const rows: Array<{ speed: ReturnType<typeof mmPerS>; csv: string; moveS: ReturnType<typeof seconds>; axis: 0 | 1 | 2 }> = [];
 		try {
 			for (const [index, member] of family.members.entries()) {
-				setSweepPhase({ kind: "loading", done: index, total: family.members.length, file: member.file });
+				setSweepPhase(lease, { kind: "loading", done: index, total: family.members.length, file: member.file });
 				rows.push({
 					speed: mmPerS(member.speed),
-					csv: await loader.text(boardRef(member.file)),
+					csv: await lease.hold(loader.text(boardRef(member.file))),
 					moveS: seconds(distMm / member.speed),
 					axis: channel,
 				});
 			}
-			setSweepPhase({ kind: "computing", total: rows.length });
-			const matrix = await useEngine().sweep(rows, step.perMm);
+			setSweepPhase(lease, { kind: "computing", total: rows.length });
+			const matrix = await lease.hold(useEngine().sweep(rows, step.perMm));
 			store.setSweep(n, matrix);
-			setSweepPhase({ kind: "built", tool: n, family: family.id });
+			setSweepPhase(lease, { kind: "built", tool: n, family: family.id });
 		} catch (err) {
-			setSweepPhase({ kind: "failed", why: `${family.id}: ${err instanceof Error ? err.message : String(err)}` });
+			setSweepPhase(lease, { kind: "failed", why: `${family.id}: ${err instanceof Error ? err.message : String(err)}` });
 		}
-	};
+	});
 
 	/**
 	 * Write the selected tool's results — sweep included — to the card.
@@ -655,16 +691,16 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * upload to put on RRF's embedded server without being asked. The card
 	 * states the size beside the button.
 	 */
-	const saveSweep = async (): Promise<void> => {
+	const saveSweep = (): Promise<void> => screen.task(async lease => {
 		const n = tool();
-		setSweepPhase({ kind: "saving", tool: n });
+		setSweepPhase(lease, { kind: "saving", tool: n });
 		try {
-			await store.save(n);
-			setSweepPhase({ kind: "saved", tool: n });
+			await lease.hold(store.save(n));
+			setSweepPhase(lease, { kind: "saved", tool: n });
 		} catch (err) {
-			setSweepPhase({ kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
+			setSweepPhase(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
 		}
-	};
+	});
 
 	/**
 	 * Changing tool changes which captures exist, so the selections reset with
@@ -813,7 +849,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * the card is not one this build understands". Collapsing them would make a
 	 * transient worker failure look like a corrupt file.
 	 */
-	const [problem, setProblem] = createSignal("");
+	const [problem, setProblem] = leasedSignal("");
 
 	/**
 	 * What the selected tool's accelerometer setting resolves to on this
@@ -873,7 +909,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * would take away the only confirmation the operator gets that the machine
 	 * will still be shaped after the next toolchange.
 	 */
-	const [applyState, setApplyState] = createSignal<ApplyState>({ kind: "idle" });
+	const [applyState, setApplyState] = leasedSignal<ApplyState>({ kind: "idle" });
 
 	/**
 	 * Install a shaper, one of the two ways there are.
@@ -893,13 +929,17 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * at the next toolchange or changed their machine permanently by accident,
 	 * and neither is recoverable by looking at the screen afterwards.
 	 */
-	const applyShaper = async (n: number, spec: ShaperSpec, how: "send" | "macro"): Promise<void> => {
+	const applyShaper = (n: number, spec: ShaperSpec, how: "send" | "macro"): Promise<void> => screen.task(async lease => {
 		if (applyState().kind === "working") return;
 		const line = cmd.inputShaping(spec);
-		setApplyState({ kind: "working", how });
+		setApplyState(lease, { kind: "working", how });
 		try {
+			// Every wait is held on the lease: an apply a RESET superseded stops
+			// at the step that was on the wire and starts nothing after it — no
+			// upload, no results write — so a second apply started after the
+			// RESET is the only one still going.
 			if (how === "send") {
-				await base.connector.sendCode(line);
+				await lease.hold(base.connector.sendCode(line));
 			} else {
 				const path = toolMacroPath(n);
 				// Read-modify-write against the file that is there NOW. Never a
@@ -908,7 +948,7 @@ export function shapingService(base: ServiceBaseCtx) {
 				// discard anything edited in between.
 				let text = "";
 				try {
-					text = await base.connector.download(path);
+					text = await lease.hold(base.connector.download(path));
 				} catch (err) {
 					// A tool with no post-select macro is an ordinary machine, so
 					// this creates one. Any other failure is a transfer to retry
@@ -917,17 +957,17 @@ export function shapingService(base: ServiceBaseCtx) {
 					if (!(err instanceof FileNotFoundError)) throw err;
 					text = `; created by dwc-ng for T${n}\n`;
 				}
-				await base.connector.upload(path, replaceShapingLine(text, line));
+				await lease.hold(base.connector.upload(path, replaceShapingLine(text, line)));
 				// The card's own reading of the file is now stale by definition.
 				if (macroFor(n).kind !== "closed") setMacros(n, { kind: "line", line });
 			}
 			store.setApplied(n, spec);
-			await store.save(n);
-			setApplyState({ kind: "done", how, line });
+			await lease.hold(store.save(n));
+			setApplyState(lease, { kind: "done", how, line });
 		} catch (err) {
-			setApplyState({ kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${err instanceof Error ? err.message : String(err)}` });
+			setApplyState(lease, { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${err instanceof Error ? err.message : String(err)}` });
 		}
-	};
+	});
 
 /**
 	 * Write what a verify run measured, as a comparison rather than as a
@@ -943,19 +983,19 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * fingerprints here and are never asserted, so a file cannot claim a shaper
 	 * was verified.
 	 */
-	const saveVerified = async (n: number): Promise<void> => {
+	const saveVerified = (n: number): Promise<void> => screen.task(async lease => {
 		const run = runState();
 		if (run.kind !== "fitted" || run.purpose.kind !== "verify" || run.attribution.kind !== "machine") return;
-		setRunState({ kind: "saving", tool: n });
+		setRunState(lease, { kind: "saving", tool: n });
 		try {
 			store.addVerified(n, verifyAnalysis(run.purpose.baseline, candidateFor(run.purpose.spec, run.purpose.baseline), run.fingerprint));
-			await store.save(n);
-			setRunState({ kind: "saved", tool: n, contributed: run.contributed, total: run.total });
+			await lease.hold(store.save(n));
+			setRunState(lease, { kind: "saved", tool: n, contributed: run.contributed, total: run.total });
 			setToolNow(n);
 		} catch (err) {
-			setRunState({ kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
+			setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
 		}
-	};
+	});
 
 	// The accelerometer's rate and resolution used to live here. They are
 	// `ctx.service("accel")` now (shaping/accelService.ts): the EAGER Settings
@@ -991,29 +1031,29 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * with itself. Pure compute: no motion, so the gate does not apply; the only
 	 * precondition is a fingerprint to rank.
 	 */
-	const [ranking, setRanking] = createSignal(false);
-	const rank = async (): Promise<void> => {
+	const [ranking, setRanking] = leasedSignal(false);
+	const rank = (): Promise<void> => screen.task(async lease => {
 		const n = tool();
 		const fingerprint = fingerprintOf(resultsFor(n));
 		if (fingerprint === null || ranking()) return;
-		setRanking(true);
-		setProblem("");
+		setRanking(lease, true);
+		setProblem(lease, "");
 		try {
 			// The Pareto front, not the top N by residual. A plain slice of the
 			// residual order returned forty rows of ONE shaper on Gabe's
 			// machine (engine/rank.ts `shortlist`), which hid that a trade
 			// between ringing and smoothing existed at all.
-			store.setCandidates(n, shortlist(await useEngine().rank(fingerprint), RANKED_KEPT));
+			store.setCandidates(n, shortlist(await lease.hold(useEngine().rank(fingerprint)), RANKED_KEPT));
 		} catch (err) {
 			// A worker that failed is not a machine that refused, and the
 			// operator has to be able to tell them apart: a silent failure here
 			// reads as "Rank does nothing", which is how the store-proxy clone
 			// bug survived being written.
-			setProblem(`ranking failed: ${err instanceof Error ? err.message : String(err)}`);
+			setProblem(lease, `ranking failed: ${err instanceof Error ? err.message : String(err)}`);
 		} finally {
-			setRanking(false);
+			setRanking(lease, false);
 		}
-	};
+	});
 
 	/* ------------------------------------------------------------ the machine */
 
@@ -1033,15 +1073,17 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *          setter is closed over and never handed out, so "two cards each
 	 *          driving the machine and each reporting over the other" is not
 	 *          expressible. A reporter also stops working once its own run has
-	 *          reported a terminal state, so a late event from an abandoned run
-	 *          cannot overwrite a fresh one's progress
+	 *          ended — by its own terminal report or by ABORT — and it writes
+	 *          through its run's lease (`a-superseded-write-lands-nowhere`), so
+	 *          a late event from an abandoned run cannot overwrite a fresh
+	 *          one's progress
 	 * @why the run this screen starts sends a 200 mm/s G1 with nobody's hand on
 	 *      the jog wheel. Two of them interleaved would each be re-checking the
 	 *      carriage against ITS plan's expected position and finding the other
 	 *      one's move — every step refused, the machine moving anyway, and two
 	 *      restores racing at the end
 	 */
-	const [motion, setMotionNow] = createSignal<MotionState>({ kind: "idle" });
+	const [motion, setMotion] = leasedSignal<MotionState>({ kind: "idle" });
 
 	/**
 	 * The run that holds the slot, as the three things the service may do to it.
@@ -1049,16 +1091,19 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * `stop` is the operator's (ABORT, RESET): nothing more is sent, the restore
 	 * included. `cancel` is the screen's (it went away): the run ends early and
 	 * the restore still goes out. They are separate values on purpose — one
-	 * skips a restore and one may not — and `let go` ends the run's say over the
-	 * screen without touching the machine at all.
+	 * skips a restore and one may not — and `end` finishes the run's say over
+	 * the motion slot without touching the machine at all.
 	 */
 	type LiveRun = {
 		readonly stop: SendStop;
 		readonly cancel: AbortController;
-		/** This run's reports stop reaching the screen. */
-		readonly mute: () => void;
-		/** Mute, and what it measured is not delivered either. */
-		readonly drop: () => void;
+		/**
+		 * The slot's last word from this run: it shows `state`, the slot is
+		 * free, and nothing this run reports afterwards reaches the screen. The
+		 * ONE way a run leaves the slot — its own terminal report and ABORT both
+		 * come through here.
+		 */
+		readonly end: (state: MotionState) => void;
 	};
 	let current: LiveRun | null = null;
 
@@ -1075,48 +1120,50 @@ export function shapingService(base: ServiceBaseCtx) {
 		/**
 		 * Hand over what THIS run measured.
 		 *
-		 * On the slot and not on the service, so that a run RESET has dropped
-		 * has nowhere to deliver to: the batch writer is reachable only through
-		 * a slot, and a dropped slot's is a no-op. A service-level setter would
-		 * let a run the operator reset a minute ago replace the state they
-		 * reset to.
+		 * On the slot and not on the service, so that a superseded run has
+		 * nowhere to deliver to: the batch writer is reachable only through a
+		 * slot, and it writes through the run's lease — dead after a RESET, and
+		 * dead once a NEWER run has taken the slot. An aborted run with nothing
+		 * newer after it still delivers, which is what the old Cancel did with
+		 * a stopped run's partial captures.
 		 */
 		readonly fitted: (records: readonly CaptureRecord[], purpose?: BatchPurpose, under?: Conditions | null) => void;
 	};
 
 	const beginMotion = (): MotionSlot | null => {
 		if (motionBusy(motion())) return null;
+		// A new run supersedes the last one: whatever that run, or an ABORT of
+		// it, still has in flight writes nowhere from here on.
+		const lease = runs.advance();
 		const cancel = new AbortController();
 		const stop = new SendStop();
-		let live = true;
-		let dropped = false;
+		let reporting = true;
 		const run: LiveRun = {
 			stop,
 			cancel,
-			mute: (): void => { live = false; },
-			drop: (): void => { live = false; dropped = true; },
+			end: (state: MotionState): void => {
+				reporting = false;
+				if (current === run) current = null;
+				setMotion(lease, state);
+			},
 		};
 		current = run;
 		// A new run is a new subject: what the last ABORT did is no longer the
 		// thing to read under the bar.
-		setAbortState({ kind: "idle" });
+		setAbortState(lease, { kind: "idle" });
 		return {
 			signal: cancel.signal,
 			stop,
 			report: (state: MotionState): void => {
-				if (!live) return;
-				setMotionNow(state);
+				if (!reporting) return;
 				// A run that has reported a terminal state is finished with the
 				// slot. Freeing it here rather than in the caller means a caller
 				// that forgot cannot leave the screen unable to run again.
-				if (!motionBusy(state)) {
-					live = false;
-					if (current === run) current = null;
-				}
+				if (motionBusy(state)) setMotion(lease, state);
+				else run.end(state);
 			},
 			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {
-				if (dropped) return;
-				setFitted(records, purpose, under);
+				setFitted(lease, records, purpose, under);
 			},
 		};
 	};
@@ -1136,7 +1183,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * What ABORT is doing or did. Its own signal, like `applyState`: it is a
 	 * fact about the machine, and it has to be sayable when no run exists.
 	 */
-	const [abortState, setAbortState] = createSignal<AbortState>({ kind: "idle" });
+	const [abortState, setAbortState] = leasedSignal<AbortState>({ kind: "idle" });
 
 	/**
 	 * ABORT: stop all machine motion (Gabe, 2026-12-09, #254).
@@ -1150,20 +1197,29 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *     and NOT its restore, which is a tool change and a move
 	 *     (control/machineAbort.ts trips it before the code goes out);
 	 *  3. the screen shows that run as ended by ABORT, from the tally it had
-	 *     itself reported, and the slot is free. Not when the run notices: a run
-	 *     stuck on a board that is not answering never would;
+	 *     itself reported, and the slot is free — in EVERY state, the browser's
+	 *     own fitting included (`stoppedShort` cannot return a busy state). Not
+	 *     when the run notices: a run stuck on a board that is not answering
+	 *     never would;
 	 *  4. the firmware line's stop command is sent, through the same connector
 	 *     every other code uses — so the dev write guard applies to it.
+	 *
+	 * What the board answers is written through a lease on the run generation
+	 * ABORT was pressed in. A run started before the answer arrives, or a RESET,
+	 * supersedes it: the answer is about a run that is no longer on the screen.
 	 */
 	const abort = async (): Promise<void> => {
 		disarmAll();
 		const run = current;
-		const sending = abortMachine({ connector: base.connector, om: base.om.om }, run === null ? [] : [run.stop], setAbortState);
-		if (run !== null) {
-			setMotionNow(stoppedShort(motion(), "abort"));
-			run.mute();
-			current = null;
-		}
+		const lease = runs.lease();
+		const sending = abortMachine(
+			{ connector: base.connector, om: base.om.om },
+			run === null ? [] : [run.stop],
+			state => { setAbortState(lease, state); },
+		);
+		const rest = stoppedShort(motion(), "abort");
+		if (run === null) setMotion(lease, rest);
+		else run.end(rest);
 		await sending;
 	};
 
@@ -1184,17 +1240,21 @@ export function shapingService(base: ServiceBaseCtx) {
 			const run = current;
 			if (run === null) return false;
 			abandonRun(run.stop);
-			run.drop();
 			current = null;
 			return true;
 		},
-		setMotion: state => { setMotionNow(state); },
-		setAbortIdle: () => { setAbortState({ kind: "idle" }); },
-		setApplyIdle: () => { setApplyState({ kind: "idle" }); },
-		setRankingOff: () => { setRanking(false); },
-		clearBatchPhase: () => { if (runState().kind !== "fitted") setRunState({ kind: "idle" }); },
-		clearSweepPhase: () => { if (sweepPhase().kind !== "built") setSweepPhase({ kind: "idle" }); },
-		clearProblem: () => { setProblem(""); },
+		// Everything in flight from before this point — a run's reports and its
+		// fit, an apply, a rank, a save, an ABORT's answer — writes nowhere
+		// from here on (`a-superseded-write-lands-nowhere`). The setters below
+		// each take a lease on the NEW generation.
+		supersede: () => { screen.advance(); },
+		setMotion: state => { setMotion(now(), state); },
+		setAbortIdle: () => { setAbortState(now(), { kind: "idle" }); },
+		setApplyIdle: () => { setApplyState(now(), { kind: "idle" }); },
+		setRankingOff: () => { setRanking(now(), false); },
+		clearBatchPhase: () => { if (runState().kind !== "fitted") setRunState(now(), { kind: "idle" }); },
+		clearSweepPhase: () => { if (sweepPhase().kind !== "built") setSweepPhase(now(), { kind: "idle" }); },
+		clearProblem: () => { setProblem(now(), ""); },
 	});
 
 	/**
@@ -1209,12 +1269,13 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * fitted, and fitting them is not a motion.
 	 */
 	const setFitted = (
+		lease: Lease,
 		records: readonly CaptureRecord[],
 		purpose: BatchPurpose = { kind: "baseline" },
 		under: Conditions | null = null,
 	): void => {
 		const fingerprint = aggregate(records.map(r => ({ axis: r.axis, fit: r.fit })));
-		setRunState({
+		setRunState(lease, {
 			kind: "fitted",
 			fingerprint,
 			purpose,
