@@ -1,3 +1,4 @@
+import type { FirmwareVersion } from "./firmware.ts";
 import http from "node:http";
 import { Buffer } from "node:buffer";
 import { Machine } from "./machine.ts";
@@ -82,6 +83,13 @@ export interface MockServerOptions {
 	 * nowhere. Composes with every other option; see docs/mock-parity.md.
 	 */
 	unidentified?: boolean;
+	/**
+	 * Which firmware line the board is: "3.6.3" (default) or "3.7.1". Decides
+	 * the model's shape, what rr_model shows of it and the M955/M956 dialect,
+	 * together (firmware.ts). A `model` that is already 3.7-shaped needs
+	 * "3.7.1" here; a 3.6-shaped one is converted.
+	 */
+	firmware?: FirmwareVersion;
 }
 
 export interface MockServer {
@@ -112,7 +120,7 @@ export function createMockServer(options: MockServerOptions = {}): MockServer {
 	const tickMs = options.tickMs ?? 250;
 	const emulated = options.emulated ?? false;
 
-	const machine = new Machine(scenario, options.model, options.configVersion, options.frozenScreen, options.unidentified);
+	const machine = new Machine(scenario, options.model, options.configVersion, options.frozenScreen, options.unidentified, options.firmware);
 	// No path, no store, no write: this is the only construction of a
 	// StateStore in the package, and the only fs write in it happens inside one
 	// (persist.ts). Restoring here — before any hook is wired and before

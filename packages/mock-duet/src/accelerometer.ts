@@ -28,6 +28,7 @@
 import type { Machine } from "./machine.ts";
 import type { Om } from "./snapshot.ts";
 import type { Params } from "./gcodeParams.ts";
+import { MAINBOARD_ACCELEROMETER_PORT, newAccelerometer, unknownFirmware } from "./firmware.ts";
 
 /** LIS3DH in normal mode, the rate RRF reports on a tool board. */
 export const SAMPLE_RATE_HZ = 1344;
@@ -400,7 +401,8 @@ function gaussian(seed: number): () => number {
 // --- hardware state --------------------------------------------------------
 
 type UnitConfig = { rate: number; resolution: number };
-type Armed = { readonly board: number; readonly samples: number; readonly path: string };
+/** `key` names the accelerometer the way `slotAt` reads it for this firmware line. */
+type Armed = { readonly key: number; readonly samples: number; readonly path: string };
 
 /**
  * A capture whose file exists and whose samples are still on their way off the
@@ -415,7 +417,7 @@ type Armed = { readonly board: number; readonly samples: number; readonly path: 
  * 184 KB into the file it had just created.
  */
 type Dump = {
-	readonly board: number;
+	readonly key: number;
 	readonly path: string;
 	readonly samples: number;
 	readonly csv: string;
@@ -426,10 +428,12 @@ type Dump = {
 /**
  * Per-board accelerometer configuration and the pending M956.
  *
- * Presence and orientation are NOT stored here — they live in
- * `boards[n].accelerometer` in the object model, which is what a client reads.
- * This holds only what the object model has no field for (rate, resolution)
- * and the armed capture.
+ * Presence and orientation are NOT stored here — they live in the object
+ * model, which is what a client reads (`slotAt` knows where, per firmware
+ * line). This holds only what the object model has no field for and the armed
+ * capture. Rate and resolution are in that set on 3.6.3 only: 3.7 reports them
+ * in `sensors.accelerometers[]`, so on 3.7.1 `units` stays empty and the model
+ * is their one home.
  */
 export class AccelBank {
 	/** The mechanical fingerprint the synth rings at. Scenarios set it. */
@@ -511,26 +515,207 @@ function accelAt(om: Om, addr: { board: number; device: number }): Om | null {
 	return boardAt(om, addr.board)?.accelerometer ?? null;
 }
 
+/** The mainboard's CAN address (0 unless a capture says otherwise). */
+function mainAddress(om: Om): number {
+	const first = (om.boards as Array<Om | null>).find(b => b !== null);
+	return typeof first?.canAddress === "number" ? first.canAddress : 0;
+}
+
+/** `"20.i2c.lis"` is on board 20; a port with no address prefix is on the mainboard. */
+function boardOfPort(om: Om, port: unknown): number {
+	const match = /^(\d+)\./.exec(String(port ?? ""));
+	return match === null ? mainAddress(om) : parseInt(match[1]!, 10);
+}
+
+/** 3.7's `sensors.accelerometers[]`, indexed by M955 P number, null where unused. */
+function accelerometerList(om: Om): Array<Om | null> {
+	const sensors = (om.sensors ??= {}) as Om;
+	if (!Array.isArray(sensors.accelerometers)) sensors.accelerometers = [];
+	return sensors.accelerometers as Array<Om | null>;
+}
+
+/**
+ * One accelerometer, wherever this firmware line keeps it.
+ *
+ * @invariant an-accelerometer-has-one-home-per-firmware
+ * @rung 6  choke-point — `slotAt` is the one place that knows where an
+ *          accelerometer lives: `boards[].accelerometer` keyed by CAN address
+ *          on 3.6.3, `sensors.accelerometers[]` keyed by M955 P number on
+ *          3.7.1. The capture path (`onMove`, `advanceCaptures`) and both
+ *          3.7.1 handlers reach the counters, the sampling settings and the
+ *          seqs key to bump only through the `Slot` it returns, so a run
+ *          cannot be counted in one firmware's home while the client is
+ *          polling the other's. The switch is exhaustive over FirmwareVersion
+ * @why the Shaping Lab decides a capture is finished from `runs`. A mock that
+ *      counted the run under `boards` while serving a 3.7 model would leave
+ *      `sensors.accelerometers[].runs` at 0 for ever, and the UI would wait
+ *      on a capture that had already landed
+ * @debt promotion to 7 is making `Slot` the only type the M955/M956 handlers
+ *       can be written against at all; the 3.6.3 handlers predate it and still
+ *       read `boards[].accelerometer` through `accelAt`, which is the same
+ *       object `slotAt` hands out for that line.
+ */
+interface Slot {
+	/** CAN address of the board the accelerometer is on. */
+	readonly board: number;
+	/** The model object that holds orientation, points and runs. */
+	readonly entry: Om;
+	/** The model key a client re-fetches when `entry` changes. */
+	readonly seqKey: "boards" | "sensors";
+	rate(): number;
+	resolution(): number;
+}
+
+function slotAt(machine: Machine, key: number): Slot | null {
+	const om = machine.om;
+	switch (machine.firmware) {
+		case "3.6.3": {
+			const entry = accelAt(om, { board: key, device: 0 });
+			if (entry === null) return null;
+			const unit = machine.accel.config(key);
+			return { board: key, entry, seqKey: "boards", rate: () => unit.rate, resolution: () => unit.resolution };
+		}
+		case "3.7.1": {
+			const entry = accelerometerList(om)[key] ?? null;
+			if (entry === null) return null;
+			return {
+				board: boardOfPort(om, entry.port),
+				entry,
+				seqKey: "sensors",
+				// Zero is what the firmware reports for "unknown"; the sensor
+				// still samples at its default then.
+				rate: () => Number(entry.samplingRate) || SAMPLE_RATE_HZ,
+				resolution: () => Number(entry.resolution) || DEFAULT_RESOLUTION,
+			};
+		}
+		default:
+			return unknownFirmware(machine.firmware);
+	}
+}
+
 /**
  * Give the model an accelerometer if it has none — the synthetic base model
  * ships without one, and a scenario about shaping needs something to talk to.
- * Returns the address that now answers.
+ * Returns what M955/M956 P addresses it by on this firmware line.
  */
 export function ensureAccelerometer(machine: Machine, orientation = 41): string {
 	const boards = machine.om.boards as Om[];
-	for (const board of boards) {
-		if (board !== null && board.accelerometer != null) return `${board.canAddress}.0`;
+	switch (machine.firmware) {
+		case "3.6.3": {
+			for (const board of boards) {
+				if (board !== null && board.accelerometer != null) return `${board.canAddress}.0`;
+			}
+			const first = boards.find(b => b !== null);
+			if (first === undefined) return "";
+			first.accelerometer = { orientation, points: 0, runs: 0 };
+			machine.bump("boards");
+			return `${first.canAddress}.0`;
+		}
+		case "3.7.1": {
+			const list = accelerometerList(machine.om);
+			const existing = list.findIndex(a => a != null);
+			if (existing !== -1) return String(existing);
+			list[0] = newAccelerometer(MAINBOARD_ACCELEROMETER_PORT, { orientation });
+			machine.bump("sensors");
+			return "0";
+		}
+		default:
+			return unknownFirmware(machine.firmware);
 	}
-	const first = boards.find(b => b !== null);
-	if (first === undefined) return "";
-	first.accelerometer = { orientation, points: 0, runs: 0 };
-	machine.bump("boards");
-	return `${first.canAddress}.0`;
 }
 
 // --- M955 ------------------------------------------------------------------
 
 export function executeM955(machine: Machine, p: Params): string {
+	switch (machine.firmware) {
+		case "3.6.3": return m955Address(machine, p);
+		case "3.7.1": return m955Number(machine, p);
+		default: return unknownFirmware(machine.firmware);
+	}
+}
+
+/** RRF 3.7 allows accelerometer numbers 0 to 9. */
+const MAX_ACCELEROMETERS = 10;
+
+/**
+ * The 3.7 P parameter: an accelerometer number. Returns the reply instead when
+ * the firmware would refuse the line.
+ *
+ * The firmware reads an unsigned integer and stops at the first character that
+ * is not a digit, so the 3.6 form `P20.0` is read as 20 and refused as too
+ * high — that, and not a message about the form, is what a 3.7.1 board says
+ * to a client still speaking 3.6. (`P0.0` is therefore read as 0 and accepted,
+ * here as there.)
+ */
+function accelerometerNumber(p: Params, code: "M955" | "M956"): number | string {
+	const raw = p.raw("P");
+	if (raw === null) return `Error: ${code}: missing parameter 'P'`;
+	const digits = /^\d+/.exec(raw);
+	// The firmware's text; it also names the column, which the mock does not track.
+	if (digits === null) return `Error: ${code}: expected number after 'P'`;
+	const number = parseInt(digits[0], 10);
+	if (number >= MAX_ACCELEROMETERS) return `Error: ${code}: parameter 'P' too high`;
+	return number;
+}
+
+/**
+ * M955 as RRF 3.7.1 implements it: P is the accelerometer number, C the port
+ * (with the board's CAN address in front unless it is the mainboard), and I, S
+ * and R are applied only when C is present — without C the command reports.
+ * Reply texts are the firmware's. Which boards really carry a sensor is not
+ * modelled: like the 3.6.3 handler, any board that exists answers.
+ */
+function m955Number(machine: Machine, p: Params): string {
+	const number = accelerometerNumber(p, "M955");
+	if (typeof number === "string") return number;
+	const om = machine.om;
+	const list = accelerometerList(om);
+	const port = p.quoted("C");
+
+	if (port === null) {
+		const slot = slotAt(machine, number);
+		if (slot === null) return `Accelerometer ${number} is not configured`;
+		const settings =
+			`type LIS3DH with orientation ${slot.entry.orientation} ` +
+			`samples at ${slot.rate()}Hz with ${slot.resolution()}-bit resolution`;
+		// A tool board words its own report; the mainboard adds the SPI clock.
+		return slot.board === mainAddress(om)
+			? `Accelerometer ${number} is on board ${slot.board} ${settings}, SPI frequency 2000000`
+			: `Accelerometer ${number} on board ${slot.board} ${settings}`;
+	}
+
+	// C replaces whatever this number was, before anything else is checked.
+	if (list[number] != null) {
+		list[number] = null;
+		machine.bump("sensors");
+	}
+	while (list.length > 0 && list[list.length - 1] == null) list.pop();
+	if (port.trim().toLowerCase() === "nil") return "";
+
+	const board = boardOfPort(om, port);
+	const taken = list.findIndex(a => a != null && boardOfPort(om, a.port) === board);
+	if (taken !== -1) {
+		return `Error: M955: accelerometer on board ${board} is already in use as accelerometer ${taken}`;
+	}
+	// The firmware's fallback text for a board that never answers; a real one
+	// usually adds the CAN address and request type.
+	if (boardAt(om, board) === undefined) return "Error: M955: CAN response timeout";
+
+	const entry = newAccelerometer(port);
+	const orientation = p.num("I");
+	if (orientation !== null) entry.orientation = orientation;
+	const rate = p.num("S");
+	const resolution = p.num("R");
+	if (rate !== null) entry.samplingRate = nearest(RATES, rate);
+	if (resolution !== null) entry.resolution = atMost(RESOLUTIONS, resolution);
+	while (list.length <= number) list.push(null);
+	list[number] = entry;
+	machine.bump("sensors");
+	return "";
+}
+
+/** M955 as RRF 3.6.3 takes it: P is `board.device`, C only declares a mainboard sensor. */
+function m955Address(machine: Machine, p: Params): string {
 	const addr = parseAddress(p.raw("P"));
 	if (addr === null) return "Error: M955: missing or malformed P parameter";
 	const board = boardAt(machine.om, addr.board);
@@ -586,6 +771,42 @@ function atMost(options: readonly number[], ceiling: number): number {
 // --- M956 ------------------------------------------------------------------
 
 export function executeM956(machine: Machine, p: Params): string {
+	switch (machine.firmware) {
+		case "3.6.3": return m956Address(machine, p);
+		case "3.7.1": return m956Number(machine, p);
+		default: return unknownFirmware(machine.firmware);
+	}
+}
+
+/** M956 as RRF 3.7.1 implements it: P, S and A are all required, in that order. */
+function m956Number(machine: Machine, p: Params): string {
+	const number = accelerometerNumber(p, "M956");
+	if (typeof number === "string") return number;
+	const samples = p.num("S");
+	if (samples === null) return "Error: M956: missing parameter 'S'";
+	if (p.num("A") === null) return "Error: M956: missing parameter 'A'";
+	const slot = slotAt(machine, number);
+	if (slot === null) return `Error: M956: accelerometer ${number} not configured`;
+	// The mock's own limits, not the firmware's: 3.7 lifted the 65535 ceiling
+	// for CAN boards, but the synth still materialises every sample as a row.
+	if (samples <= 0) return "Error: M956: missing or bad S parameter";
+	if (samples > MAX_SAMPLES) return `Error: M956: S parameter must be at most ${MAX_SAMPLES}`;
+
+	machine.accel.arm({
+		key: number,
+		samples: Math.round(samples),
+		path: capturePath(p.quoted("F") ?? boardStampedName(machine, slot.board)),
+	});
+	return "";
+}
+
+/** 3.7 composes the default name from the board and the clock: `20_2026-12-08_21.30.05.csv`. */
+function boardStampedName(machine: Machine, board: number): string {
+	const [date = "", time = ""] = String(machine.om.state.time ?? "").split("T");
+	return `${board}_${date}_${time.replaceAll(":", ".")}.csv`;
+}
+
+function m956Address(machine: Machine, p: Params): string {
 	const addr = parseAddress(p.raw("P"));
 	if (addr === null) return "Error: M956: missing or malformed P parameter";
 	if (accelAt(machine.om, addr) === null) return `Error: Accelerometer ${addr.text} not found`;
@@ -603,7 +824,7 @@ export function executeM956(machine: Machine, p: Params): string {
 	// recorded in packages/ui/src/shaping/engine/capture.ts), and the mock has
 	// no continuous time in which an A0 capture could run on its own.
 	machine.accel.arm({
-		board: addr.board,
+		key: addr.board,
 		samples: Math.round(samples),
 		path: capturePath(p.quoted("F") ?? defaultCaptureName(machine)),
 	});
@@ -665,11 +886,11 @@ export function onMove(machine: Machine, dx: number, dy: number, speedMmS: numbe
 	if (armed === null) return;
 
 	const om = machine.om;
-	const accel = accelAt(om, { board: armed.board, device: 0 });
-	if (accel === null) return;
-	const unit = machine.accel.config(armed.board);
+	const slot = slotAt(machine, armed.key);
+	if (slot === null) return;
+	const rate = slot.rate();
 	const csv = synthCapture({
-		rate: unit.rate,
+		rate,
 		samples: armed.samples,
 		axis,
 		speed: speedMmS,
@@ -684,12 +905,12 @@ export function onMove(machine: Machine, dx: number, dy: number, speedMmS: numbe
 	// board hands back mid-transfer.
 	writeCapture(machine, armed.path, `${CAPTURE_HEADER}\n`);
 	machine.accel.begin({
-		board: armed.board,
+		key: armed.key,
 		path: armed.path,
 		samples: armed.samples,
 		csv,
 		// The samples come back off CAN at about the rate they were taken.
-		dueAt: machine.now + (armed.samples / unit.rate) * 1000 * machine.accel.writeFactor,
+		dueAt: machine.now + (armed.samples / rate) * 1000 * machine.accel.writeFactor,
 	});
 }
 
@@ -711,11 +932,11 @@ export function onMove(machine: Machine, dx: number, dy: number, speedMmS: numbe
 export function advanceCaptures(machine: Machine): void {
 	for (const dump of machine.accel.finished(machine.now)) {
 		writeCapture(machine, dump.path, dump.csv);
-		const accel = accelAt(machine.om, { board: dump.board, device: 0 });
-		if (accel === null) continue;
-		accel.runs = (accel.runs ?? 0) + 1;
-		accel.points = dump.samples;
-		machine.bump("boards");
+		const slot = slotAt(machine, dump.key);
+		if (slot === null) continue;
+		slot.entry.runs = (slot.entry.runs ?? 0) + 1;
+		slot.entry.points = dump.samples;
+		machine.bump(slot.seqKey);
 	}
 }
 

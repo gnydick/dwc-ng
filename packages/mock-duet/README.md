@@ -127,6 +127,38 @@ Scenarios are `{ init, events[] }` scripts against the `Machine` API
 | `--password <pw>` | Require a password at `rr_connect` |
 | `--no-auth` | Disable the session check (handy for `curl`) |
 
+## Firmware line (`--firmware`)
+
+The mock is one of the two pinned RRF lines: `--firmware 3.6.3` (the default)
+or `--firmware 3.7.1`. One flag changes three things together
+(`src/firmware.ts`), because a real board changes them together:
+
+- **the model's shape** — 3.7.1 has `sensors.accelerometers[]` (no
+  `boards[].accelerometer`), `heat.bedHeaterMapping` / `chamberHeaterMapping`,
+  `move.motionSystems[]`, `move.extruders[].pressAdv`, no
+  `fans[].thermostatic.heaters`, and every board reports `firmwareVersion`
+  3.7.1;
+- **what `rr_model` shows** — 3.7.1 firmware reports `heat.bedHeaters`,
+  `heat.chamberHeaters` and `move.extruders[].pressureAdvance` only with the
+  `o` flag, `boards[0].firmwareDate / firmwareFileName / iapFileNameSBC /
+  iapFileNameSD / uniqueId / wifiFirmwareFileName` only with `v`, never
+  `boards[0].maxHeaters`, and the 3.7 kinematics names (`linearDelta`, ...).
+  The DSF surface (`--dsf`) serves the stored model unfiltered, as DSF does;
+- **the M955 / M956 form** — 3.7.1 takes `P<accelerometer number 0-9>` and
+  `C"<board>.i2c.lis"`, applies I/S/R only together with C, and answers the
+  3.6 form `P20.0` with `Error: M955: parameter 'P' too high`.
+
+```sh
+pnpm --filter @dwc-ng/mock-duet start -- --firmware 3.7.1
+```
+
+Each line has its own bundled capture of the same toolchanger, and
+`--firmware` picks the default: `captures/om-snapshot-2026-07-12.json` (3.6.3)
+or `captures/om-snapshot-3.7.1-2026-12-08.json` (a real DSF 3.7.1 model). A
+3.6-shaped model (`--snapshot ""`, or the 3.6.3 capture passed explicitly) is
+converted in 3.7.1 mode. A 3.7-shaped capture is refused in 3.6.3 mode: going
+backwards would mean inventing fields the capture does not hold.
+
 ## Feeding it captured traffic
 
 Pass `--snapshot <file>` to serve a captured object model instead of the

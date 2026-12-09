@@ -4,6 +4,7 @@ import { executeGCode } from "./gcode.ts";
 import { AccelBank, advanceCaptures } from "./accelerometer.ts";
 import { bindAxes, moveToUser } from "./axisPosition.ts";
 import type { Scenario, ScenarioEvent } from "./scenarios/types.ts";
+import { DEFAULT_FIRMWARE, bedHeaterNumbers, bindMotionSystems, shapeModel, type FirmwareVersion } from "./firmware.ts";
 
 /**
  * Simulated machine: object model + seqs counters + a virtual clock.
@@ -22,11 +23,14 @@ export class Machine {
 	 * first one, with no second step to remember.
 	 */
 	#om!: Om;
+	/** The firmware line this machine is, for its whole life (firmware.ts). */
+	readonly firmware: FirmwareVersion;
 	get om(): Om {
 		return this.#om;
 	}
 	set om(model: Om) {
 		bindAxes(model);
+		bindMotionSystems(model, this.firmware);
 		this.#om = model;
 	}
 	sd: VirtualSD;
@@ -85,15 +89,19 @@ export class Machine {
 	private bootTime = Date.parse("2026-07-12T12:00:00");
 	private messageBoxSeq = 0;
 
-	constructor(scenario?: Scenario, baseModel?: Om, configVersion?: ConfigSeedVersion, frozenScreen?: boolean, unidentified?: boolean) {
+	constructor(scenario?: Scenario, baseModel?: Om, configVersion?: ConfigSeedVersion, frozenScreen?: boolean, unidentified?: boolean, firmware: FirmwareVersion = DEFAULT_FIRMWARE) {
+		// Before the first `om` assignment: the setter reads it.
+		this.firmware = firmware;
 		this.sd = new VirtualSD(configVersion, frozenScreen);
 		// Stripped on the PRISTINE model, before `om` is cloned from it: every
 		// surface (rr_model, the DSF REST routes, the WS push loop) reads `om`,
 		// and a scenario reset re-clones from `pristine`, so stripping at any
 		// serve site would leave a path that hands the identity back.
-		this.pristine = unidentified === true
-			? stripIdentity(baseModel ?? createBaseModel())
-			: baseModel ?? createBaseModel();
+		// Shaped for the firmware line here, once, for the same reason: every
+		// model a surface serves is a clone of `pristine` (firmware.ts
+		// model-shape-follows-firmware).
+		const shaped = shapeModel(baseModel ?? createBaseModel(), firmware);
+		this.pristine = unidentified === true ? stripIdentity(shaped) : shaped;
 		this.om = structuredClone(this.pristine);
 		this.volSeqs = (this.om.volumes as Om[]).map(() => 0);
 		for (const key of POLLED_KEYS) this.seqs[key] = 1;
@@ -194,9 +202,10 @@ export class Machine {
 
 	private advanceHeaters(ms: number): void {
 		const heaters: Om[] = this.om.heat.heaters;
+		const beds = bedHeaterNumbers(this.om, this.firmware);
 		heaters.forEach((heater, index) => {
 			if (heater === null) return;
-			const isBed = this.om.heat.bedHeaters.includes(index);
+			const isBed = beds.includes(index);
 			let target = AMBIENT;
 			if (heater.state === "active") target = heater.active;
 			else if (heater.state === "standby") target = heater.standby;
