@@ -482,9 +482,22 @@ export function shapingService(base: ServiceBaseCtx) {
 	 */
 	const [fits, setFits] = session.signal<ReadonlyMap<string, Mode | NoFit>>(new Map());
 	const fitCache = createFitCache(next => { setFits(now(), next); });
-	// A fit beside a row is on the screen, and a fresh load shows none (#278).
-	// The cache holds its own map, so the signal alone going back is not enough.
-	session.held(() => { fitCache.forget(); });
+	/**
+	 * Let go of what this screen has read out of capture files: the downloaded
+	 * bytes and the fits taken from them. ONE statement for both, because they
+	 * are one fact held twice — a fit is a function of those bytes — and a
+	 * caller that dropped only one would show a fit beside bytes it no longer
+	 * matches. Two gestures call it: Reload ("the card is not what I last
+	 * read") and RESET, where a fit beside a row is on the screen and a fresh
+	 * load shows none, and a capture re-run under the same name must not be
+	 * redrawn from the old bytes (#278). It sends nothing: the next pick
+	 * downloads.
+	 */
+	const forgetCaptures = (): void => {
+		loader.forget();
+		fitCache.forget();
+	};
+	session.held(forgetCaptures);
 	// Unsaved results go with the session: what the card's files said stays.
 	session.held(() => { store.discardUnsaved(); });
 
@@ -997,6 +1010,13 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *      being superseded left an M593 on the machine, or a rewritten
 	 *      tpost<N>.g on the card, with no record of it anywhere and nothing
 	 *      on the reset screen to say so
+	 *          Two things keep the record standing after that. What `record`
+	 *          stores for an apply is a board fact, which RESET's discard of
+	 *          unsaved work cannot reach (shaping/store.ts
+	 *          `a-board-fact-outlives-a-discard`). And when the change was
+	 *          made but writing it to the card failed, `commit` says so
+	 *          (`changed`) and the apply reports it to the CURRENT session
+	 *          rather than through its own, possibly dead, lease
 	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
 	 *       `task` — a new bypass route, which is what rung 6 fails to.
 	 *       Promote to 7 by handing the connector's write methods to this
@@ -1044,9 +1064,25 @@ export function shapingService(base: ServiceBaseCtx) {
 				await store.save(n);
 			},
 			screen: (lease, outcome) => {
-				setApplyState(lease, outcome.ok
-					? { kind: "done", how, line }
-					: { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
+				if (outcome.ok) {
+					setApplyState(lease, { kind: "done", how, line });
+					return;
+				}
+				if (!outcome.changed) {
+					setApplyState(lease, { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
+					return;
+				}
+				// The machine HAS the shaper and the results file does not say
+				// so. That is news about the machine, not about the session the
+				// apply began in, so it is told to whichever screen is there
+				// now — the one exception to "a superseded write lands
+				// nowhere", and only for this outcome. The store still holds
+				// it (shaping/store.ts `a-board-fact-outlives-a-discard`), so
+				// the next save writes it.
+				setApplyState(now(), {
+					kind: "failed",
+					why: `${line} is ${how === "send" ? "on the machine" : `in ${path}`}, but ${RESULTS_PATH(n)} could not be written: ${whyOf(outcome.error)}`,
+				});
 			},
 		});
 	};
@@ -1484,8 +1520,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *  already exists is the ordinary way these files change, and a reload that
 	 *  kept either would show yesterday's ring-down under today's file name. */
 	const reload = (): void => {
-		loader.forget();
-		fitCache.forget();
+		forgetCaptures();
 		setRevision(r => r + 1);
 	};
 

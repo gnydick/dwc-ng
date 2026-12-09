@@ -775,26 +775,15 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 	});
 
 /**
-	 * Ask the accelerometer its rate the first time a tool is looked at.
+	 * This screen shows each tool's sampling rate, so it wants the reports.
 	 *
-	 * On the tool CHANGING, not on every render: `M955 P` is a request against a
-	 * server this project exists to be gentle with, and the answer does not move
-	 * unless somebody sets it. `accelReportFor` returning null is what makes
-	 * this once-per-tool rather than once-per-poll.
-	 *
-	 * `accelFor` is read HERE, in the effect, and not only inside `readAccel`:
-	 * the address depends on the board's firmware (and, on 3.7, its accelerometer
-	 * list), which are not there before the first sync. Reading it in the tracking
-	 * scope is what re-runs this once they arrive, so a tool looked at before
-	 * the model loaded is still asked about.
+	 * It does not ASK for one. When a read goes out is the accel service's
+	 * decision — once per tool per connection — and nothing this card does,
+	 * being mounted again by a RESET included, can cause one
+	 * (compose/accelService.ts
+	 * `accel-reports-are-asked-by-the-service-not-by-a-mount`).
 	 */
-	createEffect(() => {
-		const n = svc.tool();
-		if (cfg().accelByTool[n] === undefined) return;
-		if (accel.accelFor(n) === null) return;
-		if (accel.accelReportFor(n) !== null) return;
-		void accel.readAccel(n);
-	});
+	accel.wantReports();
 
 	const saveable = createMemo((): boolean => {
 		const run = svc.runState();

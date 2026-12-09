@@ -176,7 +176,8 @@ export type ShapingStore = {
 	 * exactly as an indexed read did.
 	 */
 	resultsFor(tool: number): ToolResults;
-	/** True while this tool holds work the results file does not have yet. */
+	/** True while this tool holds anything the results file does not have yet:
+	 *  unsaved work, or a change to the machine not yet written down. */
 	unsaved(tool: number): boolean;
 	readonly loading: Accessor<boolean>;
 	/** Empty unless the card held a file this build could not read. */
@@ -191,6 +192,10 @@ export type ShapingStore = {
 	 * For the screen's RESET (Gabe, 2026-12-09, #278: "unsaved results all
 	 * cleared. Saved files on the SD card are kept"). A save already in flight
 	 * is not undone by it: `save` took what it writes before its first await.
+	 *
+	 * NOT dropped: what `setApplied` recorded. That is not work this session
+	 * produced, it is a change the machine already took, and it stays until a
+	 * save has put it on the card.
 	 */
 	discardUnsaved(): void;
 	/**
@@ -214,6 +219,11 @@ export type ShapingStore = {
 	setSweep(tool: number, sweep: SweepMatrix | null): void;
 	setCandidates(tool: number, candidates: readonly Candidate[]): void;
 	addVerified(tool: number, verified: VerifiedCandidate): void;
+	/**
+	 * Record what is on the MACHINE for this tool. Unlike every setter above,
+	 * this survives `discardUnsaved`: it is retired only by a save that wrote
+	 * it (`a-board-fact-outlives-a-discard`, below).
+	 */
 	setApplied(tool: number, applied: ShaperSpec | null): void;
 };
 
@@ -301,10 +311,40 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	// tool", absent from `staged` is "memory and card agree".
 	const [cards, setCards] = createStore<Record<number, ToolResults | undefined>>({});
 	const [staged, setStaged] = createStore<Record<number, ToolResults | undefined>>({});
+	/**
+	 * A THIRD container: what is on the machine and not yet on the card.
+	 *
+	 * @invariant a-board-fact-outlives-a-discard
+	 * @rung 6  choke-point — `setApplied` is the one writer of a board fact and
+	 *          it writes HERE, not to `staged`. `discardUnsaved` names `staged`
+	 *          alone, so the screen's RESET has no statement that reaches this.
+	 *          The one thing that retires an entry is `save`, after its upload
+	 *          was accepted, and only when the entry is still the one it
+	 *          wrote. `resultsFor` lays the fact over whatever else the tool
+	 *          holds, so every reader sees it and the next save writes it.
+	 *          test/shaping-reset-review.test.ts holds the results upload open
+	 *          across a RESET, fails it, and reads the store
+	 * @why `applied` was staged like a ranking. RESET drops unsaved work
+	 *      (#278), so a RESET between "the board took M593" and "the results
+	 *      file was written" dropped it; when that upload then failed, a
+	 *      shaper that was on the machine was recorded nowhere. Found in
+	 *      review of #278
+	 * @debt one field today. A second board fact would need its own member
+	 *       here and its own line in `resultsFor`, and nothing makes whoever
+	 *       adds it choose this container over `staged` — a new bypass route,
+	 *       which is what rung 6 fails to. Promote to 7 by splitting
+	 *       `ToolResults` into a session part and a machine part, so a board
+	 *       fact has no setter that addresses `staged` at all
+	 */
+	const [owed, setOwed] = createStore<Record<number, { readonly applied: ShaperSpec | null } | undefined>>({});
 	const [loading, setLoading] = createSignal(false);
 	const [error, setError] = createSignal("");
 
-	const resultsFor = (tool: number): ToolResults => staged[tool] ?? cards[tool] ?? emptyResults(tool);
+	const resultsFor = (tool: number): ToolResults => {
+		const held = staged[tool] ?? cards[tool] ?? emptyResults(tool);
+		const fact = owed[tool];
+		return fact === undefined ? held : { ...held, applied: fact.applied };
+	};
 
 	// A tool entry is written whole rather than by path.
 	//
@@ -327,7 +367,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 
 	return {
 		resultsFor,
-		unsaved: (tool: number): boolean => staged[tool] !== undefined,
+		unsaved: (tool: number): boolean => staged[tool] !== undefined || owed[tool] !== undefined,
 		loading,
 		error,
 
@@ -343,6 +383,10 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 
 		save: async (tool: number): Promise<void> => {
 			const current = unwrap(resultsFor(tool));
+			// The board fact this save carries, if any — so that only THIS one
+			// is retired below, and one recorded while the upload was in
+			// flight stays owed.
+			const fact = unwrap(owed)[tool];
 			const path = RESULTS_PATH(tool);
 			// The directory chain first. RRF's rr_upload does not create it and
 			// `0:/sys/dwc-ng/shaping/` does not exist on a machine that has
@@ -366,6 +410,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			// staged copy is still there to try again with.
 			setCards(tool, current);
 			setStaged(tool, undefined);
+			if (unwrap(owed)[tool] === fact) setOwed(tool, undefined);
 		},
 
 		discardUnsaved: (): void => {
@@ -395,7 +440,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			patch(tool, (c) => ({ verified: [...c.verified, verified] }));
 		},
 		setApplied: (tool, applied): void => {
-			patch(tool, () => ({ applied }));
+			setOwed(tool, { applied });
 		},
 	};
 }

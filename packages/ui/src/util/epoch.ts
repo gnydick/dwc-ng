@@ -143,6 +143,11 @@ export class Epoch {
 	 *
 	 * A failure in `prepare`, `effect` or `record` is not thrown: it is handed
 	 * to `screen`, which is where a flow reports. The promise never rejects.
+	 *
+	 * A failed outcome says whether the change was MADE (`changed`): true when
+	 * `effect` finished and it was `record` that failed. That is the one case
+	 * a flow may have to report past its own lease — something is different
+	 * out there and the record of it is not where it belongs.
 	 */
 	async commit<P, E>(flow: {
 		readonly prepare: (lease: Lease) => P | Promise<P>;
@@ -152,6 +157,7 @@ export class Epoch {
 	}): Promise<void> {
 		const lease = this.lease();
 		let outcome: CommitOutcome<E>;
+		let changed = false;
 		try {
 			let prepared: P;
 			try {
@@ -161,10 +167,11 @@ export class Epoch {
 				throw err;
 			}
 			const effect = await flow.effect(prepared);
+			changed = true;
 			await flow.record?.(effect, prepared);
 			outcome = { ok: true, effect };
 		} catch (error) {
-			outcome = { ok: false, error };
+			outcome = { ok: false, error, changed };
 		}
 		flow.screen(lease, outcome);
 	}
@@ -173,7 +180,12 @@ export class Epoch {
 /** How a `commit` went: the effect's result, or what failed on the way. */
 export type CommitOutcome<E> =
 	| { readonly ok: true; readonly effect: E }
-	| { readonly ok: false; readonly error: unknown };
+	| {
+		readonly ok: false;
+		readonly error: unknown;
+		/** True when the effect was made and only its record failed. */
+		readonly changed: boolean;
+	};
 
 /** A setter that needs a lease, and writes nothing through a dead one. */
 export type LeasedSetter<T> = (lease: Lease, value: T) => boolean;

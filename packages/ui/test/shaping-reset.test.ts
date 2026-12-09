@@ -108,11 +108,9 @@ test("RESET drops a built sweep and a ranking nobody saved, keeps what the card'
 		const { svc, calls } = await loadedService();
 		svc.store.setSweep(0, sweepFixture());
 		svc.store.setCandidates(0, [candidateFor(EI2, prototypeFingerprint())]);
-		svc.store.setApplied(0, null);
 		assert.equal(svc.store.unsaved(0), true, "positive control: there is unsaved work");
 		assert.notEqual(svc.sweepHeld(), null);
 		assert.equal(svc.results().candidates.length, 1);
-		assert.equal(svc.results().applied, null);
 		calls.length = 0;
 
 		svc.reset();
@@ -135,7 +133,7 @@ test("the store drops unsaved work for every tool and leaves the card's copy alo
 	await store.load(0);
 	await store.load(1);
 	store.setSweep(0, sweepFixture());
-	store.setApplied(1, null);
+	store.setCandidates(1, [candidateFor(EI2, prototypeFingerprint())]);
 	assert.deepEqual([store.unsaved(0), store.unsaved(1)], [true, true]);
 	downloads.length = 0;
 

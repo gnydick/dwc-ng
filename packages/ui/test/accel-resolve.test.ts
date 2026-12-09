@@ -357,6 +357,9 @@ function serviceOn(model: ObjectModel, accelByTool: Record<number, string>, repl
 		om: { om: model },
 		config: { config: { shaping: { accelByTool } } },
 		connector: { sendCode: async (code: unknown): Promise<string> => { sent.push(String(code)); return reply; } },
+		// Connected, and nobody has said it wants the reports: so the service
+		// asks for nothing itself, and every send below is the call under test.
+		connected: () => true,
 	} as unknown as Parameters<typeof createAccelService>[0];
 	return { sent, svc: createAccelService(base) };
 }

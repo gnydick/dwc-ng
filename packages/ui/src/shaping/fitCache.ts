@@ -15,14 +15,23 @@
  * reason to discard one — while every discarded fit costs a download out of an
  * embedded HTTP server plus an FFT.
  *
- * @invariant fits-are-dropped-only-by-a-reload
+ * @invariant fits-are-dropped-only-by-forget
  * @rung 7  sole-constructor type — the returned object exposes `remember` and
- *          `forget` and nothing else; the Map is closed over and unreachable.
- *          There is no setter, no `clear(file)`, and no way to hand the cache a
- *          replacement, so the only code that can empty it is code that names
- *          `forget`, and that is `reload` alone. A selection change, a tool
- *          change or a failed batch cannot empty it because they have nothing
- *          to call
+ *          `forget` and nothing else that writes; the Map is closed over and
+ *          unreachable. There is no setter, no `clear(file)`, and no way to
+ *          hand the cache a replacement, so the only code that can empty it is
+ *          code that names `forget`. A selection change, a tool change or a
+ *          failed batch cannot empty it, because the cards are never handed
+ *          this object — they are handed the map it publishes.
+ *
+ *          That is the whole of the rung-7 claim, and it says nothing about
+ *          WHO names `forget`. One place does: `forgetCaptures` in
+ *          compose/shapingService.ts, which two gestures call — Reload, and
+ *          the session's restart, which is RESET (#278). This used to read
+ *          "and that is `reload` alone", which stopped being true when RESET
+ *          became the second. The count is held by a scan
+ *          (test/shaping-reset-review.test.ts), which is rung 4 and is
+ *          support for this sentence, not the mechanism of the invariant
  * @why reported by Gabe, 2026-08-23: fit the twelve `ring1_` captures, click
  *      the `ring1_v_` chip, and every fit was gone. The fits had been derived
  *      from `runState`, which `clearRun` resets on every selection change —
@@ -48,11 +57,12 @@ export type FitCache = {
 	 *  than a conflict. */
 	remember(key: string, fit: Mode | NoFit): void;
 	/**
-	 * Drop everything. The ONLY route out, and it exists for one gesture: the
-	 * Shaping screen's Reload, which means "the card is not what I last read".
-	 * Re-running a capture under a name that already exists is the ordinary way
+	 * Drop everything. The ONLY route out, and it exists for two gestures on
+	 * the Shaping screen. Reload means "the card is not what I last read":
+	 * re-running a capture under a name that already exists is the ordinary way
 	 * these files change, so a reload that kept the fits would show yesterday's
-	 * ring-down under today's file name.
+	 * ring-down under today's file name. RESET means "back to a fresh screen",
+	 * and a fresh screen has fitted nothing (Gabe, 2026-12-09, #278).
 	 */
 	forget(): void;
 };
