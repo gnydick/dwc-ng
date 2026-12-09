@@ -689,7 +689,7 @@ in the diff that drops it.
 
 **Why.** see the module header: a run that outlives the abort sends the next move behind it An unknown firmware line sends NOTHING — the pattern every other line-dependent command here follows (shaping/accelPresence.ts `firmware-unknown`, om/bedChamberHeaters.ts): no form is guessed for a board that is on neither pinned line. The runs are still stopped, which is the half of ABORT that does not depend on the board. Never rejects: a stop button whose failure is an unhandled rejection is a stop button that fails silently.
 
-`packages/ui/src/control/machineAbort.ts:146`
+`packages/ui/src/control/machineAbort.ts:148`
 
 ### `control/an-arm-never-outlives-its-move` — rung 7
 
