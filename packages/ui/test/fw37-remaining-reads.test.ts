@@ -8,9 +8,12 @@
 // from the code under test.
 //
 // WHAT IT CANNOT PROVE. The mock's DSF surface serves the whole stored model
-// to every subscriber. Whether a real DSF 3.7.1 leaves verbose and obsolete
-// fields out of a subscription that did not ask for them is not modelled here,
-// because no capture of that socket exists (docs/mock-parity.md).
+// to every subscriber. A read-only probe of the real DSF 3.7.1 printer
+// (2026-12-08, evidence on issue #247) found the first socket frame carries
+// these fields with or without verbose/obsolete; whether later DSF patches keep
+// an obsolete field current is not modelled here (docs/mock-parity.md, #250).
+// The DSF half of the "after live data" check is a no-op: the DSF connector
+// has no poll, so only the rr half exercises a live patch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -96,16 +99,19 @@ for (const line of LINES) {
 	for (const transport of TRANSPORTS) {
 		const where = `${line.firmware} over ${transport}`;
 
-		test(`${where}: the machine is identified by the main board's uniqueId, before and after live data`, async () => {
+		test(`${where}: the machine is identified by the main board's uniqueId, before and (over rr) after live data`, async () => {
 			const expected: unknown = rawCapture(line).boards[0].uniqueId;
 			assert.equal(typeof expected, "string", "the capture carries a uniqueId to expect");
 			const s = await connect(line, transport);
 			try {
 				assert.equal(firmwareLineOf(s.store.om), line.line);
 				assert.deepEqual(resolveMachineId(s.store.om), { kind: "board", uniqueId: expected });
-				// A live patch carries boards[] without uniqueId; it must not cost the identity.
-				await s.poll();
-				assert.deepEqual(resolveMachineId(s.store.om), { kind: "board", uniqueId: expected });
+				// A live patch carries boards[] without uniqueId; it must not cost the
+				// identity. Over rr only: DSF has no poll, so there it would prove nothing.
+				if (transport === "rr") {
+					await s.poll();
+					assert.deepEqual(resolveMachineId(s.store.om), { kind: "board", uniqueId: expected });
+				}
 			} finally {
 				await s.close();
 			}
