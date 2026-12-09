@@ -116,9 +116,9 @@ test("every abort state has a sentence, and only idle is silent", () => {
 	assert.match(abortStateText({ kind: "sending", code: "M25.1 S1" }), /M25\.1 S1/);
 	assert.match(abortStateText({ kind: "sent", code: "abort", reply: "" }), /ABORT sent/);
 	assert.match(abortStateText({ kind: "sent", code: "M25.1 S1", reply: "Warning: M25.1: Command is not supported" }), /Command is not supported/);
-	assert.match(abortStateText({ kind: "failed", code: "M25.1 S1", why: "HTTP 503" }), /DID NOT REACH THE MACHINE.*HTTP 503/);
-	assert.match(abortStateText({ kind: "no-form", reported: "3.5.4" }), /sent nothing.*3\.5\.4/);
-	assert.match(abortStateText({ kind: "no-form", reported: "" }), /sent nothing.*not reported/);
+	assert.match(abortStateText({ kind: "failed", code: "M25.1 S1", why: "HTTP 503" }), /^ABORT DID NOT REACH THE MACHINE\. IF IT IS MOVING, PRESS STOP\..*HTTP 503/);
+	assert.match(abortStateText({ kind: "no-form", reported: "3.5.4" }), /^ABORT SENT NOTHING\. IF IT IS MOVING, PRESS STOP\..*3\.5\.4/);
+	assert.match(abortStateText({ kind: "no-form", reported: "" }), /^ABORT SENT NOTHING\. IF IT IS MOVING, PRESS STOP\..*not reported/);
 });
 
 test("an abort's sentence is not hidden behind an older problem: the two do not share a line", () => {
