@@ -56,7 +56,7 @@
 import type { ConnectorReads, ConnectorWrites } from "@dwc-ng/connector";
 import type { ShapingConfig } from "../config/types.ts";
 import type { ObjectModel } from "../om/types.ts";
-import type { AccelAddr } from "../control/commands.ts";
+import type { AccelTarget } from "./accelPresence.ts";
 import { captureNameParts } from "./captures.ts";
 import type { Axis, Mode, NoFit } from "./engine/fit.ts";
 import type { Seconds } from "./engine/units.ts";
@@ -80,7 +80,7 @@ export type RunDeps = {
 	 *  position check is to see what the machine is doing now. */
 	readonly om: () => ObjectModel;
 	readonly cfg: () => ShapingConfig;
-	readonly accel: AccelAddr;
+	readonly accel: AccelTarget;
 	/**
 	 * The head this run is FOR — what it picks up, what it gives back, and what
 	 * its captures are filed against.

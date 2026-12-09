@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 193 invariants · 166 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 194 invariants · 167 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -111,7 +111,7 @@ in the diff that drops it.
 
 **Why.** a baseline measured through a shaper ranks against modes that are not there, applies, and re-measures — nothing downstream can detect it and the output looks clean
 
-`packages/ui/src/compose/shapingService.ts:152`
+`packages/ui/src/compose/shapingService.ts:153`
 
 ### `compose/additive-placement` — rung 7
 
@@ -213,7 +213,7 @@ in the diff that drops it.
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1020`
+`packages/ui/src/compose/shapingService.ts:1027`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -283,7 +283,7 @@ in the diff that drops it.
 
 **Why.** before this, an arm payload carrying its OWN tool (`{ kind: "save", tool }`) was how a stale arm was DETECTED — `save()` compared `armed().tool` against `svc.tool()` on every click. The review that closed GIT_90 round 2 traced every such comparison and found no reachable mis-save, but the mismatch was still REPRESENTABLE: two copies of "which tool" existed in the running code, and only careful reading kept them from disagreeing. Gabe, invoking cant-break-by-design: "it shouldn't be possible to mismatch tool identification in the same active code." Removing the second copy (the arm payloads no longer carry a tool at all — ShapingCards.tsx's Decay/Sweep/Capture save arms) and disarming on every tool change makes a stale arm impossible to CLICK rather than merely unprofitable to click: by the time a second click could fire a write, the control has already reverted to unarmed.
 
-`packages/ui/src/compose/shapingService.ts:670`
+`packages/ui/src/compose/shapingService.ts:671`
 
 ## config
 
@@ -647,21 +647,13 @@ in the diff that drops it.
 
 ## control
 
-### `control/accelerometer-address-is-a-type` — rung 7
-
-**Mechanism.** sole-constructor type — the brand is unforgeable outside accelAddr(), so M955 and M956 cannot be handed a tool number, a heater index or a hand-formatted string. The board.device spelling AND the mainboard's bare form are decided once, in the only place that can mint one, so a second caller cannot spell it differently
-
-**Why.** P is board.device, not a device number: on this toolchanger every accelerometer is on a CAN toolboard, so a bare index would silently address the mainboard instead — a capture from the wrong sensor looks like a real capture and would be fitted, ranked and applied. The mainboard exception follows reference/dwc (plugins/InputShaping/RecordMotionProfileDialog.vue:273-277), which maps canAddress 0 to "0" and everything else to `${canAddress}.0`; the wiki (reference/duet-gcode.md, M955 notes) likewise says "Use P0 for an accelerometer connected locally". DWC and the board win over a general reading of the bb.nn form
-
-`packages/ui/src/control/commands.ts:202`
-
 ### `control/an-arm-never-outlives-its-move` — rung 7
 
 **Mechanism.** sole-constructor type — this is the ONLY builder in this module that emits an M956, it takes the move's target and feed as REQUIRED arguments, and `gc` is the only assembly form here, so an M956 that this app can send without the move behind it is not a string any caller can obtain. Outside this file `gc` is a fenced pattern (test/shaping-motion-fence.test.ts) and `GcodeCommand` is a brand only these builders and `operatorTyped` mint, so there is no second producer to forget. The two lines then cross the wire as one `sendCode` — one rr_gcode request, one DSF POST — so there is no send boundary between them at which a transport can refuse the second half
 
 **Why.** RRF documents no way to CANCEL an armed M956 (reference/duet-gcode.md, M956: the parameters are P, S, X/Y/Z, A and F, and the notes describe no disarm). An A1 or A2 request is consumed by the next move and by nothing else, so an arm that loses its move sits on the board waiting, and the next move anyone makes — a jog, a homing macro, the start of a print — is recorded into the abandoned pass's file. Issue #43: the arm went out, the G1 behind it was rejected by the transport, and the run aborted with the board still armed. Fusing them is what makes that state unreachable, because there is no longer a second request to reject. reference/dwc reaches the same place from the other end: its InputShaping plugin puts M956 and its G1 in a single `doCode` string (RecordMotionProfileDialog.vue:555) and so never had the gap to close
 
-`packages/ui/src/control/commands.ts:580`
+`packages/ui/src/control/commands.ts:551`
 
 ### `control/escape-disarms` — rung 6
 
@@ -679,7 +671,7 @@ in the diff that drops it.
 
 **Why.** an unquoted operator filename reaching M98 was a real injection: a name containing a quote closed the parameter early and the remainder was parsed as further G-code, against a machine with heaters. Promoted from rung 5 on 2026-08-01 — it had been "the builders below all call it", which is inspection, and inspection is what the next builder skips. Control characters added 2026-08-05: the same early-close, by a route doubling cannot address. Not reachable at the time — a filename is already filtered by files/path.ts, and an `<input type="text">` strips newlines — but both of those barriers belong to OTHER systems (that parser, the DOM), and messagebox/ack.ts already has a path around the second: MessageBoxPrompt seeds its input straight from the board's `default`, so an unedited answer never passes through the DOM at all. What kept it safe was RRF being unable to put a newline in M291's F"..." parameter, which is RRF's guarantee to withdraw, not ours
 
-`packages/ui/src/control/commands.ts:68`
+`packages/ui/src/control/commands.ts:69`
 
 ## deploy
 
@@ -1197,6 +1189,16 @@ in the diff that drops it.
 
 `packages/ui/src/om/consoleLog.ts:40`
 
+### `om/firmware-line-comes-from-the-reported-version` — rung 6
+
+**Mechanism.** choke-point — this is the only reader of `boards[0].firmwareVersion` that turns it into a line, and it has exactly one source: the main board's own report. Null is the answer for no boards, no version, a version that does not start with major.minor digits, and any version outside the two pinned lines; there is no fallback line, so a consumer cannot be handed a default it did not ask for
+
+**Why.** the alternative is inferring the line from which keys the object model happens to carry. A model mid-sync, or one holding a stale key, would then select a G-code form the board refuses — `M955 P20.0` on 3.7.1 is "parameter 'P' too high" — or, worse, one it accepts and reads differently
+
+**Debt — promotion.** promotion: nothing stops a second module reading `firmwareVersion` and comparing strings itself. A source-scanning test that fences the field name to this file (as test/shaping-motion-fence.test.ts does for `sendCode`) would make this rung 7 in effect
+
+`packages/ui/src/om/firmware.ts:25`
+
 ### `om/headline-estimate-precedence` — rung 6
 
 **Mechanism.** choke-point — "most trustworthy AVAILABLE source" is one pure function, the only place the precedence exists, rather than a chain of Show/ternaries in JSX
@@ -1223,7 +1225,7 @@ in the diff that drops it.
 
 **Debt — promotion.** two routes in means the gate is not a gate, and om/speeds.ts re-parses currentMove at the point of DISPLAY to cover the ungated one — a second mechanism for the same property, i.e. the drift hazard. CORRECTED 2026-08-01. This used to say "promote by routing both through one entry that brands what it produces". Following that literally would have introduced a bug, measured rather than reasoned about: this function FILLS IN defaults for absent arrays, so conforming a PARTIAL patch invents them. conformModelKey("heat", { heaters: [...] }) returns that patch plus bedHeaters: [] and chamberHeaters: [], and deep-merging those empties over the store wipes the real lists — on this machine the bed heater would vanish from the UI mid-print. Pinned by test/om-conform.test.ts. The two routes are not one operation with two callers. A wholesale subtree may be completed from defaults because it IS the whole truth; a live patch may never be, because absence there means "unchanged", not "empty". The real promotion is a conform that distinguishes the two — filling only on replacement — and only then can both share an entry. Until that exists, speeds.ts's second parse is load bearing and must not be deleted as redundant.
 
-`packages/ui/src/om/types.ts:513`
+`packages/ui/src/om/types.ts:524`
 
 ### `om/position-frame-is-one-row` — rung 7
 
@@ -1241,7 +1243,7 @@ in the diff that drops it.
 
 **Why.** RRF creates the file and then streams the samples into it off the CAN toolboard, so the directory entry exists long before its contents do. On 2026-08-23 a sweep took the name as proof, accepted pass 1 while the board was still writing it, and pass 2's M956 queued behind that write until the run died one capture in. A name proves a file was CREATED and says nothing about whether a capture FINISHED — and a half-written file fits to a confident, wrong frequency The budget comes off the WATCH, which got it from the same `CaptureTiming` that sized the M956. A flat budget was a false failure waiting for a longer recording: at 5,700 samples the file legitimately cannot exist for 4.2 s, and "no capture appeared" would have been reported for a run that was working.
 
-`packages/ui/src/shaping/procedure.ts:1960`
+`packages/ui/src/shaping/procedure.ts:1961`
 
 ### `shaping/a-filter-finds-rows-it-does-not-choose-them` — rung 6
 
@@ -1265,7 +1267,7 @@ in the diff that drops it.
 
 **Why.** the resolution is not decoration beside the rate: an LIS3DH does 1344 Hz at 10-bit and 5376 Hz only at 8-bit, so "what rate did I get" is unanswerable without "at what resolution", and a reader that took only the first number would report a rate the operator could not reproduce
 
-`packages/ui/src/shaping/accelReport.ts:14`
+`packages/ui/src/shaping/accelReport.ts:24`
 
 ### `shaping/a-run-is-planned-from-the-box-not-from-the-carriage` — rung 6
 
@@ -1283,7 +1285,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:315`
+`packages/ui/src/shaping/preconditions.ts:353`
 
 ### `shaping/a-selection-is-one-of-this-tools-own-results` — rung 7
 
@@ -1308,6 +1310,14 @@ in the diff that drops it.
 **Why.** `load()` ran `replace(tool, emptyResults(tool))` for every tool with no file on the card — the normal state of a tool nobody has measured — and that replaced the WHOLE entry. A sweep matrix built and not yet saved was destroyed by the Reload link on the same screen, and because Save's gate reads the matrix, the loss showed up as a permanently dead button rather than as lost work (GitHub #100, reported during UAT as "save is not working for sweep, ghosted"). The file being absent said nothing whatever about what was in memory, and the old shape could not tell the two apart because it stored them in the same place @limit the residue is the one-line adapter `load` passes as `put`, which is written inside the factory where both setters are nameable. It forwards and does nothing else, and every branch of the load path is pinned against it in test/shaping-results.test.ts — that is a BACKSTOP for those two lines, not the mechanism for the invariant, exactly as the `as VerifiedCandidate` residue is above
 
 `packages/ui/src/shaping/store.ts:39`
+
+### `shaping/accelerometer-address-is-a-type` — rung 7
+
+**Mechanism.** sole-constructor type — both arms carry a key that is a `unique symbol` this module does not export, so no other module can write a value of this type; `resolveAccel` below is the only code that makes one, and it picks the arm from the firmware line the board reports. The M955/M956 builders (control/commands.ts) take this type and nothing else, and switch on `fw`, so a 3.6 `board.device` address on a 3.7 board — or a tool number, a heater index, a hand-formatted string — is not a call that compiles (test/accel-resolve.test.ts holds the @ts-expect-error lines)
+
+**Why.** P is `board.device` on 3.6 and a logical number on 3.7, and each firmware reads the other's form as something else: 3.7.1 reads `P20.0` as 20 and refuses it as too high, and a bare index on 3.6 addresses the mainboard — on this toolchanger every accelerometer is on a CAN toolboard, so that would be a capture from the wrong sensor, which looks like a real capture and would be fitted, ranked and applied. The 3.6 mainboard spelling follows reference/dwc (plugins/InputShaping/RecordMotionProfileDialog.vue:273-277), which maps canAddress 0 to "0" and everything else to `${canAddress}.0`
+
+`packages/ui/src/shaping/accelPresence.ts:69`
 
 ### `shaping/capture-text-has-one-loader` — rung 6
 
@@ -1531,7 +1541,7 @@ in the diff that drops it.
 
 **Why.** the checks and the move must not be separable. A card that could assemble its own guard object would be free to omit the homed test, and an unhomed axis under a 200 mm/s G1 is a crash into the frame at full current — the failure this whole feature is built around
 
-`packages/ui/src/shaping/preconditions.ts:95`
+`packages/ui/src/shaping/preconditions.ts:98`
 
 ### `shaping/restore-is-structural` — rung 7
 

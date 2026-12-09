@@ -15,8 +15,6 @@ import type { CardCtx } from "../compose/ctx.ts";
 import { useApp } from "../shell/context.ts";
 import { MAX_LABEL_LEN, DEFAULT_THERMAL_COLORS, type Envelope, type ThermalColors } from "../config/types.ts";
 import { commitMotionField, MOTION_FIELDS, type MotionField } from "../shaping/motionFields.ts";
-import { parseAccelAddr } from "../control/commands.ts";
-import { accelerometerOf } from "../shaping/accelPresence.ts";
 import {
 	accelStatusText, draftEnvelope, draftOf, envelopeStatusText, judgeAccel, judgeDraft, sameDraft,
 	type EnvelopeAxis, type EnvelopeDraft, type EnvelopeVerdict,
@@ -583,17 +581,13 @@ export function AccelerometersBody(props: { ctx: CardCtx }) {
 	const storedAddr = (tool: number): string | undefined => app.config.config.shaping.accelByTool[tool];
 	const accelField = (tool: number): string => accelEdit()[tool] ?? storedAddr(tool) ?? "";
 	/** Does the machine report an accelerometer at this tool's address? The
-	 *  SAME lookup the preconditions read makes, so a row here and a disabled
-	 *  Capture button cannot disagree about whether the sensor is there. */
-	const accelPresent = (tool: number): boolean => {
-		const raw = storedAddr(tool);
-		if (raw === undefined) return false;
-		const addr = parseAccelAddr(raw);
-		return addr !== null && accelerometerOf(app.om.om, addr) !== null;
-	};
+	 *  SAME resolution the accel service sends M955 through and the Lab's gate
+	 *  reads, so a row here and a disabled Capture button cannot disagree about
+	 *  whether the sensor is there — on RRF 3.6 or 3.7. */
+	const accelPresent = (tool: number): boolean => accel.accelResolution(tool).ok;
 	const accelStatus = (tool: number): string =>
 		accelStatusText(judgeAccel(
-			accelField(tool), accelCommitted()[tool] ?? null, storedAddr(tool), accelPresent(tool),
+			accelField(tool), accelCommitted()[tool] ?? null, storedAddr(tool), accel.accelResolution(tool),
 		));
 	const forget = (map: Record<number, string>, tool: number): Record<number, string> => {
 		const next = { ...map };

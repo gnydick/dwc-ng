@@ -34,6 +34,7 @@
  */
 import { asEnvelope } from "../config/parse.ts";
 import type { Envelope } from "../config/types.ts";
+import type { AccelResolution } from "./accelPresence.ts";
 
 /** The four bounds as the inputs hold them: text, because that is what a
  *  field contains and because "" must not silently become 0. */
@@ -186,6 +187,9 @@ export type AccelStatus =
 	| { readonly kind: "ok"; readonly addr: string }
 	/** Mapped, and nothing answers at that address right now. */
 	| { readonly kind: "no-sensor"; readonly addr: string }
+	/** Mapped, but the board has not reported a firmware version this build can
+	 *  read, so whether a sensor is there cannot be looked up at all (#242). */
+	| { readonly kind: "firmware-unknown" }
 	/** No entry for this tool. */
 	| { readonly kind: "unmapped" }
 	/** Typed, not committed. */
@@ -201,15 +205,16 @@ export type AccelStatus =
  * definition of a problem here, and this module never re-tests the address
  * format. Which KIND of problem is then decided by whether the operator has
  * committed that exact text: if they have, the gate refused it; if they have
- * not, they are still typing. `present` likewise comes from `accelerometerOf`,
- * the same lookup the preconditions read makes, so a settings row cannot
- * disagree with a run about whether a sensor is there.
+ * not, they are still typing. `sensor` likewise is `resolveAccel`'s answer for
+ * the stored text — the same resolution the run's own gate and the M955/M956
+ * builders are given — so a settings row cannot disagree with a run about
+ * whether a sensor is there, on either firmware line.
  */
 export function judgeAccel(
 	field: string,
 	committed: string | null,
 	stored: string | undefined,
-	present: boolean,
+	sensor: AccelResolution,
 ): AccelStatus {
 	const typed = field.trim();
 	// Out of sync with the config: either the operator is still typing, or the
@@ -223,7 +228,23 @@ export function judgeAccel(
 			: { kind: "pending" };
 	}
 	if (stored === undefined) return { kind: "unmapped" };
-	return present ? { kind: "ok", addr: stored } : { kind: "no-sensor", addr: stored };
+	if (sensor.ok) return { kind: "ok", addr: stored };
+	switch (sensor.why.kind) {
+		case "no-sensor":
+			return { kind: "no-sensor", addr: stored };
+		case "firmware-unknown":
+			return { kind: "firmware-unknown" };
+		case "malformed":
+			// The config holds text the resolver cannot read as board.device.
+			// Same sentence as a refused commit: it names what the field needs.
+			return { kind: "refused" };
+		case "unmapped":
+			return { kind: "unmapped" };
+		default: {
+			const unhandled: never = sensor.why;
+			throw new Error(`unhandled accelerometer resolution: ${JSON.stringify(unhandled)}`);
+		}
+	}
 }
 
 /** The row's sentence. Empty for a working mapping — the address is already
@@ -236,6 +257,8 @@ export function accelStatusText(s: AccelStatus): string {
 			// The same words the run's own refusal uses, so the settings row and
 			// the disabled button name one condition rather than two.
 			return `no sensor at ${s.addr}`;
+		case "firmware-unknown":
+			return "firmware version not reported";
 		case "unmapped":
 			return "not mapped";
 		case "pending":

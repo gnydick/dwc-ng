@@ -16,7 +16,7 @@
  */
 
 import type { ConnectorReads, ConnectorWrites, GcodeCommand } from "@dwc-ng/connector";
-import { cmd, type AccelAddr } from "../control/commands.ts";
+import { cmd } from "../control/commands.ts";
 import type { Envelope, ShapingConfig } from "../config/types.ts";
 import type { ObjectModel, Shaping } from "../om/types.ts";
 import { LEAD_IN_S, parseCapture } from "./engine/capture.ts";
@@ -25,7 +25,7 @@ import { DECAY_FLOOR, FIT_DEFAULTS } from "./engine/fit.ts";
 import { hz, mm, mmPerS, seconds, type Hz, type Mm, type MmPerS, type MmPerS2, type Seconds } from "./engine/units.ts";
 import type { Conditions } from "./evidence/evidence.ts";
 import { inside, planarPosition, Preconditions, type Point, type Refusal, type RunPrior } from "./preconditions.ts";
-import { accelerometerOf } from "./accelPresence.ts";
+import { type AccelTarget, accelLabel, accelerometerOf } from "./accelPresence.ts";
 import { ACCEL_DIR } from "./captures.ts";
 
 /** A `Preconditions` read longer ago than this is refused as `stale`. One
@@ -901,7 +901,7 @@ export function sampleRateFrom(reply: string): SampleRate | null {
  *
  * A rejected request or an unreadable reply is null, and the caller refuses.
  */
-export async function readSampleRate(conn: Pick<ConnectorWrites, "sendCode">, addr: AccelAddr): Promise<SampleRate | null> {
+export async function readSampleRate(conn: Pick<ConnectorWrites, "sendCode">, addr: AccelTarget): Promise<SampleRate | null> {
 	try {
 		return sampleRateFrom(await conn.sendCode(cmd.accelConfig(addr)));
 	} catch {
@@ -1396,7 +1396,7 @@ const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
  * whole module was reshaped for: those used to be a setting and a run of
  * constants, and nothing related any of them to the move between them.
  */
-function captureStep(pass: Pass, addr: AccelAddr, timing: CaptureTiming): Step {
+function captureStep(pass: Pass, addr: AccelTarget, timing: CaptureTiming): Step {
 	const feed = feedOf(pass.speed);
 	return {
 		codes: [
@@ -1814,7 +1814,7 @@ type CaptureWatch = {
 	 * knowable.
 	 */
 	readonly runsBefore: number;
-	readonly accel: AccelAddr;
+	readonly accel: AccelTarget;
 	/** How long this capture has to appear AND finish — carried on the watch
 	 *  rather than passed alongside it, so `awaitCapture` cannot be called with
 	 *  a budget belonging to a different capture, or with none. */
@@ -1841,10 +1841,11 @@ type CaptureOutcome =
 	| { readonly ok: false; readonly cancelled: false; readonly reason: string };
 
 /** The sentence for a board that is not reporting
- *  `boards[].accelerometer.runs`. Stated once, here, because it is the same
+ *  an accelerometer run counter (`boards[].accelerometer.runs` on RRF 3.6,
+ *  `sensors.accelerometers[].runs` on 3.7). Stated once, here, because it is the same
  *  fact whichever step first notices it. */
-function noCounter(accel: AccelAddr): string {
-	return `the board is not reporting an accelerometer run counter for P${String(accel)}, `
+function noCounter(accel: AccelTarget): string {
+	return `the board is not reporting an accelerometer run counter for P${accelLabel(accel)}, `
 		+ "so a finished capture cannot be told from a file that is still being written";
 }
 
@@ -1856,7 +1857,7 @@ function noCounter(accel: AccelAddr): string {
  * declared type says `number`, but the live d99fn patch route never meets
  * `conformModelKey`, so the declaration is a claim the store does not enforce.
  */
-function runsOf(om: ObjectModel, accel: AccelAddr): number | null {
+function runsOf(om: ObjectModel, accel: AccelTarget): number | null {
 	const raw: unknown = accelerometerOf(om, accel)?.runs;
 	return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
 }
@@ -1872,7 +1873,7 @@ function runsOf(om: ObjectModel, accel: AccelAddr): number | null {
  * decides nothing at all now, new or not. Dropping it also removes one request
  * per capture from a server that has very few to give.
  */
-function beginWatch(om: ObjectModel, accel: AccelAddr, expect: CaptureExpectation | undefined): WatchResult {
+function beginWatch(om: ObjectModel, accel: AccelTarget, expect: CaptureExpectation | undefined): WatchResult {
 	if (expect === undefined) return { kind: "none" };
 	const runsBefore = runsOf(om, accel);
 	if (runsBefore === null) return { kind: "no-counter" };

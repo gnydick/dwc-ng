@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { Preconditions, type Refusal } from "../src/shaping/preconditions.ts";
 import { planProcedure, Procedure, type SweepPlan, type VerifyPlan } from "../src/shaping/procedure.ts";
 import { refusalText } from "../src/shaping/copy.ts";
-import { accelAddr } from "../src/control/commands.ts";
+import type { AccelTarget } from "../src/shaping/accelPresence.ts";
 import type { ShapingConfig } from "../src/config/types.ts";
 import { hz, mm, mmPerS } from "../src/shaping/engine/units.ts";
 import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
@@ -31,7 +31,7 @@ import {
 
 // --- refusals from Preconditions.read ---------------------------------------
 
-const READ_REFUSALS: ReadonlyArray<{ name: string; over: ModelOverrides; cfg?: ShapingConfig; addr?: ReturnType<typeof accelAddr>; want: Refusal }> = [
+const READ_REFUSALS: ReadonlyArray<{ name: string; over: ModelOverrides; cfg?: ShapingConfig; addr?: AccelTarget; want: Refusal }> = [
 	{ name: "printing is not idle", over: { status: "processing" }, want: { kind: "not-idle", status: "processing" } },
 	{ name: "halted is not idle", over: { status: "halted" }, want: { kind: "not-idle", status: "halted" } },
 	{ name: "X unhomed", over: { axes: [axis("X", false, 100), axis("Y", true, 100)] }, want: { kind: "not-homed", axes: "X" } },
@@ -59,7 +59,7 @@ test("Preconditions.read on a ready machine carries the read time, position and 
 	if (!r.ok) return;
 	assert.equal(r.pre.readAt, NOW);
 	assert.deepEqual({ x: Number(r.pre.position.x), y: Number(r.pre.position.y) }, { x: 100, y: 100 });
-	assert.equal(String(r.pre.accel), "20.0");
+	assert.equal(r.pre.accel, TOOLBOARD);
 	assert.equal(r.pre.travelAccel, 3000);
 	assert.equal(r.pre.priorShaping.type, "ei2");
 	assert.deepEqual(r.pre.envelope, BOX);

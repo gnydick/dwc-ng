@@ -33,6 +33,20 @@ import {
 	BLANK_DRAFT, accelStatusText, draftEnvelope, draftOf, envelopeStatusText, isBlankDraft,
 	judgeAccel, judgeDraft, rejectedAxes, sameDraft, type EnvelopeDraft,
 } from "../src/shaping/settingsDraft.ts";
+import { resolveAccel, type AccelResolution } from "../src/shaping/accelPresence.ts";
+import { board, modelWith } from "./helpers/shapingMachine.ts";
+
+/**
+ * What `resolveAccel` says about a stored address on a 3.6.3 machine that does
+ * (`present`) or does not carry an accelerometer on the board it names. The
+ * row is handed the resolver's own answer, exactly as the card hands it one —
+ * a hand-written verdict here would be a claim the resolver never made.
+ */
+const sensorFor = (stored: string | undefined, present: boolean): AccelResolution => {
+	const address = Number((stored ?? "").split(".")[0]);
+	const boards = [board(0, false), ...(present && Number.isInteger(address) && address > 0 ? [board(address, true)] : [])];
+	return resolveAccel(modelWith({ boards }), stored);
+};
 
 const src = (rel: string): string =>
 	readFileSync(fileURLToPath(new URL(`../src/${rel}`, import.meta.url)), "utf8");
@@ -249,7 +263,7 @@ test("a malformed accelerometer address is refused by the store AND reported", (
 		store.setAccelAddr(0, bad);
 		assert.equal(store.config.shaping.accelByTool[0], undefined,
 			`a bad address must never land: ${bad}`);
-		const status = judgeAccel(bad, bad, store.config.shaping.accelByTool[0], false);
+		const status = judgeAccel(bad, bad, store.config.shaping.accelByTool[0], sensorFor(store.config.shaping.accelByTool[0], false));
 		assert.deepEqual(status, { kind: "refused" });
 		assert.equal(accelStatusText(status), "needs board.device");
 	}
@@ -263,20 +277,20 @@ test("a refused address does not quietly replace a working one", () => {
 	// …and the row still says the commit was refused, rather than showing the
 	// old address as though the operator had typed it.
 	assert.deepEqual(
-		judgeAccel("twenty-one", "twenty-one", store.config.shaping.accelByTool[1], true),
+		judgeAccel("twenty-one", "twenty-one", store.config.shaping.accelByTool[1], sensorFor(store.config.shaping.accelByTool[1], true)),
 		{ kind: "refused" },
 	);
 });
 
 test("a tool with no mapping, and a mapping with no sensor, both say so", () => {
 	const store = createConfigStore({ machineStore: () => null });
-	assert.equal(accelStatusText(judgeAccel("", null, store.config.shaping.accelByTool[3], false)), "not mapped");
+	assert.equal(accelStatusText(judgeAccel("", null, store.config.shaping.accelByTool[3], sensorFor(store.config.shaping.accelByTool[3], false))), "not mapped");
 
 	store.setAccelAddr(3, "23.0");
 	const stored = store.config.shaping.accelByTool[3];
-	assert.equal(accelStatusText(judgeAccel("23.0", null, stored, true)), "",
+	assert.equal(accelStatusText(judgeAccel("23.0", null, stored, sensorFor(stored, true))), "",
 		"a working mapping says nothing — the address is already in the field");
-	assert.equal(accelStatusText(judgeAccel("23.0", null, stored, false)), "no sensor at 23.0");
+	assert.equal(accelStatusText(judgeAccel("23.0", null, stored, sensorFor(stored, false))), "no sensor at 23.0");
 });
 
 test("typing is not refusing: an uncommitted edit reads as pending", () => {
@@ -284,11 +298,11 @@ test("typing is not refusing: an uncommitted edit reads as pending", () => {
 	store.setAccelAddr(2, "22.0");
 	const stored = store.config.shaping.accelByTool[2];
 	// Mid-keystroke after a commit that succeeded.
-	assert.deepEqual(judgeAccel("22.", "22.0", stored, true), { kind: "pending" });
+	assert.deepEqual(judgeAccel("22.", "22.0", stored, sensorFor(stored, true)), { kind: "pending" });
 	// And typing over a WORKING address with nothing committed since. This is
 	// the one the browser caught: anchored on the last commit alone, the row
 	// went on reporting the old mapping's verdict beside the new text.
-	assert.deepEqual(judgeAccel("21", null, stored, true), { kind: "pending" });
+	assert.deepEqual(judgeAccel("21", null, stored, sensorFor(stored, true)), { kind: "pending" });
 	assert.equal(accelStatusText({ kind: "pending" }), "not applied");
 });
 
