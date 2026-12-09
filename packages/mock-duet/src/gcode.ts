@@ -26,6 +26,20 @@ function executeLine(machine: Machine, line: string): string {
 	const code = stripComment(line).trim();
 	if (code === "") return "";
 
+	// The `abort` meta-command (GIT_254). A line that BEGINS with a recognised
+	// keyword is a meta-command rather than a G/M/T code
+	// (reference/duet-gcode.md, "Conditional execution, loops, and other
+	// command words"), so it is matched here, before the line is read as a
+	// code — and as written, lower-case, which is how the keywords are listed.
+	// "This causes all nested macros and the current print file (if any) to be
+	// terminated" (docs.duet3d.com, Gcode_meta_commands). The mock runs no
+	// macros, so the print file is the whole of it. The same at both firmware
+	// lines. `abort` is the only keyword modelled; its optional message is not.
+	if (code.split(/\s+/)[0] === "abort") {
+		machine.abortJob();
+		return "";
+	}
+
 	const word = code.split(/\s+/)[0]!.toUpperCase();
 	// One parameter grammar for every code (gcodeParams.ts). These are the
 	// names the handlers below already used, bound to it.

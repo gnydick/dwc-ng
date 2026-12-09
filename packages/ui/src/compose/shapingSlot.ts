@@ -66,6 +66,15 @@ export function provideShapingService(factory: ShapingServiceFactory): void {
  * back a half-built service — the failure a silent `undefined` would cause is
  * one somebody debugs on a printer.
  */
+/**
+ * Has the Lab's chunk landed? The synchronous question a control in the eager
+ * chrome asks before it reaches for the service — ABORT cannot wait to find out
+ * (compose/shapingHeader.ts).
+ */
+export function shapingLabReady(): boolean {
+	return provided !== null;
+}
+
 export function shapingServiceFactory(): ShapingServiceFactory {
 	if (provided === null) {
 		throw new Error(

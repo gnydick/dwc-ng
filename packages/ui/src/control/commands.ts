@@ -11,6 +11,7 @@
 
 import { EMERGENCY_STOP } from "@dwc-ng/connector";
 import type { GcodeCommand } from "@dwc-ng/connector";
+import type { FirmwareLine } from "../om/firmware.ts";
 import { type AccelTarget, accelParamText } from "../shaping/accelPresence.ts";
 import { impulses, type ShaperSpec } from "../shaping/engine/shapers.ts";
 import type { Mm } from "../shaping/engine/units.ts";
@@ -331,6 +332,44 @@ const rawCmd = {
 	pausePrint: (): string => "M25",
 	/** M0: runs cancel.g when paused-and-homed, stop.g otherwise. */
 	cancelPrint: (): string => "M0",
+
+	/**
+	 * ABORT: stop the machine and drop what it was doing, in the form each
+	 * pinned firmware line has (Gabe, 2026-12-09, #254).
+	 *
+	 *  - 3.7: `M25.1 S1`, "stop and abort: once motion has stopped, discard the
+	 *    queued moves, abort the current job and abort all running macros"
+	 *    (reference/3.7/duet-gcode.md, M25.1).
+	 *  - 3.6: the `abort` meta-command. 3.6.3 has no M25.1; `abort` is a
+	 *    recognised keyword there (reference/duet-gcode.md, "Conditional
+	 *    execution, loops, and other command words").
+	 *
+	 * Lower-case `abort` and nothing after it: the keyword has to begin the
+	 * line, and its optional message is not sent.
+	 *
+	 * @invariant abort-form-follows-the-firmware-line
+	 * @rung 7  totality over a closed union — the argument is a `FirmwareLine`,
+	 *          which only `firmwareLineOf` produces (om/firmware.ts), and the
+	 *          switch names both lines with a `never` arm. There is no form
+	 *          for "no line": a caller holding null has nothing to pass, so it
+	 *          has to say what it does instead (control/machineAbort.ts sends
+	 *          nothing). A third pinned line stops compilation here
+	 * @why the two lines do not share a stop command. `M25.1 S1` on 3.6.3 is
+	 *      answered "Command is not supported" and stops nothing, and a guessed
+	 *      form on an unpinned firmware is a stop button that may do nothing
+	 */
+	abortMotion: (line: FirmwareLine): string => {
+		switch (line) {
+			case "3.6":
+				return "abort";
+			case "3.7":
+				return "M25.1 S1";
+			default: {
+				const unhandled: never = line;
+				throw new Error(`unhandled firmware line: ${String(unhandled)}`);
+			}
+		}
+	},
 
 	// --- mesh bed compensation (G29) ---
 	//

@@ -17,6 +17,7 @@
 
 import type { ConnectorReads, ConnectorWrites, GcodeCommand } from "@dwc-ng/connector";
 import { cmd } from "../control/commands.ts";
+import type { SendStop } from "../control/machineAbort.ts";
 import type { Envelope, ShapingConfig } from "../config/types.ts";
 import type { ObjectModel, Shaping } from "../om/types.ts";
 import { LEAD_IN_S, parseCapture } from "./engine/capture.ts";
@@ -300,12 +301,18 @@ export type RunConnector = Pick<ConnectorReads, "list" | "download"> & Pick<Conn
 
 /**
  * Seams, all optional. `sleep`/`now` exist so the capture budget can be
- * exercised in a test without the suite sleeping for ten seconds; `signal` is
- * for the operator's Cancel, which has to interrupt a poll rather than wait
- * one out. None of them can skip the restore.
+ * exercised in a test without the suite sleeping for ten seconds; `signal`
+ * ends the run early when its screen goes away, and has to interrupt a poll
+ * rather than wait one out. None of those three can skip the restore.
+ *
+ * `stop` is the one thing that can, and it is not a seam: it is the operator's
+ * ABORT or RESET (control/machineAbort.ts, `only-an-operator-stop-skips-a-
+ * restore`). Once it reads stopped this run sends NOTHING more — not the rest
+ * of a step, not the next step, not the restore.
  */
 export type RunOptions = {
 	readonly signal?: AbortSignal;
+	readonly stop?: SendStop;
 	readonly sleep?: (ms: number) => Promise<void>;
 	readonly now?: () => number;
 };
@@ -382,7 +389,13 @@ export class Procedure {
 	 *          suspends at that yield, whether or not anyone is still reading.
 	 *          Nothing outside this file can reach these commands to send them
 	 *          itself and skip the `finally`: `preview` renders them as plain
-	 *          strings for display and `sendCode` will not take one
+	 *          strings for display and `sendCode` will not take one.
+	 *          ONE exit does not restore, and it is not one of those three: a
+	 *          run the operator stopped with ABORT or RESET (#254). That is
+	 *          decided by `opts.stop`, a `SendStop` only
+	 *          control/machineAbort.ts can trip
+	 *          (`only-an-operator-stop-skips-a-restore`), and such a run yields
+	 *          no `restored`, so the screen reports the machine as not put back
 	 * @why the machine's prior shaper is knowable only BEFORE the run changes
 	 *      it. A restore derived from live state after a verify pass would
 	 *      faithfully re-apply the candidate under test and leave the operator
@@ -487,10 +500,14 @@ export class Procedure {
 	 * whole point of the check is to see what the machine is doing NOW.
 	 */
 	async *run(conn: RunConnector, om: () => ObjectModel, opts: RunOptions = {}): AsyncGenerator<ProcEvent, void, void> {
-		const clock: Clock = { sleep: opts.sleep ?? realSleep, now: opts.now ?? Date.now, signal: opts.signal };
-		// A function, not a narrowed read: the same question is asked again after
+		// Functions, not narrowed reads: the same questions are asked again after
 		// an await, and TypeScript would otherwise carry the first answer forward.
-		const cancelled = (): boolean => opts.signal?.aborted === true;
+		// `halted` is the operator's stop and ends the run with nothing further
+		// sent; `cancelled` is every reason to take no further STEP, of which a
+		// halt is one.
+		const halted = (): boolean => opts.stop?.stopped === true;
+		const cancelled = (): boolean => halted() || opts.signal?.aborted === true;
+		const clock: Clock = { sleep: opts.sleep ?? realSleep, now: opts.now ?? Date.now, cancelled };
 		try {
 			for (const [index, step] of this.#steps.entries()) {
 				if (cancelled()) return;
@@ -525,7 +542,11 @@ export class Procedure {
 				// of whether it records: a recording step gets the budget its own
 				// recording produced, a tool change gets a dock cycle's worth, and
 				// a step that only states a shaper keeps the flat default.
-				const rejected = await sendAll(conn, step.codes, step.sendBudgetMs);
+				const rejected = await sendAll(conn, step.codes, halted, step.sendBudgetMs);
+				// Stopped part-way through the step's codes, or while the last of
+				// them was on the wire. Whatever the transport said about a send
+				// the operator cut short is not this run's failure to report.
+				if (halted()) return;
 
 				if (watching.kind === "none") {
 					if (rejected === null) continue;
@@ -554,9 +575,19 @@ export class Procedure {
 			// suspends at the yield, whether or not anyone is still listening.
 			// Nothing here consults `signal`, because a cancelled run is exactly
 			// the case that must still be undone.
-			const problem = await sendAll(conn, this.#restore.codes, this.#restore.sendBudgetMs);
-			if (problem === null) yield { kind: "restored" };
-			else yield { kind: "failed", error: `restore failed: ${describeSend(problem)}` };
+			//
+			// A HALTED run is the one exception, and it is the operator's own:
+			// ABORT stops the machine and RESET sends it nothing, and this
+			// restore is a tool change and a move (control/machineAbort.ts).
+			// `sendAll` asks again before every code, so a halt that lands while
+			// the restore is going out stops it there — and no `restored` is
+			// yielded for a restore that did not finish, which is what makes the
+			// screen say the machine was not put back.
+			const problem = await sendAll(conn, this.#restore.codes, halted, this.#restore.sendBudgetMs);
+			if (!halted()) {
+				if (problem === null) yield { kind: "restored" };
+				else yield { kind: "failed", error: `restore failed: ${describeSend(problem)}` };
+			}
 		}
 	}
 
@@ -1737,7 +1768,7 @@ function customFrom(prior: Shaping): GcodeCommand | null {
 
 // --- running ----------------------------------------------------------------
 
-type Clock = { readonly sleep: (ms: number) => Promise<void>; readonly now: () => number; readonly signal?: AbortSignal };
+type Clock = { readonly sleep: (ms: number) => Promise<void>; readonly now: () => number; readonly cancelled: () => boolean };
 
 const realSleep = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
@@ -1762,16 +1793,35 @@ const at = (p: { readonly x: number; readonly y: number }): string => `X${p.x.to
  *
  * `budgetMs`, when the step has one, is that step's per-call deadline and goes
  * to every code in it. Undefined leaves each send exactly as it was.
+ *
+ * @invariant a-halted-run-sends-nothing-more
+ * @rung 6  choke-point — this is the only caller of `sendCode` a run has
+ *          (`readSampleRate` below is a report, sent before a run exists), it
+ *          takes `halted` as a REQUIRED argument, and it asks before EVERY
+ *          code. So a stop that arrives between two codes of one step, or
+ *          between two codes of the restore, is honoured at the next code
+ *          rather than at the next step. The one send it cannot recall is the
+ *          code already on the wire
+ * @why ABORT exists to stop motion, and both a step and a restore are several
+ *      codes with moves among them. Checking only between steps would let the
+ *      rest of a step out behind the abort
+ * @debt held by this file having one sender, which is inspection plus the
+ *       `sendCode(` fence (test/shaping-motion-fence.test.ts) keeping every
+ *       OTHER shaping file out. Promote by handing `run` a connector wrapper
+ *       that refuses once halted, so a second send site inside this file
+ *       would be stopped too
  */
 type SendFailure = { readonly failed: unknown; readonly code: string };
 
 async function sendAll(
 	conn: RunConnector,
 	codes: readonly GcodeCommand[],
+	halted: () => boolean,
 	budgetMs?: number,
 ): Promise<SendFailure | null> {
 	const opts = budgetMs === undefined ? undefined : { timeoutMs: budgetMs };
 	for (const code of codes) {
+		if (halted()) return null;
 		try {
 			await conn.sendCode(code, opts);
 		} catch (err) {
@@ -2000,7 +2050,7 @@ async function awaitCapture(conn: RunConnector, om: () => ObjectModel, watch: Ca
 	let previousSize: number | null = null;
 	let waiting: Waiting = "absent";
 	for (;;) {
-		if (clock.signal?.aborted === true) return { ok: false, cancelled: true };
+		if (clock.cancelled()) return { ok: false, cancelled: true };
 
 		const size = await captureSize(conn, watch.file);
 		const runsNow = runsOf(om(), watch.accel);

@@ -3583,6 +3583,11 @@ input[type="checkbox"] {
    base rule regardless of source order, so the deliberate size wins. */
 input[type="checkbox"].fw-check { accent-color: var(--accent); width: calc(3.75 * var(--u)); height: calc(3.75 * var(--u)); cursor: pointer; }
 .fw-actions { margin-top: calc(3 * var(--u)); }
+/* What a header control's own click came to, when it had no card to say it in
+   (compose/cards.tsx ShapingHeaderActions). Colour only: the button's box is
+   the same in every state, so the header does not move. */
+.btn.hdr-bad { background: var(--fault); color: #fff; box-shadow: inset 0 0 0 1px var(--fault); }
+.btn.hdr-ok { color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
 .btn-danger.armed { background: var(--fault); color: #fff; box-shadow: inset 0 0 0 1px var(--fault); }
 /* Drop zone: an accent dashed outline while a file is dragged over the browser,
    so the target reads as a place to drop. Inset so it never shifts the rows. */
@@ -5918,11 +5923,12 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; appe
    share a prefix and differ at the end, so the tail is the half worth keeping. */
 .shp-map-cap > span:last-child { flex: 0 1 auto; width: calc(44 * var(--u)); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 
-/* The three acts, in the order they are performed. Declared widths so the bar's
+/* The two acts, in the order they are performed. Declared widths so the bar's
    geometry is the same in every state — a button whose label goes from
-   `Measure T0 — 12` to `Confirm` must not move the two beside it. */
+   `Measure T0 — 12` to `Confirm` must not move the one beside it. The Cancel
+   that sat between them is gone (#254); the run button's flex-grow takes its
+   width, so the bar's own box is the size it was. */
 .shp-run-go { flex: 1 1 auto; width: calc(46 * var(--u)); text-align: center; }
-.shp-run-stop { width: calc(18 * var(--u)); text-align: center; }
 .shp-run-save { width: calc(26 * var(--u)); text-align: center; }
 
 /* The progress track. Always drawn and always the same height; only the fill's

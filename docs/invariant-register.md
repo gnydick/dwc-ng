@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 198 invariants · 171 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 206 invariants · 179 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -105,13 +105,33 @@ in the diff that drops it.
 
 ## compose
 
+### `compose/a-board-effect-is-always-recorded` — rung 6
+
+**Mechanism.** choke-point — the three flows here that change the board or the card (`applyShaper`, `saveMeasurement`, `saveVerified`) run through `Epoch.commit` (util/epoch.ts), which is the one place the order is written: `prepare` is held on the lease, then `effect` and `record` run to the end and are handed NO lease — so there is nothing in their scope to stop them with — and only `screen` gets the lease back. A RESET during `prepare` ends the flow with nothing changed; a RESET after it cannot stop the record. test/shaping-supersede.test.ts holds the effect open across a RESET, lets the board accept it, and reads the store, the macro cache and the uploads; test/epoch.test.ts pins `commit` itself
+
+**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so
+
+**Debt — promotion.** nothing makes a NEW board-changing flow use `commit` rather than `task` — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing the connector's write methods to this service only inside `commit`'s `effect`, so a write outside one does not compile
+
+`packages/ui/src/compose/shapingService.ts:949`
+
 ### `compose/a-shaped-fingerprint-cannot-become-a-baseline` — rung 8
 
 **Mechanism.** illegal state unrepresentable — `saveMeasurement` narrows on `purpose.kind === "baseline"` and `saveVerified` on `"verify"`. Neither writer can be reached with the other's fingerprint, because the payload each needs exists only in its own arm: the verify arm is the only place a baseline-to-compare-against is spelled, and the baseline arm is the only thing `setMeasurement` will take
 
 **Why.** a baseline measured through a shaper ranks against modes that are not there, applies, and re-measures — nothing downstream can detect it and the output looks clean
 
-`packages/ui/src/compose/shapingService.ts:153`
+`packages/ui/src/compose/shapingService.ts:156`
+
+### `compose/a-superseded-write-lands-nowhere` — rung 6
+
+**Mechanism.** choke-point — every piece of session state RESET clears (`motion`, `abortState`, `applyState`, `ranking`, `problem`, `runState`, `sweepPhase`) is a `leasedSignal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. The flows that change the board are the one exception, and it is deliberate: see `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
+
+**Why.** the work in flight cannot be taken back — a code on the wire, a fit in the worker, an upload. Before this an apply that finished after a RESET wrote `done` over the reset screen, and an aborted run's fit could replace the batch of the run started after it
+
+**Debt — promotion.** a flow that asked for a FRESH lease after an `await` would write as if it were new — a bypass route, which is what rung 6 fails to. Promote to 7 by making `Epoch.lease` private to `task` and to the synchronous `act`, so a lease cannot be taken mid-flow
+
+`packages/ui/src/compose/shapingService.ts:430`
 
 ### `compose/additive-placement` — rung 7
 
@@ -191,6 +211,14 @@ in the diff that drops it.
 
 `packages/ui/src/compose/defs.ts:18`
 
+### `compose/header-abort-sends-without-the-lab` — rung 6
+
+**Mechanism.** choke-point — `abortFromHeader` is the header ABORT's whole click handler (compose/cards.tsx calls it and nothing beside it), and it has two arms that both send: the Lab's service when the chunk has landed, `abortMachine` directly when it has not. It never awaits the chunk, so a chunk that is slow, pending for ever or failed cannot stand between the click and the send. The direct arm uses the same `abortMachine`, so the code is `cmd.abortMotion`'s and the unknown-firmware rule is the same one
+
+**Why.** the chunk failing to load is a state in which the operator cannot see the screen and may still have a machine moving — from another tab, a macro, or a run started before a reload. Before this the click awaited the import, so a rejected import sent nothing and left an unhandled rejection
+
+`packages/ui/src/compose/shapingHeader.ts:18`
+
 ### `compose/no-duplicate-card` — rung 8
 
 **Mechanism.** illegal state unrepresentable — a composition is Partial<Record<CardId, PanelRect>>, so a second copy of a card has nowhere to live. The picker and the import layer cannot express one even by trying. Was design I2
@@ -209,11 +237,11 @@ in the diff that drops it.
 
 ### `compose/one-run-at-a-time-per-screen` — rung 7
 
-**Mechanism.** capability object — a card cannot report motion without a reporter, the only producer of a reporter is `beginMotion`, and `beginMotion` returns null while `motionBusy` holds. The signal's setter is closed over and never handed out, so "two cards each driving the machine and each reporting over the other" is not expressible. A reporter also stops working once its own run has reported a terminal state, so a late event from an abandoned run cannot overwrite a fresh one's progress
+**Mechanism.** capability object — a card cannot report motion without a reporter, the only producer of a reporter is `beginMotion`, and `beginMotion` returns null while `motionBusy` holds. The signal's setter is closed over and never handed out, so "two cards each driving the machine and each reporting over the other" is not expressible. A reporter also stops working once its own run has ended — by its own terminal report or by ABORT — and it writes through its run's lease (`a-superseded-write-lands-nowhere`), so a late event from an abandoned run cannot overwrite a fresh one's progress
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1027`
+`packages/ui/src/compose/shapingService.ts:1122`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -283,7 +311,7 @@ in the diff that drops it.
 
 **Why.** before this, an arm payload carrying its OWN tool (`{ kind: "save", tool }`) was how a stale arm was DETECTED — `save()` compared `armed().tool` against `svc.tool()` on every click. The review that closed GIT_90 round 2 traced every such comparison and found no reachable mis-save, but the mismatch was still REPRESENTABLE: two copies of "which tool" existed in the running code, and only careful reading kept them from disagreeing. Gabe, invoking cant-break-by-design: "it shouldn't be possible to mismatch tool identification in the same active code." Removing the second copy (the arm payloads no longer carry a tool at all — ShapingCards.tsx's Decay/Sweep/Capture save arms) and disarming on every tool change makes a stale arm impossible to CLICK rather than merely unprofitable to click: by the time a second click could fire a write, the control has already reverted to unarmed.
 
-`packages/ui/src/compose/shapingService.ts:671`
+`packages/ui/src/compose/shapingService.ts:725`
 
 ## config
 
@@ -647,13 +675,29 @@ in the diff that drops it.
 
 ## control
 
+### `control/abort-form-follows-the-firmware-line` — rung 7
+
+**Mechanism.** totality over a closed union — the argument is a `FirmwareLine`, which only `firmwareLineOf` produces (om/firmware.ts), and the switch names both lines with a `never` arm. There is no form for "no line": a caller holding null has nothing to pass, so it has to say what it does instead (control/machineAbort.ts sends nothing). A third pinned line stops compilation here
+
+**Why.** the two lines do not share a stop command. `M25.1 S1` on 3.6.3 is answered "Command is not supported" and stops nothing, and a guessed form on an unpinned firmware is a stop button that may do nothing
+
+`packages/ui/src/control/commands.ts:350`
+
+### `control/abort-stops-the-tab-before-it-is-sent` — rung 6
+
+**Mechanism.** choke-point — this is the only function that sends `cmd.abortMotion`, and it takes the runs to stop as a REQUIRED argument and trips them above its first `await`. A caller cannot send the abort and forget the run: there is no second sender, and an empty list is something it has to write
+
+**Why.** see the module header: a run that outlives the abort sends the next move behind it An unknown firmware line sends NOTHING — the pattern every other line-dependent command here follows (shaping/accelPresence.ts `firmware-unknown`, om/bedChamberHeaters.ts): no form is guessed for a board that is on neither pinned line. The runs are still stopped, which is the half of ABORT that does not depend on the board. Never rejects: a stop button whose failure is an unhandled rejection is a stop button that fails silently.
+
+`packages/ui/src/control/machineAbort.ts:146`
+
 ### `control/an-arm-never-outlives-its-move` — rung 7
 
 **Mechanism.** sole-constructor type — this is the ONLY builder in this module that emits an M956, it takes the move's target and feed as REQUIRED arguments, and `gc` is the only assembly form here, so an M956 that this app can send without the move behind it is not a string any caller can obtain. Outside this file `gc` is a fenced pattern (test/shaping-motion-fence.test.ts) and `GcodeCommand` is a brand only these builders and `operatorTyped` mint, so there is no second producer to forget. The two lines then cross the wire as one `sendCode` — one rr_gcode request, one DSF POST — so there is no send boundary between them at which a transport can refuse the second half
 
 **Why.** RRF documents no way to CANCEL an armed M956 (reference/duet-gcode.md, M956: the parameters are P, S, X/Y/Z, A and F, and the notes describe no disarm). An A1 or A2 request is consumed by the next move and by nothing else, so an arm that loses its move sits on the board waiting, and the next move anyone makes — a jog, a homing macro, the start of a print — is recorded into the abandoned pass's file. Issue #43: the arm went out, the G1 behind it was rejected by the transport, and the run aborted with the board still armed. Fusing them is what makes that state unreachable, because there is no longer a second request to reject. reference/dwc reaches the same place from the other end: its InputShaping plugin puts M956 and its G1 in a single `doCode` string (RecordMotionProfileDialog.vue:555) and so never had the gap to close
 
-`packages/ui/src/control/commands.ts:551`
+`packages/ui/src/control/commands.ts:590`
 
 ### `control/escape-disarms` — rung 6
 
@@ -671,7 +715,17 @@ in the diff that drops it.
 
 **Why.** an unquoted operator filename reaching M98 was a real injection: a name containing a quote closed the parameter early and the remainder was parsed as further G-code, against a machine with heaters. Promoted from rung 5 on 2026-08-01 — it had been "the builders below all call it", which is inspection, and inspection is what the next builder skips. Control characters added 2026-08-05: the same early-close, by a route doubling cannot address. Not reachable at the time — a filename is already filtered by files/path.ts, and an `<input type="text">` strips newlines — but both of those barriers belong to OTHER systems (that parser, the DOM), and messagebox/ack.ts already has a path around the second: MessageBoxPrompt seeds its input straight from the board's `default`, so an unedited answer never passes through the DOM at all. What kept it safe was RRF being unable to put a newline in M291's F"..." parameter, which is RRF's guarantee to withdraw, not ours
 
-`packages/ui/src/control/commands.ts:69`
+`packages/ui/src/control/commands.ts:70`
+
+### `control/only-an-operator-stop-skips-a-restore` — rung 6
+
+**Mechanism.** choke-point — `Procedure.run` skips its restore for exactly one reason, a `SendStop` that reads stopped, and the flag is a `#`-private field with no setter: the only writer is `trip`, a module-local binding handed out by nothing. The two functions that call it are `abortMachine` and `abandonRun` below. The class is nominal (the `#` name), so `{ stopped: true }` is not one, and a stop is one-way: nothing un-trips it, so a run cannot be resumed into sending after the operator stopped it
+
+**Why.** the restore is the lab's promise that the machine is handed back as it was found (shaping/procedure.ts, `restore-is-structural`). A second, quieter way to skip it would leave a machine on the wrong shaper under a screen that says nothing
+
+**Debt — promotion.** both trip functions are exported, so the rung is held one level up by who calls them: only compose/shapingService.ts, which test/machine-abort.test.ts scans for. Promote to 7 by having the service own the minting — a `SendStop` whose trip is returned only to the code that constructed it — so a second caller has nothing to call
+
+`packages/ui/src/control/machineAbort.ts:44`
 
 ## deploy
 
@@ -1057,7 +1111,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 is a branded AxisLetter type mintable only by looking one up in om.move.axes, so a handler can never hold a letter value the model doesn't have; that closes the gap the source scan can only detect after the fact.
 
-`packages/mock-duet/src/gcode.ts:105`
+`packages/mock-duet/src/gcode.ts:119`
 
 ### `mock-duet/held-status-is-a-view-over-the-status-beneath` — rung 6
 
@@ -1269,7 +1323,7 @@ in the diff that drops it.
 
 **Why.** RRF creates the file and then streams the samples into it off the CAN toolboard, so the directory entry exists long before its contents do. On 2026-08-23 a sweep took the name as proof, accepted pass 1 while the board was still writing it, and pass 2's M956 queued behind that write until the run died one capture in. A name proves a file was CREATED and says nothing about whether a capture FINISHED — and a half-written file fits to a confident, wrong frequency The budget comes off the WATCH, which got it from the same `CaptureTiming` that sized the M956. A flat budget was a false failure waiting for a longer recording: at 5,700 samples the file legitimately cannot exist for 4.2 s, and "no capture appeared" would have been reported for a run that was working.
 
-`packages/ui/src/shaping/procedure.ts:1962`
+`packages/ui/src/shaping/procedure.ts:2012`
 
 ### `shaping/a-filter-finds-rows-it-does-not-choose-them` — rung 6
 
@@ -1286,6 +1340,16 @@ in the diff that drops it.
 **Why.** the numbers in this record end up as the `M593` line written into `tpost<N>.g`. A measurement that cannot say what machine state it describes is one an operator tunes a printer against on trust
 
 `packages/ui/src/shaping/results.ts:102`
+
+### `shaping/a-halted-run-sends-nothing-more` — rung 6
+
+**Mechanism.** choke-point — this is the only caller of `sendCode` a run has (`readSampleRate` below is a report, sent before a run exists), it takes `halted` as a REQUIRED argument, and it asks before EVERY code. So a stop that arrives between two codes of one step, or between two codes of the restore, is honoured at the next code rather than at the next step. The one send it cannot recall is the code already on the wire
+
+**Why.** ABORT exists to stop motion, and both a step and a restore are several codes with moves among them. Checking only between steps would let the rest of a step out behind the abort
+
+**Debt — promotion.** held by this file having one sender, which is inspection plus the `sendCode(` fence (test/shaping-motion-fence.test.ts) keeping every OTHER shaping file out. Promote by handing `run` a connector wrapper that refuses once halted, so a second send site inside this file would be stopped too
+
+`packages/ui/src/shaping/procedure.ts:1797`
 
 ### `shaping/a-reported-rate-is-parsed-or-absent` — rung 7
 
@@ -1535,7 +1599,7 @@ in the diff that drops it.
 
 **Debt — promotion.** the NUMBER is a reading of the wire format, not a measurement: RRF's source is not vendored here and its M956 docs state no bound. Promote by walking a real toolboard up until it refuses and pinning the value that came back, or by citing the firmware's own field width. Until then the claim is only that the UI refuses before the board does, which holds for any true bound at or below this one
 
-`packages/ui/src/shaping/procedure.ts:981`
+`packages/ui/src/shaping/procedure.ts:1012`
 
 ### `shaping/one-answer-to-which-line-is-the-shaper` — rung 6
 
@@ -1551,7 +1615,7 @@ in the diff that drops it.
 
 **Why.** the constant this replaced was 1500 ms of dwell beside a free-floating `samples` setting, and on 2026-08-23 a sweep recorded 7.5 s against it — every following pass landed inside the previous pass's file. The two numbers had no way to know about each other, and neither knew about the move
 
-`packages/ui/src/shaping/procedure.ts:1025`
+`packages/ui/src/shaping/procedure.ts:1056`
 
 ### `shaping/one-motion-field-table` — rung 6
 
@@ -1569,13 +1633,23 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/preconditions.ts:106`
 
+### `shaping/reset-sends-nothing` — rung 6
+
+**Mechanism.** choke-point — `resetScreen` is the whole of what RESET does (the service's `reset` is this call and nothing beside it), and what it can reach is `ScreenState`: readers and setters of signals, `dropRun` and `supersede`. No connector is a member, this module imports none, and a call to the connector's send is fenced out of this directory (test/shaping-motion-fence.test.ts), so a send has nothing to be written with here. test/machine-abort.test.ts drives the real service through a connector that records every call of every method and asserts the list is empty
+
+**Why.** RESET is the button for a screen the operator no longer trusts. If it could move the machine it would not be safe to press in exactly the state it exists for
+
+**Debt — promotion.** the members are closures the service writes, so a send could still be smuggled in behind one of them — a new bypass route, which is what rung 6 fails to. Promote to 7 by making the members the Solid setters themselves (typed as `Setter<T>`), so there is no closure to hide one in
+
+`packages/ui/src/shaping/screenReset.ts:16`
+
 ### `shaping/restore-is-structural` — rung 7
 
-**Mechanism.** sole-constructor type — this is a `#`-private field of a class whose only constructor is private and whose only producer is `plan`, which always computes it from the `runPrior` its caller had to supply. There is no setter, no optional argument and no code path that yields a Procedure with an empty or absent restore, so "was a restore computed?" is not a question a run can be in the wrong answer to. What the field holds is fixed at plan time: recomputing it later is not a thing the type offers. `run` sends it from a `finally`, and sends it BEFORE yielding `restored`, so the three ways a run can end early — a thrown send, a refused position check, and a consumer that abandons the generator with `break` or `.return()` — all put the shaper back; the last of those works because the awaits complete before execution suspends at that yield, whether or not anyone is still reading. Nothing outside this file can reach these commands to send them itself and skip the `finally`: `preview` renders them as plain strings for display and `sendCode` will not take one
+**Mechanism.** sole-constructor type — this is a `#`-private field of a class whose only constructor is private and whose only producer is `plan`, which always computes it from the `runPrior` its caller had to supply. There is no setter, no optional argument and no code path that yields a Procedure with an empty or absent restore, so "was a restore computed?" is not a question a run can be in the wrong answer to. What the field holds is fixed at plan time: recomputing it later is not a thing the type offers. `run` sends it from a `finally`, and sends it BEFORE yielding `restored`, so the three ways a run can end early — a thrown send, a refused position check, and a consumer that abandons the generator with `break` or `.return()` — all put the shaper back; the last of those works because the awaits complete before execution suspends at that yield, whether or not anyone is still reading. Nothing outside this file can reach these commands to send them itself and skip the `finally`: `preview` renders them as plain strings for display and `sendCode` will not take one. ONE exit does not restore, and it is not one of those three: a run the operator stopped with ABORT or RESET (#254). That is decided by `opts.stop`, a `SendStop` only control/machineAbort.ts can trip (`only-an-operator-stop-skips-a-restore`), and such a run yields no `restored`, so the screen reports the machine as not put back
 
 **Why.** the machine's prior shaper is knowable only BEFORE the run changes it. A restore derived from live state after a verify pass would faithfully re-apply the candidate under test and leave the operator believing the machine was back to baseline — a wrong belief about a setting that changes every subsequent print @note `runPrior` is a PARAMETER and not `pre.priorShaping`, and the difference is a live bug in every multi-leg run. A Measure run is two legs (runPlan.ts, one ring per axis), each its own Procedure built from its own fresh `Preconditions.read` — and that read takes the shaper off the POLLED object model, which the run's own codes have been changing. Leg 1 states its shaper, the poll catches up during leg 1's several seconds of captures, and leg 2 reads that statement back as the thing to restore to: `none` after a baseline, so the operator's shaper is silently gone; the CANDIDATE after a verify leg, so an unproven shaper is left installed. Both end on "the machine's shaper is back as it was found" (copy.ts), because the restore was sent and sending it is all the screen can see. Making it an argument forces the caller to say WHICH reading it means, and a run has exactly one to give: the one from before it touched anything. @note the SHAPER is the whole of what this puts back, and the other thing a run touches — the accelerometer — is deliberately absent rather than forgotten (#43). RRF has no command that cancels an armed M956 (reference/duet-gcode.md, M956), so there is nothing this array could hold that would disarm one; a restore that "covers everything the run touched" cannot be written for the accelerometer, only for the shaper. What covers the accelerometer instead is `cmd.captureMove`: an arm and the move that consumes it are ONE command and one request, so a run cannot end with a pending capture on the board and there is no state left for a `finally` to undo. That is the stronger of the two mechanisms and the reason the weaker one is not attempted here — a cleanup built on a guess about what a second M956 does to a pending one would be a remediation nobody had verified, on a machine.
 
-`packages/ui/src/shaping/procedure.ts:367`
+`packages/ui/src/shaping/procedure.ts:374`
 
 ### `shaping/results-file-is-parsed-not-cast` — rung 6
 
@@ -1603,7 +1677,7 @@ in the diff that drops it.
 
 **Why.** `samples / rate` is the whole recording. M955's S parameter PERSISTS on the board (reference/duet-gcode.md, M955 notes: "These configuration settings persist until they are changed"), so the rate in force is whatever somebody last set — 1375 Hz on Gabe's toolboard, but nothing in this UI put it there. A constant here would silently mis-size every capture on any machine configured differently, and the error is proportional: at half the assumed rate every recording is twice as long as planned and the dwell derived from it covers half of it
 
-`packages/ui/src/shaping/procedure.ts:853`
+`packages/ui/src/shaping/procedure.ts:884`
 
 ### `shaping/shaping-motion-only-via-procedure` — rung 7
 
@@ -1611,7 +1685,7 @@ in the diff that drops it.
 
 **Why.** this is the feature's whole safety story. The lab sends 200 mm/s moves with nobody watching the axis, and the difference between a capture and a crash into the frame is whether those four facts were true at the moment of planning. A second way to build a run is a second place to forget one of them
 
-`packages/ui/src/shaping/procedure.ts:320`
+`packages/ui/src/shaping/procedure.ts:327`
 
 ### `shaping/step-readiness-has-one-answer` — rung 6
 
@@ -1781,7 +1855,7 @@ in the diff that drops it.
 
 **Debt — promotion.** ONLY WHAT THE STYLESHEET CAN SAY. The predicate reads app.css text, so it does not see a height arriving from an inline style, from a `classList` addition, or from a JS-set custom property, and it does not resolve specificity — a floor declared in a rule that loses the cascade reads as present. It also cannot distinguish a flex COLUMN item, where the collapse actually happens, from a flex ROW item, where the fixed height is the cross size and the block axis was never at risk; both are required to declare the floor, which is conservative in the right direction but is the reason `.color-clash` and `.accel-status` carry a min-height equal to their own height rather than a measured one. Promote by making the guard travel with the geometry instead of beside it: ONE shared declaration that every fixed-height clipped row extends, so the floor is not something a new row can be written without, and this scan becomes structurally unnecessary rather than merely green
 
-`packages/ui/src/app.css:5242`
+`packages/ui/src/app.css:5247`
 
 ### `ui/heavy-libraries-stay-behind-a-dynamic-import` — rung 4
 

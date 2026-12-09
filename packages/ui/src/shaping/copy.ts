@@ -35,6 +35,7 @@ import type { Refusal } from "./preconditions.ts";
 import type { Provenance, Supersede } from "./evidence/evidence.ts";
 import type { StepBlock, StepNeed, StepStatus } from "./steps.ts";
 import type { MotionOutcome, MotionState } from "./motionRun.ts";
+import type { StoppedBy } from "../control/machineAbort.ts";
 import type { RunKind, RunRequest } from "./runPlan.ts";
 import type { BatchPurpose } from "../compose/shapingService.ts";
 import type { ApplyHow, ApplyIntent, ApplyState } from "./applyRun.ts";
@@ -573,12 +574,33 @@ const restoreClause = (restored: boolean): string =>
 		? " The machine's shaper is back as it was found."
 		: " THE SHAPER WAS NOT PUT BACK — check M593 before printing.";
 
+function abortedLead(by: StoppedBy): string {
+	switch (by) {
+		case "abort":
+			return "Aborted";
+		case "reset":
+			return "Dropped by RESET";
+		default: {
+			const unhandled: never = by;
+			throw new Error(`unknown stop: ${String(unhandled)}`);
+		}
+	}
+}
+
 function outcomeText(outcome: MotionOutcome, captured: number, expected: number): string {
 	switch (outcome.kind) {
 		case "done":
 			return `Ran ${captureTally(captured, expected)}.`;
 		case "cancelled":
 			return `Cancelled after ${captureTally(captured, expected)}.`;
+		case "aborted":
+			// A stopped run's restore goes nowhere (control/machineAbort.ts),
+			// and a restore is two things: the tool and the shaper. The tool is
+			// said here; the shaper is `restoreClause`'s sentence, which follows
+			// this one whenever the run had touched the machine. The two
+			// openings differ because the two buttons do: ABORT sent the machine
+			// a stop, and RESET sent it nothing at all.
+			return `${abortedLead(outcome.by)} after ${captureTally(captured, expected)} — nothing more was sent, so the tool was not put back.`;
 		case "refused":
 			// The planner's own words, unchanged: one refusal, one sentence,
 			// wherever it is shown.
@@ -812,6 +834,14 @@ export function applyStateText(s: ApplyState): string {
  * else the card shows suspect. Empty when neither has anything to say, which
  * is the ordinary case and the one #98 stopped reserving a row for.
  */
-export function statusMessageText(storeError: string, problem: string): string {
-	return storeError || problem;
+export function statusMessageText(storeError: string, problem: string, abort: string): string {
+	// ABORT first. It is the newest thing on the screen by construction — the
+	// operator has just pressed it — and whether a stop reached the machine
+	// must not sit behind an older sentence about a results file.
+	return abort || storeError || problem;
 }
+
+// `abortStateText` lives with `AbortState` (control/machineAbort.ts): the
+// screen's EAGER header says the same sentence when the Lab's chunk has not
+// loaded, and it may not import this module.
+export { abortStateText } from "../control/machineAbort.ts";
