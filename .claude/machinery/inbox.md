@@ -23,3 +23,9 @@ Use GitHub Issues on gnydick/dwc-ng, via the gh CLI. Every work item is a ticket
 Note: automatic capture did not fire. This answer was given in plain words in the issue-tracking setup conversation, which asks for no mark, and was recorded by issue-tracking.mjs record-project.
 
 disposition: filed → .claude/rules/project_issue_tracking.md
+
+## FILED 2026-12-09T05:16:40Z PRULE c05bd64a-ef32-4dee-a63a-1790ae6547a6
+
+PRULE: we're now pinning RRF 3.6.3 and 3.7.1 for compatability. Duet generally releases all associated versions of all of the libraries and support based on the RRF release number so we don't have to have any further compatability matrix to track
+
+disposition: filed → .claude/rules/reference-material.md § What counts as reference here
