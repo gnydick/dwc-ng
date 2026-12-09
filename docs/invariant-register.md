@@ -1311,7 +1311,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:440`
+`packages/ui/src/shaping/preconditions.ts:442`
 
 ### `shaping/a-selection-is-one-of-this-tools-own-results` — rung 7
 
