@@ -103,3 +103,99 @@ test("a lease cannot be made except by an epoch", () => {
 	// refuses to be useful without the liveness an epoch gives it.
 	assert.throws(() => (new (Lease as unknown as new () => Lease)()).live);
 });
+
+/* ------------------------------------------------------------------ commit */
+
+/** A promise the test settles by hand. */
+function gate<T>(): { readonly wait: Promise<T>; readonly open: (value: T) => void; readonly fail: (why: string) => void } {
+	let open!: (value: T) => void;
+	let fail!: (why: string) => void;
+	const wait = new Promise<T>((resolve, reject) => { open = resolve; fail = why => reject(new Error(why)); });
+	return { wait, open, fail };
+}
+
+test("commit: superseded during prepare, nothing is changed and nothing is said", async () => {
+	const epoch = new Epoch();
+	const steps: string[] = [];
+	const before = gate<string>();
+	const done = epoch.commit({
+		prepare: async () => { steps.push("prepare"); return before.wait; },
+		effect: async () => { steps.push("effect"); },
+		record: async () => { steps.push("record"); },
+		screen: () => { steps.push("screen"); },
+	});
+	epoch.advance();
+	before.open("ready");
+	await done;
+	assert.deepEqual(steps, ["prepare"]);
+});
+
+test("commit: superseded during the effect, the effect is still recorded — and the screen's lease is dead", async () => {
+	const epoch = new Epoch();
+	const steps: string[] = [];
+	const onTheWire = gate<string>();
+	let live: boolean | null = null;
+	const done = epoch.commit({
+		prepare: () => "prepared",
+		effect: async prepared => { steps.push(`effect(${prepared})`); return onTheWire.wait; },
+		record: async (effect, prepared) => { steps.push(`record(${effect}, ${prepared})`); },
+		screen: (lease, outcome) => { live = lease.live; steps.push(outcome.ok ? "screen ok" : "screen failed"); },
+	});
+	await Promise.resolve();
+	epoch.advance();
+	onTheWire.open("accepted");
+	await done;
+	assert.deepEqual(steps, ["effect(prepared)", "record(accepted, prepared)", "screen ok"]);
+	assert.equal(live, false, "what the screen part writes through this lease reaches nothing");
+});
+
+test("positive control: a commit nothing superseded runs every part with a live lease", async () => {
+	const epoch = new Epoch();
+	let live: boolean | null = null;
+	const steps: string[] = [];
+	await epoch.commit({
+		prepare: () => 1,
+		effect: async n => { steps.push("effect"); return n + 1; },
+		record: async () => { steps.push("record"); },
+		screen: (lease, outcome) => { live = lease.live; steps.push(outcome.ok ? `ok ${outcome.effect}` : "failed"); },
+	});
+	assert.deepEqual(steps, ["effect", "record", "ok 2"]);
+	assert.equal(live, true);
+});
+
+test("commit: an effect that fails is not recorded, is handed to the screen part, and never rejects", async () => {
+	const epoch = new Epoch();
+	const steps: string[] = [];
+	await epoch.commit({
+		prepare: () => undefined,
+		effect: async () => { throw new Error("HTTP 503"); },
+		record: async () => { steps.push("record"); },
+		screen: (_lease, outcome) => { steps.push(outcome.ok ? "ok" : `failed: ${(outcome.error as Error).message}`); },
+	});
+	assert.deepEqual(steps, ["failed: HTTP 503"]);
+});
+
+test("commit: a prepare that fails while live is reported; one that fails after being superseded is not", async () => {
+	const epoch = new Epoch();
+	const said: string[] = [];
+	const flow = (wait: Promise<void>) => epoch.commit({
+		prepare: () => wait,
+		effect: async () => { said.push("effect"); },
+		screen: (_lease, outcome) => { said.push(outcome.ok ? "ok" : "failed"); },
+	});
+	await flow(Promise.reject(new Error("unreadable")));
+	assert.deepEqual(said, ["failed"]);
+	const late = gate<void>();
+	const done = flow(late.wait);
+	epoch.advance();
+	late.fail("unreadable");
+	await done;
+	assert.deepEqual(said, ["failed"], "nothing more");
+});
+
+test("commit runs prepare synchronously, so a `working` state is on screen before the caller's next line", () => {
+	const epoch = new Epoch();
+	let prepared = false;
+	void epoch.commit({ prepare: () => { prepared = true; }, effect: async () => undefined, screen: () => undefined });
+	assert.equal(prepared, true);
+});

@@ -437,7 +437,9 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *          lease when it starts (`screen.task`) and awaits through
 	 *          `lease.hold`, which ends the flow at the first step that
 	 *          finishes after it was superseded — so it also sends and stores
-	 *          nothing further. test/shaping-supersede.test.ts holds a send or
+	 *          nothing further. The flows that change the board are the one
+	 *          exception, and it is deliberate: see
+	 *          `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or
 	 *          an upload open across a RESET and across a new run, lets it
 	 *          finish, and reads the state
 	 * @why the work in flight cannot be taken back — a code on the wire, a fit
@@ -453,6 +455,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	const runs = screen.child();
 	/** For a write made in the same tick as the gesture that caused it. */
 	const now = (): Lease => screen.lease();
+	const whyOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 	const [runState, setRunState] = leasedSignal<BatchState>({ kind: "idle" });
 
@@ -559,7 +562,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * writers, and a signature that read the signal internally would force
 	 * both of them, and any future caller, through it to get one.
 	 */
-	const saveMeasurement = (tool: number): Promise<void> => screen.task(async lease => {
+	const saveMeasurement = (tool: number): Promise<void> => {
 		const run = runState();
 		// Both halves are the type's, not a policy written here: there are no
 		// records to write unless the run is `fitted` AND its captures were this
@@ -568,25 +571,38 @@ export function shapingService(base: ServiceBaseCtx) {
 		// a verify run's fingerprint describes the machine WITH a shaper on it
 		// and must never be written as this tool's baseline. It has its own
 		// writer below.
-		if (run.kind !== "fitted" || run.purpose.kind !== "baseline" || run.attribution.kind !== "machine") return;
-		setRunState(lease, { kind: "saving", tool });
-		try {
-			store.setMeasurement(tool, {
-				fingerprint: run.fingerprint,
-				captures: run.attribution.records,
-				provenance: run.attribution.provenance,
-			});
-			await lease.hold(store.save(tool));
-			setRunState(lease, { kind: "saved", tool, contributed: run.contributed, total: run.total });
-			// The screen follows the tool just measured: every other card on it
-			// is about `tool()`, and leaving them on a different head after a
-			// save would show the operator someone else's fingerprint.
-			setToolNow(tool);
-			setCapturePick(null);
-		} catch (err) {
-			setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(tool)}: ${err instanceof Error ? err.message : String(err)}` });
-		}
-	});
+		if (run.kind !== "fitted" || run.purpose.kind !== "baseline" || run.attribution.kind !== "machine") return Promise.resolve();
+		const { fingerprint, attribution, contributed, total } = run;
+		return screen.commit({
+			prepare: lease => { setRunState(lease, { kind: "saving", tool }); },
+			// The store and the file together, with no lease in reach: once
+			// the measurement is in the store the file has to end up saying
+			// the same, whatever a RESET does meanwhile. A save that fails
+			// leaves it staged in the store (shaping/store.ts), which is the
+			// store's own record that the card does not have it yet.
+			effect: async () => {
+				store.setMeasurement(tool, { fingerprint, captures: attribution.records, provenance: attribution.provenance });
+				await store.save(tool);
+			},
+			screen: (lease, outcome) => {
+				if (!outcome.ok) {
+					setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(tool)}: ${whyOf(outcome.error)}` });
+					return;
+				}
+				setRunState(lease, { kind: "saved", tool, contributed, total });
+				// The screen follows the tool just measured: every other card on
+				// it is about `tool()`, and leaving them on a different head
+				// after a save would show the operator someone else's
+				// fingerprint. Through the lease, like every screen write: after
+				// a RESET the screen does not jump to a tool because an old save
+				// finished.
+				lease.write(() => {
+					setToolNow(tool);
+					setCapturePick(null);
+				});
+			},
+		});
+	};
 
 	const clearRun = (): void => {
 		setRunState(now(), { kind: "idle" });
@@ -929,45 +945,75 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * at the next toolchange or changed their machine permanently by accident,
 	 * and neither is recoverable by looking at the screen afterwards.
 	 */
-	const applyShaper = (n: number, spec: ShaperSpec, how: "send" | "macro"): Promise<void> => screen.task(async lease => {
-		if (applyState().kind === "working") return;
+	/**
+	 * @invariant a-board-effect-is-always-recorded
+	 * @rung 6  choke-point — the three flows here that change the board or
+	 *          the card (`applyShaper`, `saveMeasurement`, `saveVerified`) run
+	 *          through `Epoch.commit` (util/epoch.ts), which is the one place
+	 *          the order is written: `prepare` is held on the lease, then
+	 *          `effect` and `record` run to the end and are handed NO lease —
+	 *          so there is nothing in their scope to stop them with — and only
+	 *          `screen` gets the lease back. A RESET during `prepare` ends the
+	 *          flow with nothing changed; a RESET after it cannot stop the
+	 *          record. test/shaping-supersede.test.ts holds the effect open
+	 *          across a RESET, lets the board accept it, and reads the store,
+	 *          the macro cache and the uploads; test/epoch.test.ts pins
+	 *          `commit` itself
+	 * @why RESET supersedes what is in flight, and a flow that stopped dead on
+	 *      being superseded left an M593 on the machine, or a rewritten
+	 *      tpost<N>.g on the card, with no record of it anywhere and nothing
+	 *      on the reset screen to say so
+	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
+	 *       `task` — a new bypass route, which is what rung 6 fails to.
+	 *       Promote to 7 by handing the connector's write methods to this
+	 *       service only inside `commit`'s `effect`, so a write outside one
+	 *       does not compile
+	 */
+	const applyShaper = (n: number, spec: ShaperSpec, how: "send" | "macro"): Promise<void> => {
+		if (applyState().kind === "working") return Promise.resolve();
 		const line = cmd.inputShaping(spec);
-		setApplyState(lease, { kind: "working", how });
-		try {
-			// Every wait is held on the lease: an apply a RESET superseded stops
-			// at the step that was on the wire and starts nothing after it — no
-			// upload, no results write — so a second apply started after the
-			// RESET is the only one still going.
-			if (how === "send") {
-				await lease.hold(base.connector.sendCode(line));
-			} else {
-				const path = toolMacroPath(n);
+		const path = toolMacroPath(n);
+		return screen.commit({
+			// Before anything on the board has changed. A RESET in here ends
+			// the apply with nothing done — so a second apply started after the
+			// RESET is the only one that goes on to change the machine.
+			prepare: async (lease): Promise<string | null> => {
+				setApplyState(lease, { kind: "working", how });
+				if (how === "send") return null;
 				// Read-modify-write against the file that is there NOW. Never a
 				// cached copy: `macroFor` may hold a line read minutes ago, and
 				// writing a whole file back from a stale read would silently
 				// discard anything edited in between.
-				let text = "";
 				try {
-					text = await lease.hold(base.connector.download(path));
+					return await base.connector.download(path);
 				} catch (err) {
 					// A tool with no post-select macro is an ordinary machine, so
 					// this creates one. Any other failure is a transfer to retry
 					// and must not be turned into an overwrite of a file we could
 					// not read.
 					if (!(err instanceof FileNotFoundError)) throw err;
-					text = `; created by dwc-ng for T${n}\n`;
+					return `; created by dwc-ng for T${n}\n`;
 				}
-				await lease.hold(base.connector.upload(path, replaceShapingLine(text, line)));
+			},
+			// The machine, or the card, changes here.
+			effect: async (text): Promise<void> => {
+				if (text === null) await base.connector.sendCode(line);
+				else await base.connector.upload(path, replaceShapingLine(text, line));
+			},
+			// And is written down, whatever the screen was reset to meanwhile.
+			record: async (_done, text): Promise<void> => {
 				// The card's own reading of the file is now stale by definition.
-				if (macroFor(n).kind !== "closed") setMacros(n, { kind: "line", line });
-			}
-			store.setApplied(n, spec);
-			await lease.hold(store.save(n));
-			setApplyState(lease, { kind: "done", how, line });
-		} catch (err) {
-			setApplyState(lease, { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${err instanceof Error ? err.message : String(err)}` });
-		}
-	});
+				if (text !== null && macroFor(n).kind !== "closed") setMacros(n, { kind: "line", line });
+				store.setApplied(n, spec);
+				await store.save(n);
+			},
+			screen: (lease, outcome) => {
+				setApplyState(lease, outcome.ok
+					? { kind: "done", how, line }
+					: { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
+			},
+		});
+	};
 
 /**
 	 * Write what a verify run measured, as a comparison rather than as a
@@ -983,19 +1029,26 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * fingerprints here and are never asserted, so a file cannot claim a shaper
 	 * was verified.
 	 */
-	const saveVerified = (n: number): Promise<void> => screen.task(async lease => {
+	const saveVerified = (n: number): Promise<void> => {
 		const run = runState();
-		if (run.kind !== "fitted" || run.purpose.kind !== "verify" || run.attribution.kind !== "machine") return;
-		setRunState(lease, { kind: "saving", tool: n });
-		try {
-			store.addVerified(n, verifyAnalysis(run.purpose.baseline, candidateFor(run.purpose.spec, run.purpose.baseline), run.fingerprint));
-			await lease.hold(store.save(n));
-			setRunState(lease, { kind: "saved", tool: n, contributed: run.contributed, total: run.total });
-			setToolNow(n);
-		} catch (err) {
-			setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
-		}
-	});
+		if (run.kind !== "fitted" || run.purpose.kind !== "verify" || run.attribution.kind !== "machine") return Promise.resolve();
+		const { purpose, fingerprint, contributed, total } = run;
+		return screen.commit({
+			prepare: lease => { setRunState(lease, { kind: "saving", tool: n }); },
+			effect: async () => {
+				store.addVerified(n, verifyAnalysis(purpose.baseline, candidateFor(purpose.spec, purpose.baseline), fingerprint));
+				await store.save(n);
+			},
+			screen: (lease, outcome) => {
+				if (!outcome.ok) {
+					setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${whyOf(outcome.error)}` });
+					return;
+				}
+				setRunState(lease, { kind: "saved", tool: n, contributed, total });
+				lease.write(() => { setToolNow(n); });
+			},
+		});
+	};
 
 	// The accelerometer's rate and resolution used to live here. They are
 	// `ctx.service("accel")` now (shaping/accelService.ts): the EAGER Settings

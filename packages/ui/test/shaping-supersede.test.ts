@@ -199,23 +199,91 @@ test("an ABORT that answers after a RESET does not bring its line back", async (
 
 /* --------------------------------- 3. RESET over a pending apply, save, fit */
 
-test("an apply that finishes after a RESET writes nothing over the reset state", async () => {
+test("an apply the board accepts after a RESET writes nothing on the reset screen, and IS recorded in the store and the file", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
 		const applying = svc.applyShaper(0, ZVD, "send");
+		await settle();
 		assert.equal(svc.applyState().kind, "working");
 		assert.equal(held.length, 1, "the M593 is on the wire");
 
 		svc.reset();
 		assert.equal(svc.applyState().kind, "idle");
 		held[0]!.release();
-		await applying;
 		await settle();
 
 		assert.equal(svc.applyState().kind, "idle", "neither done nor failed: the screen was reset");
-		assert.equal(held.length, 1, "and the old apply sends nothing further — no results upload after a RESET");
-		assert.equal(svc.resultsFor(0).applied, null, "nor records a result the reset screen never showed");
+		// But the board TOOK the M593. That happened whatever the screen was
+		// doing, so it is recorded: in the store, and in the results file.
+		assert.deepEqual(svc.resultsFor(0).applied, ZVD, "the store records the shaper the machine now has");
+		assert.equal(held.length, 2, "and the results file is written to match");
+		assert.match(held[1]!.what, /^upload /);
+		held[1]!.release();
+		await applying;
+		assert.equal(svc.applyState().kind, "idle", "the record being written does not bring `done` back");
+		dispose();
+	});
+});
+
+test("an apply the board REFUSED after a RESET records nothing: there is no effect to record", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		const applying = svc.applyShaper(0, ZVD, "send");
+		await settle();
+		svc.reset();
+		held[0]!.fail("HTTP 503");
+		await applying;
+		await settle();
+		assert.equal(svc.resultsFor(0).applied, null);
+		assert.equal(held.length, 1, "no results upload for a shaper that never reached the machine");
+		dispose();
+	});
+});
+
+test("a macro apply: RESET after the tpost upload is accepted — the macro cache and the store both match the file", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		// The operator has the tool's macro row open, showing the OLD line.
+		svc.toggleMacro(0);
+		held[0]!.release('M593 P"none"\n');
+		await settle();
+		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"none"' }, "the fixture must show the old line first");
+
+		const applying = svc.applyShaper(0, ZVD, "macro");
+		held[1]!.release('; tpost0\nM593 P"none"\n');
+		await settle();
+		assert.match(held[2]!.what, /^upload .*tpost0\.g/, "the rewritten macro is on the wire");
+
+		svc.reset();
+		held[2]!.release();
+		await settle();
+
+		const line = svc.macroFor(0);
+		assert.equal(line.kind, "line");
+		assert.match(line.kind === "line" ? line.line : "", /^M593 P"zvd" F40/, "the cache says what the file now says");
+		assert.deepEqual(svc.resultsFor(0).applied, ZVD);
+		assert.match(held[3]!.what, /^upload .*tool0\.json/, "and the results file is written to match");
+		held[3]!.release();
+		await applying;
+		await settle();
+		assert.equal(svc.applyState().kind, "idle", "the screen stays reset");
+		dispose();
+	});
+});
+
+test("positive control: with no apply, the macro cache keeps the old line and nothing is recorded", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		svc.toggleMacro(0);
+		held[0]!.release('M593 P"none"\n');
+		await settle();
+		svc.reset();
+		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"none"' });
+		assert.equal(svc.resultsFor(0).applied, null);
 		dispose();
 	});
 });
@@ -225,6 +293,7 @@ test("an apply that FAILS after a RESET does not write its failure either", asyn
 		const { held, base } = heldService();
 		const svc = shapingService(base);
 		const applying = svc.applyShaper(0, ZVD, "send");
+		await settle();
 		svc.reset();
 		held[0]!.fail("HTTP 503");
 		await applying;
@@ -239,6 +308,7 @@ test("positive control: an apply nobody reset does write how it ended", async ()
 		const { held, base } = heldService();
 		const svc = shapingService(base);
 		const applying = svc.applyShaper(0, ZVD, "send");
+		await settle();
 		held[0]!.release();
 		await settle();
 		assert.equal(held.length, 2, "the results upload follows the send");
@@ -258,6 +328,7 @@ test("a second apply after a RESET is the only one that goes on: the first sends
 		assert.match(held[0]!.what, /^download /);
 		svc.reset();
 		const second = svc.applyShaper(0, ZVD, "send");
+		await settle();
 		assert.equal(held.length, 2);
 
 		held[0]!.release("; tpost0\n");
@@ -307,6 +378,75 @@ test("positive control: a save nobody reset does write `saved`", async () => {
 		held[0]!.release();
 		await saving;
 		assert.equal(svc.runState().kind, "saved");
+		dispose();
+	});
+});
+
+test("a save RESET interrupted still leaves the store and the file agreeing, and does not move the screen to that tool", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		svc.beginMotion()!.fitted([], { kind: "baseline" }, null);
+		assert.equal(svc.tool(), 0);
+		const saving = svc.saveMeasurement(1);
+		await settle();
+		assert.match(held[0]!.what, /^upload .*tool1\.json/);
+
+		svc.reset();
+		held[0]!.release();
+		await saving;
+		await settle();
+
+		assert.notEqual(svc.resultsFor(1).measurement, null, "the file was written with the measurement, so the store keeps it");
+		assert.equal(svc.tool(), 0, "following the saved tool is a screen write, and the screen was reset");
+		assert.equal(svc.runState().kind, "idle");
+		dispose();
+	});
+});
+
+test("positive control: a save nobody reset does move the screen to the saved tool", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		svc.beginMotion()!.fitted([], { kind: "baseline" }, null);
+		const saving = svc.saveMeasurement(1);
+		await settle();
+		held[0]!.release();
+		await saving;
+		assert.equal(svc.tool(), 1);
+		dispose();
+	});
+});
+
+test("a save the board REFUSED after a RESET writes no failure on the reset screen, and the store keeps the measurement as unsaved work", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		svc.beginMotion()!.fitted([], { kind: "baseline" }, null);
+		const saving = svc.saveMeasurement(1);
+		await settle();
+		svc.reset();
+		held[0]!.fail("HTTP 503");
+		await saving;
+		await settle();
+		// shaping/store.ts keeps a failed save STAGED: that is the store's own
+		// record that this is not on the card yet, and the next save sends it.
+		assert.notEqual(svc.resultsFor(1).measurement, null);
+		assert.equal(svc.runState().kind, "idle");
+		dispose();
+	});
+});
+
+test("positive control: a save the board refused with nobody resetting says so and keeps the batch to retry", async () => {
+	await createRoot(async dispose => {
+		const { held, base } = heldService();
+		const svc = shapingService(base);
+		svc.beginMotion()!.fitted([], { kind: "baseline" }, null);
+		const saving = svc.saveMeasurement(1);
+		await settle();
+		held[0]!.fail("HTTP 503");
+		await saving;
+		assert.equal(svc.runState().kind, "failed");
 		dispose();
 	});
 });

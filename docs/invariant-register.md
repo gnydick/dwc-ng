@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 205 invariants · 178 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 206 invariants · 179 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -105,6 +105,16 @@ in the diff that drops it.
 
 ## compose
 
+### `compose/a-board-effect-is-always-recorded` — rung 6
+
+**Mechanism.** choke-point — the three flows here that change the board or the card (`applyShaper`, `saveMeasurement`, `saveVerified`) run through `Epoch.commit` (util/epoch.ts), which is the one place the order is written: `prepare` is held on the lease, then `effect` and `record` run to the end and are handed NO lease — so there is nothing in their scope to stop them with — and only `screen` gets the lease back. A RESET during `prepare` ends the flow with nothing changed; a RESET after it cannot stop the record. test/shaping-supersede.test.ts holds the effect open across a RESET, lets the board accept it, and reads the store, the macro cache and the uploads; test/epoch.test.ts pins `commit` itself
+
+**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so
+
+**Debt — promotion.** nothing makes a NEW board-changing flow use `commit` rather than `task` — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing the connector's write methods to this service only inside `commit`'s `effect`, so a write outside one does not compile
+
+`packages/ui/src/compose/shapingService.ts:949`
+
 ### `compose/a-shaped-fingerprint-cannot-become-a-baseline` — rung 8
 
 **Mechanism.** illegal state unrepresentable — `saveMeasurement` narrows on `purpose.kind === "baseline"` and `saveVerified` on `"verify"`. Neither writer can be reached with the other's fingerprint, because the payload each needs exists only in its own arm: the verify arm is the only place a baseline-to-compare-against is spelled, and the baseline arm is the only thing `setMeasurement` will take
@@ -115,7 +125,7 @@ in the diff that drops it.
 
 ### `compose/a-superseded-write-lands-nowhere` — rung 6
 
-**Mechanism.** choke-point — every piece of session state RESET clears (`motion`, `abortState`, `applyState`, `ranking`, `problem`, `runState`, `sweepPhase`) is a `leasedSignal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
+**Mechanism.** choke-point — every piece of session state RESET clears (`motion`, `abortState`, `applyState`, `ranking`, `problem`, `runState`, `sweepPhase`) is a `leasedSignal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. The flows that change the board are the one exception, and it is deliberate: see `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
 
 **Why.** the work in flight cannot be taken back — a code on the wire, a fit in the worker, an upload. Before this an apply that finished after a RESET wrote `done` over the reset screen, and an aborted run's fit could replace the batch of the run started after it
 
@@ -231,7 +241,7 @@ in the diff that drops it.
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1069`
+`packages/ui/src/compose/shapingService.ts:1122`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -301,7 +311,7 @@ in the diff that drops it.
 
 **Why.** before this, an arm payload carrying its OWN tool (`{ kind: "save", tool }`) was how a stale arm was DETECTED — `save()` compared `armed().tool` against `svc.tool()` on every click. The review that closed GIT_90 round 2 traced every such comparison and found no reachable mis-save, but the mismatch was still REPRESENTABLE: two copies of "which tool" existed in the running code, and only careful reading kept them from disagreeing. Gabe, invoking cant-break-by-design: "it shouldn't be possible to mismatch tool identification in the same active code." Removing the second copy (the arm payloads no longer carry a tool at all — ShapingCards.tsx's Decay/Sweep/Capture save arms) and disarming on every tool change makes a stale arm impossible to CLICK rather than merely unprofitable to click: by the time a second click could fire a write, the control has already reverted to unarmed.
 
-`packages/ui/src/compose/shapingService.ts:709`
+`packages/ui/src/compose/shapingService.ts:725`
 
 ## config
 
