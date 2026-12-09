@@ -122,11 +122,13 @@ export function abortStateText(state: AbortState): string {
 				? `ABORT sent (${state.code}).`
 				: `ABORT sent (${state.code}). The board answered: ${state.reply}`;
 		case "failed":
-			return `ABORT (${state.code}) DID NOT REACH THE MACHINE: ${state.why}. If it is still moving, use the emergency stop.`;
+			// The instruction leads: a one-line slot cuts the END of a long sentence, so the
+			// detail goes last and the instruction is what stays visible.
+			return `ABORT DID NOT REACH THE MACHINE. IF IT IS MOVING, PRESS STOP. (${state.code}: ${state.why})`;
 		case "no-form":
-			return `ABORT sent nothing: ${
-				state.reported === "" ? "the board has not reported its firmware version" : `there is no stop command here for firmware ${state.reported}`
-			}. If the machine is moving, use the emergency stop.`;
+			return `ABORT SENT NOTHING. IF IT IS MOVING, PRESS STOP. (${
+				state.reported === "" ? "the board has not reported its firmware version" : `no stop command for firmware ${state.reported}`
+			})`;
 		default: {
 			const unhandled: never = state;
 			throw new Error(`unknown abort state: ${String((unhandled as { kind: unknown }).kind)}`);

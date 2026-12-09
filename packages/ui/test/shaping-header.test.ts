@@ -68,7 +68,7 @@ test("ABORT without the Lab never rejects: a refused send is a note, not an unha
 	await abortFromHeader(h.deps);
 	const last = h.notes.at(-1)!;
 	assert.equal(headerNoteBad(last), true);
-	assert.match(headerNoteText(last), /DID NOT REACH THE MACHINE: HTTP 503/);
+	assert.match(headerNoteText(last), /DID NOT REACH THE MACHINE\..*M25\.1 S1: HTTP 503/);
 });
 
 test("ABORT without the Lab on an unknown firmware line sends nothing and says so", async () => {
@@ -76,7 +76,7 @@ test("ABORT without the Lab on an unknown firmware line sends nothing and says s
 	await abortFromHeader(h.deps);
 	assert.deepEqual(h.sent, []);
 	assert.equal(headerNoteBad(h.notes.at(-1)!), true);
-	assert.match(headerNoteText(h.notes.at(-1)!), /sent nothing.*3\.5\.4/);
+	assert.match(headerNoteText(h.notes.at(-1)!), /SENT NOTHING\..*3\.5\.4/);
 });
 
 test("ABORT still sends when the chunk landed but the service cannot be built", async () => {
