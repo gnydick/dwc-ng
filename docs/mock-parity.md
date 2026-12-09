@@ -40,7 +40,7 @@ an empty reply, so it looks exactly like success and changes nothing
 this section leads the file.
 
 **Executed** (`src/gcode.ts`): `G0 G1 G10 G28 G90 G91 M0 M2 M24 M25 M32 M82 M83 M104
-M106 M107 M109 M112 M114 M115 M118 M120 M121 M140 M190 M220 M221 M291 M292 M486
+M106 M107 M109 M112 M114 M115 M118 M120 M121 M140 M190 M204 M220 M221 M291 M292 M486
 M550 M562 M568 M593 M701 M702 M703 M955 M956 M999`, plus `T<n>` — which the
 `case` scan below cannot see, because tool selection is matched by a regexp
 above the switch rather than by a case label. That is a hole in the
@@ -120,7 +120,14 @@ DSF 3.7.1 printer: the first frame of a `/machine` subscription carries
 `move.travelAcceleration` and `heat.bedHeaters` with or without
 `?verbose=true&obsolete=true`, so the mock's whole-model first frame matches.
 Whether later patches keep an obsolete field such as `travelAcceleration`
-current after `M204` is not measured (GIT_246).
+current after `M204` is not measured (GIT_246). The UI no longer depends on
+it: on 3.7 it reads `move.motionSystems[0].travelAcceleration` and never the
+obsolete field (GIT_250). `M204 P/T/S` is executed at both lines: it writes
+`move.printingAcceleration` / `move.travelAcceleration`, and in 3.7.1 mode
+`move.motionSystems[0]` reports the same two numbers, so the mock's obsolete
+field always tracks the new one. **Not modelled:** the reply to a bare `M204`
+(the mock answers nothing), any limit on the value, and a second motion system
+— `M596` is not executed, so `M204` always sets element 0.
 
 **Not served, and not currently read by the UI:** `httpEndpoints`,
 `userSessions`, `scanner`. SBC-only keys (`sbc`, `plugins`) are dropped from

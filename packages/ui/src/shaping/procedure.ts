@@ -1077,7 +1077,8 @@ export type CaptureTiming = CaptureWindow & {
  * all of which make the real move LONGER, so this is a lower bound and the
  * margins above sit on top of it.
  *
- * `accel` is `move.travelAcceleration` as the board reported it; there is no
+ * `accel` is the travel acceleration as the board reported it, read from where
+ * its firmware line keeps it (`travelAcceleration`, preconditions.ts); there is no
  * fallback, which is why `plan` refuses `no-acceleration` when the model has
  * none.
  */
@@ -1570,7 +1571,7 @@ function shaperStep(plan: Plan, at: Point, settleMs: number): Step {
  * reason: the operator can edit Settings between arming a run and its second
  * leg, and what a capture was recorded under is a fact about the move that was
  * sent, not about what the box says now. `accel` comes from the reading that
- * `planProcedure` refused or accepted — one `move.travelAcceleration`, the
+ * `planProcedure` refused or accepted — one travel acceleration reading, the
  * same number the capture window was computed from.
  *
  * A SWEEP returns null, and that is a real answer rather than a gap. A sweep

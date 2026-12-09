@@ -110,6 +110,17 @@ export interface Shaping {
 	readonly delays: readonly number[];
 }
 
+/**
+ * One entry of 3.7's `move.motionSystems[]`
+ * (reference/3.7/objectmodel/src/move/MotionSystem.ts:17-31), lean: only what
+ * dwc-ng reads. 3.6 has no such list.
+ */
+export interface MotionSystem {
+	/** M204 T for this motion system, mm/s², or null when the board did not
+	 *  give a number. Nullable for the reason `Move.travelAcceleration` is. */
+	readonly travelAcceleration: number | null;
+}
+
 export interface Move {
 	axes: Axis[];
 	currentMove: CurrentMove;
@@ -123,6 +134,12 @@ export interface Move {
 	 * number defaulting to 10000; Gabe's board reports 8000 in
 	 * packages/mock-duet/captures/om-snapshot-2026-07-12.json).
 	 *
+	 * THE 3.6 HOME ONLY. 3.7 marks this field obsolete
+	 * (reference/3.7/objectmodel/src/move/index.ts:66-69) and reports the value
+	 * under `motionSystems` below. Neither is read from here directly:
+	 * `travelAcceleration` in shaping/preconditions.ts picks the home by
+	 * firmware line and is the one reader of both.
+	 *
 	 * NULLABLE HERE, unlike the vendored shape, for the same reason
 	 * CurrentMove's numbers are: absent means "the board has not said", and a
 	 * card showing a defaulted 10000 would state a fact about this machine
@@ -131,6 +148,12 @@ export interface Move {
 	 * as "—" rather than as a confident wrong number.
 	 */
 	readonly travelAcceleration: number | null;
+	/**
+	 * 3.7 only (reference/3.7/objectmodel/src/move/index.ts:54). ABSENT on 3.6,
+	 * and absent stays absent: the parse never makes a list a board did not
+	 * send. An entry that is not an object is null.
+	 */
+	readonly motionSystems?: readonly (MotionSystem | null)[];
 }
 
 /** reference/objectmodel/src/heat/Heater.ts */
@@ -441,6 +464,12 @@ const arrayOr = (value: unknown, fallback: unknown[]): unknown[] =>
 const isObject = (v: unknown): v is Record<string, unknown> =>
 	typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** One `move.motionSystems[]` entry: every field the board sent is kept, and
+ *  the one dwc-ng reads is a number or null. */
+function conformMotionSystem(entry: unknown): Record<string, unknown> | null {
+	return isObject(entry) ? { ...entry, travelAcceleration: numberOrNull(entry.travelAcceleration) } : null;
+}
+
 /** Same gate as numberOrNull, with a promised value instead of null — used
  *  wherever the declared type is a plain `number` and absence is not a state. */
 const numberOr = (value: unknown, fallback: number): number =>
@@ -599,9 +628,14 @@ export function conformModelKey(key: string, value: unknown): { ok: true; value:
 		case "move": {
 			if (!isObject(value)) return { ok: false };
 			const d = defaults.move;
+			// motionSystems is taken out of the spread and put back only as a
+			// parsed list: a 3.6 move has none and is not given one, and a value
+			// that is not a list is dropped rather than carried as rubbish.
+			const { motionSystems, ...rest } = value;
 			return { ok: true, value: {
 				...d,
-				...value,
+				...rest,
+				...(Array.isArray(motionSystems) ? { motionSystems: motionSystems.map(conformMotionSystem) } : {}),
 				axes: arrayOr(value.axes, []),
 				extruders: arrayOr(value.extruders, []),
 				currentMove: conformCurrentMove(value.currentMove),

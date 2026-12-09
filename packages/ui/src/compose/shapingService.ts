@@ -1129,7 +1129,8 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * The machine in front of the operator, as the evidence layer's two facts.
 	 *
 	 * On the SERVICE and not in a card, for the reason `fullStepFor` is: a card
-	 * that read `move.travelAcceleration` for itself would be a second
+	 * that read the travel acceleration for itself (`move.travelAcceleration`
+	 * on 3.6, `move.motionSystems[0]` on 3.7) would be a second
 	 * derivation of the number a stored measurement is checked against, and the
 	 * two would eventually disagree about whether a fingerprint is current.
 	 * `travelAcceleration` is the same sole reader `Preconditions.read` uses to

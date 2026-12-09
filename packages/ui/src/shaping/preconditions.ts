@@ -15,6 +15,7 @@
  */
 
 import type { Envelope, ShapingConfig } from "../config/types.ts";
+import { type FirmwareLine, firmwareLineOf } from "../om/firmware.ts";
 import { MachineStatus, isIdle } from "../om/machineStatus.ts";
 import type { ObjectModel, Shaping } from "../om/types.ts";
 // The one definition lives in its own module so the EAGER Settings card can
@@ -64,7 +65,9 @@ export type Refusal =
 	 *  built from one would sit out its whole capture budget and then fail.
 	 *  Refusing before anything moves is the cheaper answer. */
 	| { readonly kind: "not-measurable" }
-	/** `move.travelAcceleration` is absent from the object model, so how long
+	/** The travel acceleration is absent from where this firmware line reports
+	 *  it (`travelAcceleration` below: `move.travelAcceleration` on 3.6,
+	 *  `move.motionSystems[0].travelAcceleration` on 3.7), so how long
 	 *  the excitation move takes cannot be computed — and how long the capture
 	 *  must record is a function of exactly that. Refused rather than assumed:
 	 *  an invented acceleration makes the recording confidently the wrong
@@ -124,14 +127,16 @@ export class Preconditions {
 	readonly position: Point;
 	readonly accel: AccelTarget;
 	/**
-	 * `move.travelAcceleration` as the board reported it, or null when it did
-	 * not. Null rather than a fallback: a shaping run reasons about how much of
-	 * its move is spent at constant velocity, and an invented acceleration
-	 * would make that arithmetic confident and wrong.
+	 * The travel acceleration as the board reported it, or null when it did
+	 * not: `move.travelAcceleration` on 3.6,
+	 * `move.motionSystems[0].travelAcceleration` on 3.7 (`travelAcceleration`
+	 * below is the one reader). Null rather than a fallback: a shaping run
+	 * reasons about how much of its move is spent at constant velocity, and an
+	 * invented acceleration would make that arithmetic confident and wrong.
 	 *
-	 * The lean `Move` interface declares it nullable for exactly this reason
-	 * (om/types.ts, citing reference/objectmodel/src/move/index.ts:55), so this
-	 * is a straight read — but it is still PARSED, because the live d99fn patch
+	 * The lean `Move` interface declares both nullable for exactly this reason
+	 * (om/types.ts, citing reference/objectmodel/src/move/index.ts:55) — but
+	 * the value is still PARSED, because the live d99fn patch
 	 * route does not pass through `conformModelKey` and the declared type is
 	 * therefore a claim the store does not enforce. Same second parse, and the
 	 * same reason, as om/speeds.ts.
@@ -326,14 +331,79 @@ export function planarPosition(om: ObjectModel, letter: "X" | "Y"): Mm | null {
  *
  * Exported because the Capture card states how long each pass will record
  * before anything is armed, and that arithmetic needs the same acceleration the
- * run will be planned against. One reading of `move.travelAcceleration`, so the
+ * run will be planned against. One reading of the travel acceleration, so the
  * figure on the screen and the figure in the M956 cannot come from two
  * different ideas of what the board reported.
+ *
+ * TWO FIRMWARE LINES (#250). 3.6 keeps the value at `move.travelAcceleration`.
+ * 3.7 marks that field obsolete and reports the value per motion system, at
+ * `move.motionSystems[].travelAcceleration`
+ * (reference/3.7/objectmodel/src/move/index.ts:54 and :66-69). Gabe,
+ * 2026-12-09: "everything deprecated and replaced in 3.7 should get the new
+ * version" — so on 3.7 the obsolete field is not read at all, and a 3.7 board
+ * that reports no motion system is the same `no-acceleration` refusal as a 3.6
+ * board that reports no acceleration.
+ *
+ * @invariant travel-acceleration-follows-the-firmware-line
+ * @rung 6  choke-point — this function is the one reader of both homes, the
+ *          line comes from `firmwareLineOf`, and the switch names each line
+ *          with no default arm that reads anything: an unknown line returns
+ *          null, and on "3.7" the obsolete home is never consulted, so there
+ *          is no path on which it stands in for a missing new one. A second
+ *          reader fails test/travel-acceleration.test.ts, which scans every
+ *          module under src/ for a read of either field name
+ * @why 3.7 serves the obsolete field only with rr_model's `o` flag, and
+ *      whether DSF keeps it current after an M204 is not measured
+ *      (docs/mock-parity.md). A reader that took whichever home was present
+ *      would plan the capture window from a stale number and record a file
+ *      that is confidently the wrong length
+ * @debt promotion to 7: both field names are declared on `Move`, so a direct
+ *       read still compiles and only the source scan stops it. Taking them off
+ *       `Move`, as `Heat` does for the bed and chamber lists
+ *       (om/bedChamberHeaters.ts), would make that read a compile error
  */
 export function travelAcceleration(om: ObjectModel): MmPerS2 | null {
-	const raw: unknown = om.move.travelAcceleration;
+	const line: FirmwareLine | null = firmwareLineOf(om);
+	// Open read: the live-patch route reaches the store without the shape gate.
+	const move = om.move as unknown as Record<string, unknown>;
+	let raw: unknown;
+	switch (line) {
+		case null:
+			return null;
+		case "3.6":
+			raw = move.travelAcceleration;
+			break;
+		case "3.7": {
+			const systems: unknown = move.motionSystems;
+			const system: unknown = Array.isArray(systems) ? systems[SHAPING_MOTION_SYSTEM] : undefined;
+			raw = typeof system === "object" && system !== null
+				? (system as Record<string, unknown>).travelAcceleration
+				: undefined;
+			break;
+		}
+		default: {
+			const unhandled: never = line;
+			throw new Error(`unhandled firmware line: ${String(unhandled)}`);
+		}
+	}
 	return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? mmPerS2(raw) : null;
 }
+
+/**
+ * Which entry of `move.motionSystems[]` a shaping run's acceleration is read
+ * from: the first.
+ *
+ * DWC 3.7's own input-shaping moves read element 0
+ * (reference/3.7/dwc/src/plugins/InputShaping/useMotorMoves.ts:32). That is the
+ * only place the reference reads this field. Its status panels follow
+ * `inputs[http].motionSystem` instead (reference/3.7/dwc/src/stores/machine.ts
+ * :1250-1254), and M204 sets "the current motion system"
+ * (reference/3.7/duet-gcode.md, M204 notes) — so on a machine with two motion
+ * systems whose HTTP channel has selected the second (M596 P1), element 0 is
+ * not the one the run's moves are planned with. dwc-ng does not read `inputs`
+ * today; whether it follows the channel is an open question on #250.
+ */
+const SHAPING_MOTION_SYSTEM = 0;
 
 /**
  * Which head is on the carriage, or null when the machine did not say.
