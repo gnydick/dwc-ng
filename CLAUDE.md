@@ -97,9 +97,9 @@ with no rework above the connector abstraction.
    edits them; Machine view renders them). Verified in Chrome: edit →
    save → hard reload → config restored from SD; dock semantics correct
    (printing T0 reads "away", docked T1 "docked"). 25 ui + 39 mock tests.
-6. ✅ **Established constraint.** Pinned to the 3.6.3 line in the Duet3D
-   repository ecosystem. (Exact refs in reference/README.md: @duet3d/objectmodel
-   3.6.3, @duet3d/connectors 3.6.0 — its 3.6.x release — DuetWebControl v3.6.3.)
+6. ✅ **Established constraint.** SUPERSEDED (2026-12-08): see
+   .claude/rules/reference-material.md § What counts as reference here (RRF 3.6.3
+   and 3.7.1 are both pinned, by RRF release number).
 
 Ask me before deviating from any decision recorded here.
 
