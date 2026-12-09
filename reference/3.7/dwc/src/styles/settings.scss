@@ -1,0 +1,86 @@
+
+@use 'vuetify/settings' with (
+    $button-text-transform: none,
+    $card-title-font-size: 1rem,
+    $card-title-font-weight: 500,
+    $card-title-line-height: 1.5
+);
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+input[type='number'] {
+    -moz-appearance: textfield;
+}
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+textarea {
+    line-height: 1.25rem !important;
+}
+
+@layer vuetify-core {
+    a:not(:hover) {
+        text-decoration: none;
+    }
+    a {
+        color: rgb(var(--v-theme-primary));
+    }
+    .global-container th,
+    .global-container strong {
+        color: rgb(var(--v-theme-card-title));
+    }
+}
+
+.v-overlay:not(.v-overlay--active) > .v-overlay__scrim {
+    display: none !important;
+}
+
+.v-window-item:not(.v-window-item--active) {
+    display: none !important;
+}
+
+.global-container .v-card.v-theme--light {
+    background-color: #F5F5F5;
+}
+.global-container .v-card.v-theme--dark {
+    background-color: #333333;
+}
+
+/* #region Hub category palette */
+:root {
+    --dwc-category-blue: 33, 150, 243;
+    --dwc-category-teal: 0, 150, 136;
+    --dwc-category-green: 76, 175, 80;
+    --dwc-category-amber: 255, 193, 7;
+    --dwc-category-indigo: 63, 81, 181;
+    --dwc-category-purple: 156, 39, 176;
+    --dwc-category-red: 244, 67, 54;
+    --dwc-category-pink: 233, 30, 99;
+    --dwc-category-orange: 255, 152, 0;
+    --dwc-category-cyan: 0, 188, 212;
+    --dwc-category-light-green: 139, 195, 74;
+    --dwc-category-deep-purple: 103, 58, 183;
+    --dwc-category-brown: 121, 85, 72;
+    --dwc-category-blue-grey: 96, 125, 139;
+}
+/* #endregion */
+
+/* Make a page-level panel fill the visible viewport below the app bar. --v-layout-top is the
+   app-bar height Vuetify publishes on <v-main> (64 px, or larger on sm touchscreens). xs/sm:
+   the layout strips outer padding so only the app bar is subtracted; md+: the layout keeps
+   16 px top + bottom padding so an extra 32 px comes off. The 840 px breakpoint matches
+   Vuetify's md threshold. Pages opt in by adding the `dwc-page-fill` class */
+.dwc-page-fill {
+    height: calc(100dvh - var(--v-layout-top, 64px));
+}
+@media (min-width: 840px) {
+    .dwc-page-fill {
+        height: calc(100dvh - var(--v-layout-top, 64px) - 32px);
+    }
+}
