@@ -224,6 +224,22 @@ function executeLine(machine: Machine, line: string): string {
 			if (s !== null) om.move.speedFactor = s / 100;
 			return "";
 		}
+		// Printing (P) and travel (T) acceleration; S is the deprecated form
+		// that sets both (reference/duet-gcode.md, M204). The 3.6 homes are the
+		// stored fact at both firmware lines: in 3.7.1 mode
+		// `move.motionSystems[0]` reads them through bindMotionSystems
+		// (firmware.ts), so the two cannot disagree and nothing is written
+		// twice here. Neither field travels in the live projection, so the bump
+		// is what tells a seqs-driven client to refetch move.
+		case "M204": {
+			const both = param("S");
+			const printing = param("P") ?? both;
+			const travel = param("T") ?? both;
+			if (printing !== null) om.move.printingAcceleration = printing;
+			if (travel !== null) om.move.travelAcceleration = travel;
+			if (printing !== null || travel !== null) machine.bump("move");
+			return "";
+		}
 		case "M221": {
 			const s = param("S");
 			const extruder = om.move.extruders[param("D") ?? 0];

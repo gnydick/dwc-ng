@@ -124,7 +124,14 @@ for (const line of LINES) {
 				await s.poll();
 				const om = s.store.om;
 				assert.equal(om.boards[0]!.firmwareFileName, raw.boards[0].firmwareFileName);
-				assert.equal(travelAcceleration(om), raw.move.travelAcceleration);
+				// Each line's own home (GIT_250). The 3.7.1 capture holds 6000 in
+				// both, so this alone cannot tell them apart; the M204 test below
+				// and test/travel-acceleration.test.ts do.
+				const expectedAccel: unknown = line.line === "3.7"
+					? raw.move.motionSystems[0].travelAcceleration
+					: raw.move.travelAcceleration;
+				assert.equal(typeof expectedAccel, "number", "the capture carries a travel acceleration to expect");
+				assert.equal(travelAcceleration(om), expectedAccel);
 				// Thermostatic = driven by a sensor. The capture's own `sensors` lists
 				// say which fans those are; `heaters` (gone in 3.7) plays no part.
 				const manual = om.fans.map(f => isManualFan(f));
@@ -133,6 +140,24 @@ for (const line of LINES) {
 				assert.ok(expected.includes(true) && expected.includes(false), "the capture has fans of both kinds");
 				// No job on either capture: job.file is an object naming no file.
 				assert.equal(jobFileOf(om.job), null);
+			} finally {
+				await s.close();
+			}
+		});
+
+		test(`${where}: an M204 T reaches the shaping reader through the connector`, async () => {
+			const s = await connect(line, transport);
+			try {
+				await s.poll();
+				assert.notEqual(travelAcceleration(s.store.om), 4321, "positive control: not already the value sent");
+				s.mock.machine.execute("M204 T4321");
+				// rr: the poll sees seqs.move move and refetches. DSF pushes on its
+				// own timer, so wait for the patch to land.
+				await s.poll();
+				for (let i = 0; i < 100 && travelAcceleration(s.store.om) !== 4321; i++) {
+					await new Promise((r) => setTimeout(r, 20));
+				}
+				assert.equal(travelAcceleration(s.store.om), 4321);
 			} finally {
 				await s.close();
 			}

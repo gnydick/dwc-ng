@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 197 invariants · 170 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 198 invariants · 171 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1251,7 +1251,7 @@ in the diff that drops it.
 
 **Debt — promotion.** two routes in means the gate is not a gate, and om/speeds.ts re-parses currentMove at the point of DISPLAY to cover the ungated one — a second mechanism for the same property, i.e. the drift hazard. CORRECTED 2026-08-01. This used to say "promote by routing both through one entry that brands what it produces". Following that literally would have introduced a bug, measured rather than reasoned about: this function FILLS IN defaults for absent arrays, so conforming a PARTIAL patch invents them. conformModelKey("heat", { heaters: [...] }) returns that patch plus bedHeaters: [] and chamberHeaters: [], and deep-merging those empties over the store wipes the real lists — on this machine the bed heater would vanish from the UI mid-print. Pinned by test/om-conform.test.ts. The two routes are not one operation with two callers. A wholesale subtree may be completed from defaults because it IS the whole truth; a live patch may never be, because absence there means "unchanged", not "empty". The real promotion is a conform that distinguishes the two — filling only on replacement — and only then can both share an entry. Until that exists, speeds.ts's second parse is load bearing and must not be deleted as redundant.
 
-`packages/ui/src/om/types.ts:528`
+`packages/ui/src/om/types.ts:557`
 
 ### `om/position-frame-is-one-row` — rung 7
 
@@ -1269,7 +1269,7 @@ in the diff that drops it.
 
 **Why.** RRF creates the file and then streams the samples into it off the CAN toolboard, so the directory entry exists long before its contents do. On 2026-08-23 a sweep took the name as proof, accepted pass 1 while the board was still writing it, and pass 2's M956 queued behind that write until the run died one capture in. A name proves a file was CREATED and says nothing about whether a capture FINISHED — and a half-written file fits to a confident, wrong frequency The budget comes off the WATCH, which got it from the same `CaptureTiming` that sized the M956. A flat budget was a false failure waiting for a longer recording: at 5,700 samples the file legitimately cannot exist for 4.2 s, and "no capture appeared" would have been reported for a run that was working.
 
-`packages/ui/src/shaping/procedure.ts:1961`
+`packages/ui/src/shaping/procedure.ts:1962`
 
 ### `shaping/a-filter-finds-rows-it-does-not-choose-them` — rung 6
 
@@ -1311,7 +1311,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:370`
+`packages/ui/src/shaping/preconditions.ts:440`
 
 ### `shaping/a-selection-is-one-of-this-tools-own-results` — rung 7
 
@@ -1567,7 +1567,7 @@ in the diff that drops it.
 
 **Why.** the checks and the move must not be separable. A card that could assemble its own guard object would be free to omit the homed test, and an unhomed axis under a 200 mm/s G1 is a crash into the frame at full current — the failure this whole feature is built around
 
-`packages/ui/src/shaping/preconditions.ts:103`
+`packages/ui/src/shaping/preconditions.ts:106`
 
 ### `shaping/restore-is-structural` — rung 7
 
@@ -1638,6 +1638,16 @@ in the diff that drops it.
 **Debt — promotion.** the brand fixes WHICH reading may become a prior, not HOW MANY: nothing stops a second `runPriorOf` inside the loop. Promote by making the run itself the producer — a handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
 `packages/ui/src/shaping/runner.ts:32`
+
+### `shaping/travel-acceleration-follows-the-firmware-line` — rung 6
+
+**Mechanism.** choke-point — this function is the one reader of both homes, the line comes from `firmwareLineOf`, and the switch names each line with no default arm that reads anything: an unknown line returns null, and on "3.7" the obsolete home is never consulted, so there is no path on which it stands in for a missing new one. A second reader fails test/travel-acceleration.test.ts, which scans every module under src/ for a read of either field name
+
+**Why.** 3.7 serves the obsolete field only with rr_model's `o` flag, and whether DSF keeps it current after an M204 is not measured (docs/mock-parity.md). A reader that took whichever home was present would plan the capture window from a stale number and record a file that is confidently the wrong length
+
+**Debt — promotion.** promotion to 7: both field names are declared on `Move`, so a direct read still compiles and only the source scan stops it. Taking them off `Move`, as `Heat` does for the bed and chamber lists (om/bedChamberHeaters.ts), would make that read a compile error
+
+`packages/ui/src/shaping/preconditions.ts:347`
 
 ### `shaping/verified-is-a-type` — rung 7
 

@@ -76,8 +76,9 @@ export type CaveatCopy = {
  * measure through, taken from `measuredThrough` (procedure.ts) and nowhere
  * else — the same value the `M593` was built from, so the label and the
  * command cannot disagree. Read the note at the bottom before treating it as a
- * guarantee. `accelMmPerS2` is `move.travelAcceleration` as the board reported
- * it at the moment the run was planned: it is what decelerates the carriage,
+ * guarantee. `accelMmPerS2` is the travel acceleration as the board reported
+ * it at the moment the run was planned (`move.travelAcceleration` on 3.6,
+ * `move.motionSystems[0].travelAcceleration` on 3.7): it is what decelerates the carriage,
  * so it sets how hard the ring-down was struck, and it is the one condition
  * Phase 3 of the interpretation spec names as superseding. `speedMmPerS` and
  * `distMm` decide how long the move was and therefore how much of the decay
@@ -127,7 +128,9 @@ export type Conditions = {
  * is the phrase this whole layer is written in, and a caller that passed the
  * selected tool but forgot the acceleration would silently lose half the check
  * while still compiling. `accelMmPerS2` is nullable because the object model
- * genuinely may not carry `move.travelAcceleration` — and a missing reading is
+ * genuinely may not carry a travel acceleration where its firmware line reports
+ * one (3.6: `move.travelAcceleration`; 3.7: `move.motionSystems[0]`), or the
+ * line itself may be unknown — and a missing reading is
  * not a mismatch, so nothing supersedes on it.
  */
 export type MachineNow = {

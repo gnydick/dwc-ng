@@ -245,6 +245,52 @@ test("3.7.1: motionSystems[0] cannot disagree with the fields it mirrors", () =>
 	assert.equal(m.om.move.motionSystems[0].speedFactor, 0.8);
 });
 
+// M204 (GIT_250). Parameters: reference/duet-gcode.md "M204: Set printing and
+// travel accelerations" — P printing, T travel, S both (deprecated). 3.7 says
+// it sets them "for the current motion system" (reference/3.7/duet-gcode.md).
+test("M204 T and P set the accelerations; on 3.7.1 motionSystems[0] reports them too", () => {
+	for (const model of [undefined, loadCaptureFile(CAPTURE_371)]) {
+		const m = machineAt("3.7.1", model);
+		const before = rr(m, "move", FULL);
+		assert.notEqual(before.motionSystems[0].travelAcceleration, 4321, "positive control: not already the value sent");
+		const seq = m.seqs.move;
+		assert.equal(m.execute("M204 T4321"), "");
+		assert.ok(m.seqs.move > seq, "a seqs-driven client must be told move changed");
+		let move = rr(m, "move", FULL);
+		assert.equal(move.motionSystems[0].travelAcceleration, 4321);
+		assert.equal(move.travelAcceleration, 4321, "the obsolete field tracks it, as measured on the real 3.7.1 board");
+		assert.equal(move.motionSystems[0].printingAcceleration, before.motionSystems[0].printingAcceleration, "T leaves P alone");
+		m.execute("M204 P1500 T2500");
+		move = rr(m, "move", FULL);
+		assert.equal(move.motionSystems[0].printingAcceleration, 1500);
+		assert.equal(move.motionSystems[0].travelAcceleration, 2500);
+		m.execute("M204 S900");
+		move = rr(m, "move", FULL);
+		assert.deepEqual(
+			[move.motionSystems[0].printingAcceleration, move.motionSystems[0].travelAcceleration], [900, 900]);
+	}
+});
+
+test("M204 on 3.6.3 sets move.travelAcceleration and still makes no motionSystems", () => {
+	for (const model of [undefined, loadCaptureFile(CAPTURE_363)]) {
+		const m = machineAt("3.6.3", model);
+		m.execute("M204 T4321 P1234");
+		const move = rr(m, "move", FULL);
+		assert.equal(move.travelAcceleration, 4321);
+		assert.equal(move.printingAcceleration, 1234);
+		assert.ok(!("motionSystems" in move));
+	}
+});
+
+test("M204 with no parameter changes nothing", () => {
+	const m = machineAt("3.7.1");
+	const before = rr(m, "move", FULL).motionSystems[0].travelAcceleration;
+	const seq = m.seqs.move;
+	m.execute("M204");
+	assert.equal(rr(m, "move", FULL).motionSystems[0].travelAcceleration, before);
+	assert.equal(m.seqs.move, seq);
+});
+
 // --- scope 3: kinematics names ------------------------------------------------
 
 test("kinematics names: 3.7.1 firmware reports the normalised ones, 3.6.3 the old ones", () => {

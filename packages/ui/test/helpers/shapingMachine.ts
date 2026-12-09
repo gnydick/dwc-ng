@@ -71,6 +71,8 @@ export type ModelOverrides = {
 	axes?: Axis[];
 	boards?: (Board | null)[];
 	shaping?: Shaping;
+	/** Written where the fixture's firmware reports it: `move.travelAcceleration`
+	 *  on 3.6.3, `move.motionSystems[0].travelAcceleration` on 3.7.1. */
 	travelAcceleration?: unknown;
 	/** How many heads this machine has. Four, like Gabe's changer, unless a
 	 *  test is about a machine with fewer. */
@@ -117,7 +119,15 @@ export function modelWith(over: ModelOverrides = {}): ObjectModel {
 	m.state.currentTool = over.currentTool ?? 0;
 	const move = m.move as unknown as Record<string, unknown>;
 	move.shaping = over.shaping ?? NO_SHAPER;
-	move.travelAcceleration = "travelAcceleration" in over ? over.travelAcceleration : 3000;
+	const travel = "travelAcceleration" in over ? over.travelAcceleration : 3000;
+	if (firmware === "3.7.1") {
+		// 3.7 reports it per motion system. The obsolete `move.travelAcceleration`
+		// is left unset here, so a 3.7 fixture only has a travel acceleration for
+		// a reader that takes the 3.7 home.
+		move.motionSystems = [{ travelAcceleration: travel }];
+	} else {
+		move.travelAcceleration = travel;
+	}
 	return m;
 }
 
