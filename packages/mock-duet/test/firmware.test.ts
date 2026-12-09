@@ -133,6 +133,28 @@ test("the bed still heats at both versions (M140 finds the bed heater)", () => {
 	}
 });
 
+test("3.6.3: M190 addresses bed SLOT 0 as it did before the branch, empty or not", () => {
+	// Regression pin of the pre-GIT_238 handler, `heat.heaters[heat.bedHeaters[0]]`:
+	// it reads slot 0 and nothing else, so with slot 0 empty (-1) there is no
+	// heater to set and the command fails. It never went looking for a later slot.
+	const model = createBaseModel();
+	model.heat.bedHeaters = [-1, 0];
+	const old = machineAt("3.6.3", structuredClone(model));
+	assert.throws(() => old.execute("M190 S60"), TypeError);
+	assert.equal(old.om.heat.heaters[0].active, 0, "M190 reached past the empty slot 0 to heater 0");
+	assert.equal(old.om.heat.heaters[0].state, "off");
+	// Positive control: 3.7.1 reports the same board as [[], [0]] and M190 has
+	// one bed heater to find there.
+	const current = machineAt("3.7.1", structuredClone(model));
+	assert.deepEqual(current.om.heat.bedHeaterMapping, [[], [0]]);
+	assert.equal(current.execute("M190 S60"), "");
+	assert.equal(current.om.heat.heaters[0].active, 60);
+	// And the default board (slot 0 in use) heats in 3.6.3 mode.
+	const plain = machineAt("3.6.3");
+	assert.equal(plain.execute("M190 S60"), "");
+	assert.equal(plain.om.heat.heaters[0].active, 60);
+});
+
 // --- scope 3: sensors.accelerometers[] ---------------------------------------
 
 test("3.7.1: accelerometers live in sensors.accelerometers[], not on the boards", () => {
@@ -304,8 +326,21 @@ test("3.6.3: extruders report pressureAdvance with or without `o`, and no pressA
 
 // --- scope 3: boards[0] verbose-only fields ----------------------------------
 
-/** Changelog 3.7.0: "now only reported in verbose mode" on boards[0]. */
-const VERBOSE_ONLY = ["firmwareDate", "firmwareFileName", "iapFileNameSBC", "iapFileNameSD", "uniqueId", "wifiFirmwareFileName"];
+/**
+ * Every entry of the boards[0] table flagged ObjectModelEntryFlags::verbose in
+ * RRF 3.7.1 src/Platform/Platform.cpp:220-253 — the changelog's "now only
+ * reported in verbose mode" list names six of them and leaves out `maxMotors`
+ * (:231) and `supportsDirectDisplay` (:242).
+ */
+const VERBOSE_ONLY = [
+	"firmwareDate", "firmwareFileName", "iapFileNameSBC", "iapFileNameSD",
+	"maxMotors", "supportsDirectDisplay", "uniqueId", "wifiFirmwareFileName",
+];
+/** The same table's entries that are NOT flagged verbose (none / liveNotPanelDue). */
+const ALWAYS_REPORTED = [
+	"canAddress", "directDisplay", "drivers", "firmwareName", "firmwareVersion",
+	"freeRam", "mcuTemp", "name", "shortName", "v12", "vIn",
+];
 
 test("3.7.1: boards[0] identity fields need the `v` flag; expansion boards do not", () => {
 	const m = machineAt("3.7.1", loadCaptureFile(CAPTURE_371));
@@ -323,9 +358,36 @@ test("3.7.1: boards[0] identity fields need the `v` flag; expansion boards do no
 	assert.equal(rr(base, "boards", FULL)[0].uniqueId, "MOCK00-000000-000000-MOCKID");
 });
 
+test("3.7.1: boards[0] without `v` is exactly the fields the firmware does not flag verbose", () => {
+	// The real board's own key set, so a verbose field nobody listed still shows
+	// up here: without `v` nothing but the unflagged entries may be served.
+	const m = machineAt("3.7.1", loadCaptureFile(CAPTURE_371));
+	assert.deepEqual(Object.keys(rr(m, "boards", NOT_VERBOSE)[0]).sort(), [...ALWAYS_REPORTED].sort());
+	// Positive control: with `v` the same board reports the verbose ones too.
+	assert.deepEqual(Object.keys(rr(m, "boards", FULL)[0]).sort(), [...ALWAYS_REPORTED, ...VERBOSE_ONLY].sort());
+});
+
+test("3.7.1: boards[0] reached by an index STEP (key=boards.0) is hidden like key=boards", () => {
+	const m = machineAt("3.7.1", loadCaptureFile(CAPTURE_371));
+	assert.deepEqual(Object.keys(rr(m, "boards.0", NOT_VERBOSE)).sort(), [...ALWAYS_REPORTED].sort());
+	// Positive control: with `v` the same key reports the verbose ones too.
+	assert.deepEqual(Object.keys(rr(m, "boards.0", FULL)).sort(), [...ALWAYS_REPORTED, ...VERBOSE_ONLY].sort());
+	for (const field of VERBOSE_ONLY) {
+		assert.equal(rr(m, `boards.0.${field}`, NOT_VERBOSE), null, `${field} reported WITHOUT v by its own key`);
+		assert.notEqual(rr(m, `boards.0.${field}`, FULL), null, `${field} missing WITH v by its own key`);
+	}
+	assert.equal(rr(m, "boards.0.maxHeaters", FULL), null);
+	// Board 1 is an expansion board and keeps them; 3.6.3 hides nothing.
+	assert.ok("uniqueId" in rr(m, "boards.1", NOT_VERBOSE));
+	assert.ok("uniqueId" in rr(machineAt("3.6.3", loadCaptureFile(CAPTURE_363)), "boards.0", NOT_VERBOSE));
+	// The obsolete rule's "every index" step, reached the same way.
+	assert.equal(rr(machineAt("3.7.1"), "move.extruders.0.pressureAdvance", NOT_OBSOLETE), null);
+	assert.equal(rr(machineAt("3.7.1"), "move.extruders.0.pressureAdvance", FULL), 0.04);
+});
+
 test("3.6.3: boards[0] identity fields are served without `v`, as before", () => {
 	const terse = rr(machineAt("3.6.3", loadCaptureFile(CAPTURE_363)), "boards", NOT_VERBOSE);
-	for (const field of ["firmwareDate", "firmwareFileName", "iapFileNameSD", "uniqueId"]) {
+	for (const field of ["firmwareDate", "firmwareFileName", "iapFileNameSD", "maxMotors", "supportsDirectDisplay", "uniqueId"]) {
 		assert.ok(field in terse[0], `${field} missing in 3.6.3 mode`);
 	}
 });
@@ -416,6 +478,38 @@ test("3.7.1: M955 applies I/S/R only together with C, and reports them in sensor
 		m.execute("M955 P0"),
 		"Accelerometer 0 on board 20 type LIS3DH with orientation 10 samples at 400Hz with 8-bit resolution",
 	);
+});
+
+test("3.7.1: a no-C M955 answered by a remote board updates the sensors key", () => {
+	// Accelerometers.cpp:526-537: the line goes to the board, and on success the
+	// main board stores the reply's rate and resolution and calls SensorsUpdated()
+	// — a bare report included.
+	const m = machineAt("3.7.1", loadCaptureFile(CAPTURE_371), "shaping");
+	let seq = m.seqs["sensors"]!;
+	const boardsSeq = m.seqs["boards"]!;
+	for (const line of ["M955 P0", "M955 P3", "M955 P0 I10 S400 R8"]) {
+		assert.match(m.execute(line), /^Accelerometer \d on board 2\d /);
+		assert.ok(m.seqs["sensors"]! > seq, `${line} did not update sensors`);
+		seq = m.seqs["sensors"]!;
+	}
+	assert.equal(m.seqs["boards"], boardsSeq);
+	// Nothing went to a board: an unused number, and a refused line.
+	m.execute("M955 P7");
+	m.execute("M955 P20.0");
+	assert.equal(m.seqs["sensors"], seq);
+	// A LOCAL accelerometer only reports (Accelerometers.cpp:541-550).
+	const local = machineAt("3.7.1", undefined, "shaping");
+	assert.match(local.execute("M955 P0"), /^Accelerometer 0 is on board 0 /);
+	const localSeq = local.seqs["sensors"]!;
+	local.execute("M955 P0");
+	assert.equal(local.seqs["sensors"], localSeq);
+});
+
+test("3.6.3: an M955 report updates no key, as before", () => {
+	const m = machineAt("3.6.3", loadCaptureFile(CAPTURE_363), "shaping");
+	const seqs = { ...m.seqs };
+	assert.match(m.execute("M955 P20.0"), /^Accelerometer 20:0 /);
+	assert.deepEqual({ ...m.seqs }, seqs);
 });
 
 test("3.7.1: one accelerometer per board, and C\"nil\" removes one", () => {

@@ -189,11 +189,19 @@ function newMotionSystem(): Om {
 	};
 }
 
-/** The heaters that are beds, wherever this firmware line records them. */
+/**
+ * The heaters that are beds, wherever this firmware line records them.
+ *
+ * 3.6.3 hands back `heat.bedHeaters` ITSELF — one entry per bed slot, -1 for
+ * an empty one, nothing filtered and nothing defaulted — because that is the
+ * array the handlers read directly before the mock had a second firmware line,
+ * and 3.6.3 mode behaves as it did then: M190 addresses slot 0 whether or not
+ * a heater is in it. 3.7.1 has no slots to keep, only the heaters in use.
+ */
 export function bedHeaterNumbers(om: Om, firmware: FirmwareVersion): number[] {
 	switch (firmware) {
 		case "3.6.3":
-			return ((om.heat?.bedHeaters ?? []) as number[]).filter(h => h >= 0);
+			return om.heat.bedHeaters as number[];
 		case "3.7.1":
 			return ((om.heat?.bedHeaterMapping ?? []) as number[][]).flat();
 		default:
@@ -271,8 +279,11 @@ type Hidden = { readonly path: readonly Step[]; readonly unless: "v" | "o" | "ne
  * source at tag 3.7.1 unless stated:
  *  - `boards[0].maxHeaters` — removed in 3.7.1 (changelog); the DSF model
  *    still has the key, which is why it is hidden here and not deleted
- *  - `boards[0]` verbose fields — src/Platform/Platform.cpp:220-253; the
- *    changelog adds that expansion boards still report them without `v`
+ *  - `boards[0]` verbose fields — every entry flagged
+ *    ObjectModelEntryFlags::verbose in the boards[0] table,
+ *    src/Platform/Platform.cpp:220-253 (the changelog lists six and omits
+ *    `maxMotors` and `supportsDirectDisplay`); the changelog adds that
+ *    expansion boards still report them without `v`
  *  - `heat.bedHeaters` / `chamberHeaters` — src/Heating/Heat.cpp:141,143
  *  - `move.extruders[].pressureAdvance` — src/Movement/Move.cpp:307
  */
@@ -282,6 +293,8 @@ const HIDDEN_371: readonly Hidden[] = [
 	{ path: ["boards", 0, "firmwareFileName"], unless: "v" },
 	{ path: ["boards", 0, "iapFileNameSBC"], unless: "v" },
 	{ path: ["boards", 0, "iapFileNameSD"], unless: "v" },
+	{ path: ["boards", 0, "maxMotors"], unless: "v" },
+	{ path: ["boards", 0, "supportsDirectDisplay"], unless: "v" },
 	{ path: ["boards", 0, "uniqueId"], unless: "v" },
 	{ path: ["boards", 0, "wifiFirmwareFileName"], unless: "v" },
 	{ path: ["heat", "bedHeaters"], unless: "o" },
@@ -316,7 +329,11 @@ const KINEMATICS_NAME_371: Readonly<Record<string, string>> = {
  *          chunking it, so a rule written against `boards[0]` means board 0 in
  *          every chunk. The rules are data (`HIDDEN_371`), matched against the
  *          absolute path, so the same field is treated the same whether it is
- *          reached through `boards`, the whole model, or its own key. 3.6.3
+ *          reached through `boards`, the whole model, or its own key — and
+ *          this function turns every all-digit step of the path it is handed
+ *          into the number the rules are written in (`indexSteps`), so a key
+ *          that walks into an array by a step (`boards.0`) is the same path as
+ *          the one the walk over `boards` builds. 3.6.3
  *          returns the value itself, untouched: that mode shows what it always
  *          showed. The `f` (live) projection is built separately in
  *          model-query.ts and contains none of the fields ruled on here
@@ -329,15 +346,27 @@ const KINEMATICS_NAME_371: Readonly<Record<string, string>> = {
  *       the HTTP layer requires in order to answer `rr_model`. It lands with
  *       the typed-model work the other mock-duet rows name.
  */
-export function rrView(firmware: FirmwareVersion, path: readonly string[], value: unknown, flags: ViewFlags): unknown {
+export function rrView(firmware: FirmwareVersion, path: readonly (string | number)[], value: unknown, flags: ViewFlags): unknown {
 	switch (firmware) {
 		case "3.6.3":
 			return value;
-		case "3.7.1":
-			return isHidden(path, flags) ? null : view371(path, value, flags);
+		case "3.7.1": {
+			const steps = indexSteps(path);
+			return isHidden(steps, flags) ? null : view371(steps, value, flags);
+		}
 		default:
 			return unknownFirmware(firmware);
 	}
+}
+
+/**
+ * A key split on dots carries an array index as text (`"boards.0"` gives
+ * `"0"`); the rules, and the paths `view371` builds as it walks, carry it as a
+ * number. One spelling from here on. No object in the model has an all-digit
+ * key, so nothing else is caught by this.
+ */
+function indexSteps(path: readonly (string | number)[]): Step[] {
+	return path.map(step => (typeof step === "string" && /^\d+$/.test(step) ? Number(step) : step));
 }
 
 function matches(rule: readonly Step[], path: readonly Step[]): boolean {

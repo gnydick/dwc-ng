@@ -662,6 +662,9 @@ function accelerometerNumber(p: Params, code: "M955" | "M956"): number | string 
  * M955 as RRF 3.7.1 implements it: P is the accelerometer number, C the port
  * (with the board's CAN address in front unless it is the mainboard), and I, S
  * and R are applied only when C is present — without C the command reports.
+ * A report from a REMOTE accelerometer still updates the sensors key: the main
+ * board asks the tool board, stores the rate and resolution it answers with,
+ * and marks sensors updated whether or not they changed.
  * Reply texts are the firmware's. Which boards really carry a sensor is not
  * modelled: like the 3.6.3 handler, any board that exists answers.
  */
@@ -679,9 +682,11 @@ function m955Number(machine: Machine, p: Params): string {
 			`type LIS3DH with orientation ${slot.entry.orientation} ` +
 			`samples at ${slot.rate()}Hz with ${slot.resolution()}-bit resolution`;
 		// A tool board words its own report; the mainboard adds the SPI clock.
-		return slot.board === mainAddress(om)
-			? `Accelerometer ${number} is on board ${slot.board} ${settings}, SPI frequency 2000000`
-			: `Accelerometer ${number} on board ${slot.board} ${settings}`;
+		if (slot.board === mainAddress(om)) {
+			return `Accelerometer ${number} is on board ${slot.board} ${settings}, SPI frequency 2000000`;
+		}
+		machine.bump("sensors");
+		return `Accelerometer ${number} on board ${slot.board} ${settings}`;
 	}
 
 	// C replaces whatever this number was, before anything else is checked.

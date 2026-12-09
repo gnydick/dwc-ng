@@ -141,7 +141,8 @@ or `--firmware 3.7.1`. One flag changes three things together
 - **what `rr_model` shows** — 3.7.1 firmware reports `heat.bedHeaters`,
   `heat.chamberHeaters` and `move.extruders[].pressureAdvance` only with the
   `o` flag, `boards[0].firmwareDate / firmwareFileName / iapFileNameSBC /
-  iapFileNameSD / uniqueId / wifiFirmwareFileName` only with `v`, never
+  iapFileNameSD / maxMotors / supportsDirectDisplay / uniqueId /
+  wifiFirmwareFileName` only with `v`, never
   `boards[0].maxHeaters`, and the 3.7 kinematics names (`linearDelta`, ...).
   The DSF surface (`--dsf`) serves the stored model unfiltered, as DSF does;
 - **the M955 / M956 form** — 3.7.1 takes `P<accelerometer number 0-9>` and

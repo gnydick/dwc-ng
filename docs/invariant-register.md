@@ -1029,7 +1029,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 is a `CaptureFile` type whose sole constructor takes the synth's output, with `VirtualSD.write` refusing plain bytes under that directory. That needs the SD store to know about capture paths, which is a bigger change to a shared type than this earns today.
 
-`packages/mock-duet/src/accelerometer.ts:860`
+`packages/mock-duet/src/accelerometer.ts:865`
 
 ### `mock-duet/captures-are-reproducible` — rung 6
 
@@ -1101,7 +1101,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 needs a typed model (see user-position-is-machine-plus- tool-offset in axisPosition.ts, which has the same shape and the same limit): `Om` is `Record<string, any>`, so nothing at compile time stops a handler replacing `move.motionSystems` with unbound objects.
 
-`packages/mock-duet/src/firmware.ts:211`
+`packages/mock-duet/src/firmware.ts:219`
 
 ### `mock-duet/nothing-is-killed-without-being-identified-first` — rung 7
 
@@ -1133,13 +1133,13 @@ in the diff that drops it.
 
 ### `mock-duet/rr-view-follows-firmware` — rung 6
 
-**Mechanism.** choke-point — `buildModelResponse` (model-query.ts) is the only producer of an `rr_model` result, and it passes every keyed and whole-model result through this function BEFORE depth-limiting or chunking it, so a rule written against `boards[0]` means board 0 in every chunk. The rules are data (`HIDDEN_371`), matched against the absolute path, so the same field is treated the same whether it is reached through `boards`, the whole model, or its own key. 3.6.3 returns the value itself, untouched: that mode shows what it always showed. The `f` (live) projection is built separately in model-query.ts and contains none of the fields ruled on here
+**Mechanism.** choke-point — `buildModelResponse` (model-query.ts) is the only producer of an `rr_model` result, and it passes every keyed and whole-model result through this function BEFORE depth-limiting or chunking it, so a rule written against `boards[0]` means board 0 in every chunk. The rules are data (`HIDDEN_371`), matched against the absolute path, so the same field is treated the same whether it is reached through `boards`, the whole model, or its own key — and this function turns every all-digit step of the path it is handed into the number the rules are written in (`indexSteps`), so a key that walks into an array by a step (`boards.0`) is the same path as the one the walk over `boards` builds. 3.6.3 returns the value itself, untouched: that mode shows what it always showed. The `f` (live) projection is built separately in model-query.ts and contains none of the fields ruled on here
 
 **Why.** the stored model is DSF-shaped and DSF keeps fields the 3.7 firmware dropped or hid. A standalone client served the stored model verbatim would see `boards[0].maxHeaters` and an unflagged `heat.bedHeaters`, and a UI that still read them would pass UAT on the mock and lose its bed heater on the real board
 
 **Debt — promotion.** promotion to 7 is a `RrResult` type only this function mints, which the HTTP layer requires in order to answer `rr_model`. It lands with the typed-model work the other mock-duet rows name.
 
-`packages/mock-duet/src/firmware.ts:312`
+`packages/mock-duet/src/firmware.ts:325`
 
 ### `mock-duet/shaping-has-one-home` — rung 6
 
@@ -1149,7 +1149,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 needs the object model to be typed rather than `Record<string, any>`, which snapshot.ts holds open on purpose so the mock can replay captured responses verbatim.
 
-`packages/mock-duet/src/accelerometer.ts:953`
+`packages/mock-duet/src/accelerometer.ts:958`
 
 ### `mock-duet/sole-frame-parser` — rung 7
 
