@@ -28,7 +28,8 @@ import { hz, seconds } from "../src/shaping/engine/units.ts";
 import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
 import type { Shaping } from "../src/om/types.ts";
 import type { ShapingConfig } from "../src/config/types.ts";
-import { accelAddr } from "../src/control/commands.ts";
+import { accelLabel } from "../src/shaping/accelPresence.ts";
+
 import { config, EI2_PRIOR, fakeBoard, modelWith, TOOLBOARD, testClock } from "./helpers/shapingMachine.ts";
 
 /* ------------------------------------------------------------ the state union */
@@ -130,7 +131,7 @@ test("both runs are named in the operator's words", () => {
 
 /* --------------------------------------------------------------- the runner */
 
-const ADDR = accelAddr(20, 0);
+const ADDR = TOOLBOARD;
 
 /** The two M593s a leg on a shaped machine sends, spelled once. `EI2_PRIOR` is
  *  the fixture machine's own shaper, so `EI2_LINE` is what putting it back
@@ -480,8 +481,8 @@ test("fitting reports progress and keeps a capture the fitter declined", async (
 });
 
 test("the address the run captures at is the one it was given", () => {
-	// Not a spelling this module invents: `accelAddr` is the sole minting site,
-	// so a capture cannot be aimed at a board nobody chose.
-	assert.equal(String(TOOLBOARD), "20.0");
-	assert.equal(String(ADDR), "20.0");
+	// Not a spelling this module invents: `resolveAccel` is the sole producer of
+	// an address, so a capture cannot be aimed at a board nobody chose.
+	assert.equal(accelLabel(TOOLBOARD), "20.0");
+	assert.equal(accelLabel(ADDR), "20.0");
 });

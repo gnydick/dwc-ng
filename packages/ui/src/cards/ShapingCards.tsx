@@ -721,10 +721,17 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 	 * server this project exists to be gentle with, and the answer does not move
 	 * unless somebody sets it. `accelReportFor` returning null is what makes
 	 * this once-per-tool rather than once-per-poll.
+	 *
+	 * `accelFor` is read HERE, in the effect, and not only inside `readAccel`:
+	 * the address depends on the board's firmware (and, on 3.7, its accelerometer
+	 * list), which are not there before the first sync. Reading it in the tracking
+	 * scope is what re-runs this once they arrive, so a tool looked at before
+	 * the model loaded is still asked about.
 	 */
 	createEffect(() => {
 		const n = svc.tool();
 		if (cfg().accelByTool[n] === undefined) return;
+		if (accel.accelFor(n) === null) return;
 		if (accel.accelReportFor(n) !== null) return;
 		void accel.readAccel(n);
 	});

@@ -11,11 +11,15 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cmd, accelAddr, parseAccelAddr } from "../src/control/commands.ts";
+import { cmd } from "../src/control/commands.ts";
 import { impulses, type ShaperSpec } from "../src/shaping/engine/shapers.ts";
 import { hz, seconds, mm } from "../src/shaping/engine/units.ts";
+import { resolveAccel } from "../src/shaping/accelPresence.ts";
+import { TOOLBOARD, board, modelWith, targetOn } from "./helpers/shapingMachine.ts";
 
-const TOOLBOARD = accelAddr(20, 0);
+// TOOLBOARD is device 0 on CAN board 20 of a 3.6.3 machine, so every string
+// asserted in this file is the 3.6 form. The 3.7.1 forms of the same builders
+// are in test/accel-resolve.test.ts.
 
 const CUSTOM: ShaperSpec = {
 	type: "custom",
@@ -102,44 +106,37 @@ test("the mainboard's own accelerometer is the bare P0 form, as dwc emits it", (
 	// reference/dwc RecordMotionProfileDialog.vue:273-277 maps canAddress 0 to
 	// "0" and everything else to `${canAddress}.0`; the wiki says "Use P0 for an
 	// accelerometer connected locally". dwc + the board win over the bb.nn form.
-	assert.equal(cmd.accelConfig(accelAddr(0, 0)), "M955 P0");
-	assert.equal(cmd.accelConfig(accelAddr(0, 1)), "M955 P0.1");
-	assert.equal(cmd.accelConfig(accelAddr(121, 0)), "M955 P121.0");
+	const main = modelWith({ boards: [board(0, true)] });
+	assert.equal(cmd.accelConfig(targetOn(main, "0.0")), "M955 P0");
+	assert.equal(cmd.accelConfig(targetOn(main, "0.1")), "M955 P0.1");
+	assert.equal(cmd.accelConfig(targetOn(modelWith({ boards: [board(0, false), board(121, true)] }), "121.0")), "M955 P121.0");
 });
 
 /**
  * The config overlay stores an accelerometer as a plain string, so something
- * has to turn it back into an address the builders accept. That parse is the
- * only other way to obtain the brand, which makes its red cases worth as much
- * as accelAddr's own: a config a person hand-edited on the SD card must not be
- * able to aim a capture at a board nobody chose.
+ * has to turn it back into an address the builders accept. `resolveAccel` is
+ * the only way to obtain one, which makes its red cases worth having: a config
+ * a person hand-edited on the SD card must not be able to aim a capture at a
+ * board nobody chose.
  */
-test("parseAccelAddr round-trips a stored address through the sole constructor", () => {
-	assert.equal(parseAccelAddr("20.0"), accelAddr(20, 0));
-	assert.equal(parseAccelAddr("20.1"), accelAddr(20, 1));
-	// The mainboard's bare spelling comes out of accelAddr, not out of the input.
-	assert.equal(parseAccelAddr("0.0"), "0");
-	assert.equal(parseAccelAddr("0.1"), "0.1");
-});
-
-test("parseAccelAddr refuses anything that is not board.device", () => {
-	for (const bad of ["", "20", "20.", ".0", "20.0.1", "a.0", "20.b", " 20.0", "20.0 ", "-1.0", "20.-1", "1e2.0"]) {
-		assert.equal(parseAccelAddr(bad), null, `parseAccelAddr(${JSON.stringify(bad)}) should be null`);
-	}
+test("a stored address is re-derived from its numbers, not blessed as text", () => {
+	const model = modelWith();
+	assert.equal(cmd.accelConfig(targetOn(model, "20.0")), "M955 P20.0");
+	assert.equal(cmd.accelConfig(targetOn(model, "20.1")), "M955 P20.1");
 	// Padding is not a different address: the digits are parsed as numbers and
 	// the address is re-derived from them, so this is the same toolboard.
-	assert.equal(parseAccelAddr("020.0000"), accelAddr(20, 0));
+	assert.equal(cmd.accelConfig(targetOn(model, "020.0000")), "M955 P20.0");
 });
 
-test("parseAccelAddr refuses an address outside the CAN range rather than throwing", () => {
-	// accelAddr throws for these; the parse boundary's whole job is to have a
-	// null answer instead, because its input is untrusted config.
-	assert.equal(parseAccelAddr("127.0"), null);
-	assert.equal(parseAccelAddr("999.0"), null);
+test("anything that is not board.device resolves to nothing", () => {
+	for (const bad of ["", "20", "20.", ".0", "20.0.1", "a.0", "20.b", " 20.0", "20.0 ", "-1.0", "20.-1", "1e2.0"]) {
+		assert.deepEqual(resolveAccel(modelWith(), bad), { ok: false, why: { kind: "malformed", stored: bad } }, JSON.stringify(bad));
+	}
 });
 
-test("accelAddr refuses a nonsense address", () => {
-	assert.throws(() => accelAddr(1.5, 0), /board/i);
-	assert.throws(() => accelAddr(-1, 0), /board/i);
-	assert.throws(() => accelAddr(20, -1), /device/i);
+test("an address outside the CAN range resolves to nothing rather than throwing", () => {
+	// The resolver's whole job at this boundary is to have an answer that is not
+	// an address, because its input is untrusted config.
+	assert.deepEqual(resolveAccel(modelWith(), "127.0"), { ok: false, why: { kind: "malformed", stored: "127.0" } });
+	assert.deepEqual(resolveAccel(modelWith(), "999.0"), { ok: false, why: { kind: "malformed", stored: "999.0" } });
 });

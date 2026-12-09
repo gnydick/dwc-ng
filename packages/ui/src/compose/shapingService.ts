@@ -50,7 +50,8 @@ import { candidateFor, shortlist } from "../shaping/engine/rank.ts";
 import { type Selection, selectionOf, specKey, type SpecKey } from "../shaping/selection.ts";
 import { useEngine } from "../shaping/useEngine.ts";
 import { ACCEL_DIR, type BoardListingState, boardRef, byNewest, captureLiveness, captureNameParts, type CaptureRef, createCaptureLoader, type ImportedCapture, importedCount, importRef, isCaptureFile, type Liveness, MAX_BATCH, MAX_SWEEP, speedFamilies, type SweepFamily } from "../shaping/captures.ts";
-import { accelAddrFor } from "./accelService.ts";
+import type { AccelResolution } from "../shaping/accelPresence.ts";
+import { accelResolutionFor } from "./accelService.ts";
 import { disarmAll } from "../control/armed.ts";
 import { type FileListEntry, FileNotFoundError } from "@dwc-ng/connector";
 import { aggregate, type Axis, type Fingerprint, type Mode, type NoFit } from "../shaping/engine/fit.ts";
@@ -813,15 +814,15 @@ export function shapingService(base: ServiceBaseCtx) {
 	const [problem, setProblem] = createSignal("");
 
 	/**
-	 * The selected tool's accelerometer, as the M955/M956 builders address one,
-	 * or null when config names none for it.
+	 * What the selected tool's accelerometer setting resolves to on this
+	 * machine: an address as its firmware's M955/M956 take one, or why not.
 	 *
-	 * The SAME derivation the accel service uses (shaping/accelService.ts), not
-	 * a second `parseAccelAddr` call: one address, two readers. Internal — a
+	 * The SAME derivation the accel service uses (compose/accelService.ts), not
+	 * a second `resolveAccel` call: one resolution, two readers. Internal — a
 	 * card that wants the address asks `ctx.service("accel")` for it, so there
 	 * is one answer on the screen rather than one per service.
 	 */
-	const accelFor = (n: number): ReturnType<typeof accelAddrFor> => accelAddrFor(base, n);
+	const accelResolution = (n: number): AccelResolution => accelResolutionFor(base, n);
 
 	/**
 	 * May the machine move for this tool right now, and if not, why?
@@ -834,13 +835,19 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *
 	 * The one refusal this constructs itself is `no-accelerometer` with an EMPTY
 	 * address, which is not a machine verdict but a missing setting: with no
-	 * `accelByTool` entry there is no address to ask the board about. The copy
-	 * table (shaping/copy.ts) answers that case in its own words.
+	 * usable `accelByTool` entry there is no address to ask the board about. The
+	 * copy table (shaping/copy.ts) answers that case in its own words.
+	 *
+	 * Every other unresolved case — a setting that names a board with no sensor,
+	 * a board that has not said which firmware it runs — goes to `read` with the
+	 * rest, so it is reported in the same order as the machine's own refusals.
 	 */
 	const gate = createMemo((): Refusal | null => {
-		const addr = accelFor(tool());
-		if (addr === null) return { kind: "no-accelerometer", addr: "" };
-		const read = Preconditions.read(base.om.om, base.config.config.shaping, addr, Date.now());
+		const sensor = accelResolution(tool());
+		if (!sensor.ok && (sensor.why.kind === "unmapped" || sensor.why.kind === "malformed")) {
+			return { kind: "no-accelerometer", addr: "" };
+		}
+		const read = Preconditions.read(base.om.om, base.config.config.shaping, sensor, Date.now());
 		return read.ok ? null : read.refusal;
 	});
 

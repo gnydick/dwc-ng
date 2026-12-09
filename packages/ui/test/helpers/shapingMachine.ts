@@ -7,13 +7,11 @@
 import { Preconditions, runPriorOf, type RunPrior } from "../../src/shaping/preconditions.ts";
 import { sampleRateFrom, type ProcEvent, type Procedure, type RingPlan, type RunConnector, type SampleRate } from "../../src/shaping/procedure.ts";
 import type { FileListEntry, GcodeCommand, SendCodeOptions } from "@dwc-ng/connector";
-import { accelAddr } from "../../src/control/commands.ts";
+import { resolveAccel, type AccelTarget } from "../../src/shaping/accelPresence.ts";
 import { emptyModel, type Axis, type Board, type ObjectModel, type Shaping, type Tool } from "../../src/om/types.ts";
 import type { Envelope, ShapingConfig } from "../../src/config/types.ts";
 import { mm, mmPerS } from "../../src/shaping/engine/units.ts";
 
-export const TOOLBOARD = accelAddr(20, 0);
-export const MAINBOARD = accelAddr(0, 0);
 export const NOW = 1_000_000;
 
 /** What `M955 P20.0` answers with, in RRF's own shape. */
@@ -60,7 +58,15 @@ export function board(canAddress: number, accelerometer: boolean, runs: number |
 	};
 }
 
+/** The two firmware lines this project is pinned to, as `boards[0].firmwareVersion`
+ *  reports them. */
+export type FixtureFirmware = "3.6.3" | "3.7.1";
+
 export type ModelOverrides = {
+	/** Which firmware the fixture machine reports. 3.6.3 unless a test is about
+	 *  3.7.1, where accelerometers live in `sensors.accelerometers[]` instead of
+	 *  on their boards. `null` is a board that reports no version at all. */
+	firmware?: FixtureFirmware | null;
 	status?: string;
 	axes?: Axis[];
 	boards?: (Board | null)[];
@@ -84,7 +90,29 @@ export function modelWith(over: ModelOverrides = {}): ObjectModel {
 	const m = emptyModel();
 	m.state.status = over.status ?? "idle";
 	m.move.axes = over.axes ?? [axis("X", true, 100), axis("Y", true, 100), axis("Z", true, 5)];
-	m.boards = over.boards ?? [board(0, false), board(20, true)];
+	m.boards = (over.boards ?? [board(0, false), board(20, true)]).map((b) => (b === null ? null : { ...b }));
+	const firmware = over.firmware === undefined ? "3.6.3" : over.firmware;
+	const main = m.boards[0];
+	if (main && firmware !== null) main.firmwareVersion = firmware;
+	if (firmware === "3.7.1") {
+		// The 3.7 shape, as measured on a real 3.7.1 machine (2026-12-08):
+		// `boards[].accelerometer` is gone and each sensor is an entry of
+		// `sensors.accelerometers[]`, indexed by its M955/M956 P number, naming
+		// its board in `port`. Numbered here in board order, like that machine.
+		const accelerometers: unknown[] = [];
+		for (const b of m.boards) {
+			if (b === null || !b.accelerometer) continue;
+			const address = b.canAddress ?? 0;
+			accelerometers.push({
+				...b.accelerometer,
+				port: address === (main?.canAddress ?? 0) ? "spi.cs1+spi.cs0" : `${address}.i2c.lis`,
+				resolution: 10,
+				samplingRate: 1344,
+			});
+		}
+		for (const b of m.boards) if (b !== null) delete (b as { accelerometer?: unknown }).accelerometer;
+		(m.sensors as unknown as Record<string, unknown>).accelerometers = accelerometers;
+	}
 	m.tools = Array.from({ length: over.tools ?? 4 }, (_, n) => toolNamed(n));
 	m.state.currentTool = over.currentTool ?? 0;
 	const move = m.move as unknown as Record<string, unknown>;
@@ -97,9 +125,29 @@ export function config(envelope: Envelope | null = BOX): ShapingConfig {
 	return { envelope, defaults: { distMm: 60, speedMmS: 200, repeats: 3 }, accelByTool: {} };
 }
 
-/** A Preconditions or an explosion — callers of this are not measuring `read`. */
-export function freshPre(over: ModelOverrides = {}, cfg = config(), addr = TOOLBOARD): Preconditions {
-	const r = Preconditions.read(modelWith(over), cfg, addr, NOW);
+/**
+ * The accelerometer a stored `accelByTool` entry resolves to on this machine,
+ * or an explosion. Through `resolveAccel` like every real one — it is the only
+ * producer of an `AccelTarget`, so a fixture cannot address a sensor the
+ * fixture machine does not report.
+ */
+export function targetOn(model: ObjectModel, stored = "20.0"): AccelTarget {
+	const r = resolveAccel(model, stored);
+	if (!r.ok) throw new Error(`fixture: ${stored} did not resolve: ${JSON.stringify(r.why)}`);
+	return r.accel;
+}
+
+/** Device 0 on CAN board 20 of the default (3.6.3) fixture machine. */
+export const TOOLBOARD = targetOn(modelWith());
+/** The mainboard's own accelerometer, on a 3.6.3 machine that has one. */
+export const MAINBOARD = targetOn(modelWith({ boards: [board(0, true)] }), "0.0");
+
+/** A Preconditions or an explosion — callers of this are not measuring `read`.
+ *  With no address given it is the fixture machine's own board-20 sensor, as
+ *  that machine's firmware addresses it. */
+export function freshPre(over: ModelOverrides = {}, cfg = config(), addr?: AccelTarget): Preconditions {
+	const model = modelWith(over);
+	const r = Preconditions.read(model, cfg, addr ?? targetOn(model), NOW);
 	if (!r.ok) throw new Error(`fixture refused: ${JSON.stringify(r.refusal)}`);
 	return r.pre;
 }
@@ -334,6 +382,11 @@ export function fakeBoard(model: ObjectModel, opts: FakeOptions = {}): Fake {
 		const b = model.boards.find((e) => e !== null && e.canAddress === 20);
 		const accel = b?.accelerometer;
 		if (accel) (accel as { runs: number }).runs += 1;
+		// The 3.7 home of the same counter: the entry whose port is on board 20.
+		const listed: unknown = (model.sensors as unknown as Record<string, unknown>).accelerometers;
+		for (const e of Array.isArray(listed) ? (listed as Array<{ port?: unknown; runs?: number } | null>) : []) {
+			if (e !== null && typeof e.port === "string" && e.port.startsWith("20.") && typeof e.runs === "number") e.runs += 1;
+		}
 	};
 	/** The firmware's own copy, which M593 changes at once. Starts agreeing with
 	 *  the mirror: a machine nobody has sent anything to is not out of date. */

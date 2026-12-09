@@ -14,14 +14,13 @@
  * anywhere under `src/shaping/`, which the motion-fence test pins.
  */
 
-import type { AccelAddr } from "../control/commands.ts";
 import type { Envelope, ShapingConfig } from "../config/types.ts";
 import type { ObjectModel, Shaping } from "../om/types.ts";
 // The one definition lives in its own module so the EAGER Settings card can
 // reach it without dragging this file onto the critical path (#126). Re-
 // exported here because `read` below is its main caller and the run loop
 // reads it as part of this module's surface.
-import { accelerometerOf } from "./accelPresence.ts";
+import { type AccelResolution, type AccelTarget, type AccelUnresolved, accelLabel, accelerometerOf } from "./accelPresence.ts";
 import { mm, mmPerS2, type Mm, type MmPerS2 } from "./engine/units.ts";
 
 /**
@@ -36,6 +35,14 @@ export type Refusal =
 	| { readonly kind: "not-idle"; readonly status: string }
 	| { readonly kind: "not-homed"; readonly axes: string }
 	| { readonly kind: "no-accelerometer"; readonly addr: string }
+	/** The main board has not reported a firmware version this build can read,
+	 *  so there is no telling which M955/M956 form it accepts (#242).
+	 *  `reported` is what it did say, "" when it said nothing. */
+	| { readonly kind: "firmware-unknown"; readonly reported: string }
+	/** RRF 3.7 only: the tool's setting names a device other than 0, and that
+	 *  firmware has one accelerometer per board (#242). `stored` is the
+	 *  setting; `board` is the board it names, addressed as `<board>.0`. */
+	| { readonly kind: "one-per-board"; readonly stored: string; readonly board: number }
 	| { readonly kind: "no-envelope" }
 	/** The carriage is PARKED outside the box. `point` is where the head IS —
 	 *  read from the object model, not planned — and the remedy is to move the
@@ -114,7 +121,7 @@ export class Preconditions {
 	readonly #readAt: number;
 
 	readonly position: Point;
-	readonly accel: AccelAddr;
+	readonly accel: AccelTarget;
 	/**
 	 * `move.travelAcceleration` as the board reported it, or null when it did
 	 * not. Null rather than a fallback: a shaping run reasons about how much of
@@ -152,7 +159,7 @@ export class Preconditions {
 	private constructor(
 		readAt: number,
 		position: Point,
-		accel: AccelAddr,
+		accel: AccelTarget,
 		travelAccel: MmPerS2 | null,
 		priorShaping: Shaping,
 		envelope: Envelope,
@@ -178,8 +185,15 @@ export class Preconditions {
 	/**
 	 * The sole producer. Order of refusals is the order an operator can act on
 	 * them: stop the machine, home it, wire the sensor, draw the box.
+	 *
+	 * `sensor` is an address already in hand (a run re-reading mid-flight) or
+	 * the resolution of a tool's setting (the screen's gate, which may not
+	 * have one). Taking the unresolved case HERE, rather than leaving each
+	 * caller to turn it into a refusal first, keeps the order above true for
+	 * it too: a machine that is busy says so before it says anything about a
+	 * sensor.
 	 */
-	static read(om: ObjectModel, cfg: ShapingConfig, accel: AccelAddr, now: number): ReadResult {
+	static read(om: ObjectModel, cfg: ShapingConfig, sensor: AccelTarget | AccelResolution, now: number): ReadResult {
 		const status = om.state.status;
 		if (status !== "idle") return { ok: false, refusal: { kind: "not-idle", status } };
 
@@ -200,8 +214,18 @@ export class Preconditions {
 			return { ok: false, refusal: { kind: "not-homed", axes } };
 		}
 
+		// An address, or a resolution that has one. The sensor's presence is read
+		// from THIS model just below, for both: a resolution's own `present` is
+		// about the model it was made from, which a run may have held for minutes.
+		let accel: AccelTarget;
+		if ("ok" in sensor) {
+			if (!sensor.ok) return { ok: false, refusal: unresolvedRefusal(sensor.why) };
+			accel = sensor.accel;
+		} else {
+			accel = sensor;
+		}
 		if (accelerometerOf(om, accel) === null) {
-			return { ok: false, refusal: { kind: "no-accelerometer", addr: String(accel) } };
+			return { ok: false, refusal: { kind: "no-accelerometer", addr: accelLabel(accel) } };
 		}
 
 		const envelope = cfg.envelope;
@@ -229,6 +253,33 @@ export class Preconditions {
 				now, { x, y }, accel, travelAcceleration(om), om.move.shaping, envelope, mountedTool, toolNumbersOf(om),
 			),
 		};
+	}
+}
+
+/**
+ * The refusal for a tool whose accelerometer setting did not resolve.
+ *
+ * `unmapped` is `no-accelerometer` with an EMPTY address: not a machine verdict
+ * but a missing setting, which the copy table (shaping/copy.ts) answers in its
+ * own words. A setting that is there but names no sensor carries the stored
+ * text, because that is what the operator typed and can go and correct.
+ */
+function unresolvedRefusal(why: AccelUnresolved): Refusal {
+	switch (why.kind) {
+		case "unmapped":
+			return { kind: "no-accelerometer", addr: "" };
+		case "malformed":
+			return { kind: "no-accelerometer", addr: why.stored };
+		case "no-sensor":
+			return { kind: "no-accelerometer", addr: why.addr };
+		case "firmware-unknown":
+			return { kind: "firmware-unknown", reported: why.reported };
+		case "one-per-board":
+			return { kind: "one-per-board", stored: why.stored, board: why.board };
+		default: {
+			const unhandled: never = why;
+			throw new Error(`unhandled accelerometer resolution: ${JSON.stringify(unhandled)}`);
+		}
 	}
 }
 

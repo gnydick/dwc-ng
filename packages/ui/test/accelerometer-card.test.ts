@@ -143,9 +143,13 @@ test("the new body reports the shared verdicts rather than sentences of its own"
 	assert.match(accel, /accelStatusText\(judgeAccel\(/);
 	// The board's own words for what it selected, not an echo of the fields.
 	assert.match(accel, /reportText\(accelReport\(/);
-	// And it never re-tests an address itself: parseAccelAddr is the sole
-	// minting site and isAccelAddr is the gate's own predicate.
+	// And it never re-tests an address itself: resolveAccel is the sole producer
+	// of one and isAccelAddr is the gate's own predicate. The card reaches the
+	// resolver through the accel service, never directly — one resolution on
+	// the screen, whichever firmware answered.
 	assert.doesNotMatch(accel, /isAccelAddr/);
+	assert.doesNotMatch(accel, /resolveAccel\(/);
+	assert.match(accel, /accel\.accelResolution\(/);
 });
 
 test("the new body reaches the accel service, not the Lab's", () => {

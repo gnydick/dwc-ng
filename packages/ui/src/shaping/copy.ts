@@ -80,6 +80,17 @@ export function refusalText(r: Refusal): string {
 			return r.addr === ""
 				? "no accelerometer chosen for this tool — pick one in Settings › Input shaping"
 				: `no accelerometer at ${r.addr} — check Settings › Input shaping`;
+		case "firmware-unknown":
+			// Which M955/M956 form to send depends on the firmware, and the board's
+			// own report is the only evidence of it — so without one nothing is
+			// addressed at all, and the sentence says what was (not) seen.
+			return r.reported === ""
+				? "the board has not reported its firmware version yet"
+				: `firmware version "${r.reported}" is not one this build can read`;
+		case "one-per-board":
+			// 3.7 only. The setting's device half cannot be anything but 0 there,
+			// so the sentence gives the one address that board has.
+			return `RRF 3.7 has one accelerometer per board — set ${String(r.board)}.0, not ${r.stored}, in Settings › Input shaping`;
 		case "no-envelope":
 			return "set the motion envelope in Settings › Input shaping";
 		case "head-outside-envelope":

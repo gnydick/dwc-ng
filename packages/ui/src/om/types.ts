@@ -379,6 +379,17 @@ export interface Sensors {
 	endstops: (Endstop | null)[];
 	filamentMonitors: (FilamentMonitor | null)[];
 	probes: (Probe | null)[];
+	/**
+	 * RRF 3.7 and later ONLY: the accelerometers, indexed by their M955/M956 P
+	 * number, null where a number is unused. Absent on 3.6, where each sensor
+	 * is `boards[n].accelerometer` instead.
+	 *
+	 * `unknown`, deliberately. The key is outside the vendored 3.6 shape and
+	 * its entries reach a G-code line, so the one module that reads it
+	 * (shaping/accelPresence.ts) parses every field it uses rather than taking
+	 * a declared shape on trust.
+	 */
+	accelerometers?: unknown;
 }
 
 export interface KnownModel {

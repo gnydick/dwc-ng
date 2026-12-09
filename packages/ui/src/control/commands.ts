@@ -11,6 +11,7 @@
 
 import { EMERGENCY_STOP } from "@dwc-ng/connector";
 import type { GcodeCommand } from "@dwc-ng/connector";
+import { type AccelTarget, accelParamText } from "../shaping/accelPresence.ts";
 import { impulses, type ShaperSpec } from "../shaping/engine/shapers.ts";
 import type { Mm } from "../shaping/engine/units.ts";
 
@@ -190,74 +191,16 @@ function g1To(target: ReadonlyArray<{ axis: "X" | "Y"; mm: Mm }>, feedMmPerMin: 
 }
 
 /**
- * An accelerometer, spelled the way M955/M956 address one: `20.0` for device 0
- * on the CAN board at address 20, and the bare `0` for the mainboard's own.
- * Only accelAddr() below can make one.
- */
-export type AccelAddr = string & { readonly __accel: true };
-
-/**
- * An accelerometer address as M955/M956 want it in their P parameter.
+ * M955/M956's P for a resolved accelerometer, in the form ITS firmware takes:
+ * `20.0` on 3.6, the logical number on 3.7.
  *
- * @invariant accelerometer-address-is-a-type
- * @rung 7  sole-constructor type — the brand is unforgeable outside accelAddr(),
- *          so M955 and M956 cannot be handed a tool number, a heater index or a
- *          hand-formatted string. The board.device spelling AND the mainboard's
- *          bare form are decided once, in the only place that can mint one, so a
- *          second caller cannot spell it differently
- * @why P is board.device, not a device number: on this toolchanger every
- *      accelerometer is on a CAN toolboard, so a bare index would silently
- *      address the mainboard instead — a capture from the wrong sensor looks
- *      like a real capture and would be fitted, ranked and applied. The
- *      mainboard exception follows reference/dwc
- *      (plugins/InputShaping/RecordMotionProfileDialog.vue:273-277), which maps
- *      canAddress 0 to "0" and everything else to `${canAddress}.0`; the wiki
- *      (reference/duet-gcode.md, M955 notes) likewise says "Use P0 for an
- *      accelerometer connected locally". DWC and the board win over a general
- *      reading of the bb.nn form
+ * The address type, its only producer and its spelling all live in
+ * shaping/accelPresence.ts (`resolveAccel`, `accelParamText`); there is no
+ * parse or mint arm here, so this module cannot make an address — it can only
+ * spell one it was handed. Sound as a `Param` because that spelling is digits
+ * and at most one dot.
  */
-export function accelAddr(boardAddress: number, device: number): AccelAddr {
-	if (!Number.isInteger(boardAddress) || boardAddress < 0 || boardAddress > 126) {
-		// 0 is the mainboard; 1..126 is the CAN address range (reference/duet-gcode.md M959).
-		throw new Error(`not a board address: ${String(boardAddress)}`);
-	}
-	if (!Number.isInteger(device) || device < 0) {
-		throw new Error(`not a device number: ${String(device)}`);
-	}
-	return (boardAddress === 0 && device === 0 ? "0" : `${boardAddress}.${device}`) as AccelAddr;
-}
-
-/**
- * The deserialization arm of the AccelAddr producer.
- *
- * The config overlay stores an accelerometer as the plain string `"20.0"` (it
- * has to: the brand cannot survive a JSON round-trip to the SD card), so
- * something must turn that back into an address the M955/M956 builders accept.
- * That something lives HERE, beside `accelAddr`, for the same reason
- * `reviveMode` lives inside fit.ts: the brand keeps exactly one module that can
- * mint it, and a parse arm in the card that needed it would be a second minting
- * site wearing a cast.
- *
- * Every legal address is produced by re-deriving it from the parsed numbers
- * rather than by blessing the input string, so the mainboard's bare `"0"`
- * spelling comes out of `accelAddr` here too — a config holding `"0.0"` yields
- * the same address the builders would have been given directly.
- */
-export function parseAccelAddr(raw: string): AccelAddr | null {
-	const m = /^(\d+)\.(\d+)$/.exec(raw);
-	if (m === null) return null;
-	try {
-		return accelAddr(Number(m[1]), Number(m[2]));
-	} catch {
-		// Out of the CAN address range. A refusal, not a throw: this is a parse
-		// of untrusted config, and its whole job is to have a null answer.
-		return null;
-	}
-}
-
-/** Interpolate a minted address. Sound because accelAddr is its only producer
- *  and it emits digits and one dot. */
-const accelParam = (addr: AccelAddr): Param => addr as string as Param;
+const accelParam = (accel: AccelTarget): Param => accelParamText(accel) as Param;
 
 /** Run a macro file (M98). The P filename is quoted through gcodeQuote. */
 const runMacro = (path: string): string => gc`M98 P${gcodeQuote(path)}`;
@@ -534,8 +477,13 @@ const rawCmd = {
 	 * asks; adding I/S/R would SET, and those settings persist on the board, so
 	 * this deliberately carries nothing else — reading the sampling rate must not
 	 * change it (reference/duet-gcode.md M955 notes).
+	 *
+	 * The same one-parameter line on both firmware lines; only what P holds
+	 * differs, and `accelParam` takes that from the address. On 3.7 a line
+	 * without C can ONLY report (reference/3.7/duet-gcode.md, M955 notes), so
+	 * there this is a report by the firmware's rule as well as by this one.
 	 */
-	accelConfig: (addr: AccelAddr): string => gc`M955 P${accelParam(addr)}`,
+	accelConfig: (accel: AccelTarget): string => gc`M955 P${accelParam(accel)}`,
 
 	/**
 	 * SET an accelerometer's sampling rate and resolution (M955 with S and R).
@@ -556,11 +504,34 @@ const rawCmd = {
 	 *
 	 * Nothing here predicts what the board will choose. `accelConfig` is how you
 	 * find out, and the caller is expected to ask.
+	 *
+	 * TWO FORMS, one per firmware line, chosen by the address and by nothing a
+	 * caller passes:
+	 *
+	 *  - 3.6: `M955 P20.0 S<hz> R<bits>`.
+	 *  - 3.7: `M955 P<n> C"<port>" I<orientation> S<hz> R<bits>`. From 3.7 "the
+	 *    I, S and R parameters are applied only when the C parameter is also
+	 *    present; M955 without the C parameter only reports"
+	 *    (reference/3.7/duet-gcode.md, M955 notes), so S and R on their own
+	 *    would be answered with a report and change nothing. C re-declares the
+	 *    sensor on its port, which is why I goes with it: the orientation
+	 *    already on the board (`sensors.accelerometers[n].orientation`, carried
+	 *    in the address) is re-sent so that changing the rate does not put the
+	 *    orientation back to its default.
 	 */
-	accelRate: (addr: AccelAddr, sampleRateHz: number, bits: number): string => {
+	accelRate: (accel: AccelTarget, sampleRateHz: number, bits: number): string => {
 		if (!Number.isFinite(sampleRateHz) || sampleRateHz <= 0) throw new Error(`not a sample rate: ${String(sampleRateHz)}`);
 		if (!Number.isInteger(bits) || bits <= 0) throw new Error(`not a resolution: ${String(bits)}`);
-		return gc`M955 P${accelParam(addr)} S${n(Math.round(sampleRateHz))} R${n(bits)}`;
+		switch (accel.fw) {
+			case "3.6":
+				return gc`M955 P${accelParam(accel)} S${n(Math.round(sampleRateHz))} R${n(bits)}`;
+			case "3.7":
+				return gc`M955 P${accelParam(accel)} C${gcodeQuote(accel.port)} I${n(accel.orientation)} S${n(Math.round(sampleRateHz))} R${n(bits)}`;
+			default: {
+				const unhandled: never = accel;
+				throw new Error(`unhandled accelerometer address: ${JSON.stringify(unhandled)}`);
+			}
+		}
 	},
 
 	/**
@@ -603,7 +574,7 @@ const rawCmd = {
 	 *      (RecordMotionProfileDialog.vue:555) and so never had the gap to close
 	 */
 	captureMove: (
-		addr: AccelAddr,
+		accel: AccelTarget,
 		samples: number,
 		trigger: 0 | 1 | 2,
 		file: string,
@@ -612,7 +583,7 @@ const rawCmd = {
 	): string => {
 		if (!Number.isInteger(samples) || samples <= 0) throw new Error(`not a sample count: ${String(samples)}`);
 		return lines(
-			gc`M956 P${accelParam(addr)} S${n(samples)} A${n(trigger)} F${gcodeQuote(file)}`,
+			gc`M956 P${accelParam(accel)} S${n(samples)} A${n(trigger)} F${gcodeQuote(file)}`,
 			g1To(target, feedMmPerMin),
 		);
 	},
