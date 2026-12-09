@@ -190,6 +190,9 @@ export type AccelStatus =
 	/** Mapped, but the board has not reported a firmware version this build can
 	 *  read, so whether a sensor is there cannot be looked up at all (#242). */
 	| { readonly kind: "firmware-unknown" }
+	/** Mapped to a device other than 0 on RRF 3.7, which has one accelerometer
+	 *  per board; `board` is the board named, addressed as `<board>.0`. */
+	| { readonly kind: "one-per-board"; readonly board: number }
 	/** No entry for this tool. */
 	| { readonly kind: "unmapped" }
 	/** Typed, not committed. */
@@ -228,16 +231,20 @@ export function judgeAccel(
 			: { kind: "pending" };
 	}
 	if (stored === undefined) return { kind: "unmapped" };
-	if (sensor.ok) return { kind: "ok", addr: stored };
+	if (sensor.ok) return sensor.present ? { kind: "ok", addr: stored } : { kind: "no-sensor", addr: stored };
 	switch (sensor.why.kind) {
 		case "no-sensor":
 			return { kind: "no-sensor", addr: stored };
 		case "firmware-unknown":
 			return { kind: "firmware-unknown" };
+		case "one-per-board":
+			return { kind: "one-per-board", board: sensor.why.board };
 		case "malformed":
-			// The config holds text the resolver cannot read as board.device.
-			// Same sentence as a refused commit: it names what the field needs.
-			return { kind: "refused" };
+			// The config holds text that is not board.device. The store refuses
+			// such a commit, so it got there some other way, and `refused` (a
+			// verdict on a commit) would be untrue. It names no sensor: the same
+			// judgement this row gave before #242.
+			return { kind: "no-sensor", addr: stored };
 		case "unmapped":
 			return { kind: "unmapped" };
 		default: {
@@ -259,6 +266,8 @@ export function accelStatusText(s: AccelStatus): string {
 			return `no sensor at ${s.addr}`;
 		case "firmware-unknown":
 			return "firmware version not reported";
+		case "one-per-board":
+			return `RRF 3.7: one per board, use ${String(s.board)}.0`;
 		case "unmapped":
 			return "not mapped";
 		case "pending":

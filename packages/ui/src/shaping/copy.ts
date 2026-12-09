@@ -87,6 +87,10 @@ export function refusalText(r: Refusal): string {
 			return r.reported === ""
 				? "the board has not reported its firmware version yet"
 				: `firmware version "${r.reported}" is not one this build can read`;
+		case "one-per-board":
+			// 3.7 only. The setting's device half cannot be anything but 0 there,
+			// so the sentence gives the one address that board has.
+			return `RRF 3.7 has one accelerometer per board — set ${String(r.board)}.0, not ${r.stored}, in Settings › Input shaping`;
 		case "no-envelope":
 			return "set the motion envelope in Settings › Input shaping";
 		case "head-outside-envelope":

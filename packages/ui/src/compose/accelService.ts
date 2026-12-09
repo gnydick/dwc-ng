@@ -66,7 +66,9 @@ export function createAccelService(base: ServiceBaseCtx) {
 
 	const accelResolution = (n: number): AccelResolution => accelResolutionFor(base, n);
 	/** The tool's accelerometer as M955/M956 address it here, or null when its
-	 *  setting does not resolve; `accelResolution` says why. */
+	 *  setting does not resolve; `accelResolution` says why. Deliberately NOT
+	 *  narrowed by `present`: on 3.6 an address the model shows no sensor at is
+	 *  still asked, and the board's own reply is what the card shows. */
 	const accelFor = (n: number): AccelTarget | null => {
 		const r = accelResolution(n);
 		return r.ok ? r.accel : null;

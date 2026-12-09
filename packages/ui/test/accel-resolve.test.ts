@@ -146,18 +146,45 @@ test("3.7.1: an entry without a readable port or orientation is not an accelerom
 	}
 });
 
-test("3.6.3: a board with no accelerometer, or no such board, is unresolved", () => {
-	assert.deepEqual(
-		resolveAccel(modelWith({ boards: [board(0, false), board(20, false)] }), "20.0"),
-		{ ok: false, why: { kind: "no-sensor", addr: "20.0" } },
-	);
-	assert.deepEqual(resolveAccel(modelWith(), "21.0"), { ok: false, why: { kind: "no-sensor", addr: "21.0" } });
+test("3.6.3: the address comes from the stored text alone; a board with no accelerometer is addressed, and marked absent", () => {
+	// As on main before #242: a 3.6 address was parsed from the setting and
+	// never looked up, so M955 could be sent and the BOARD said what was there.
+	for (const model of [modelWith({ boards: [board(0, false), board(20, false)] }), modelWith({ boards: [board(0, false)] })]) {
+		const r = resolveAccel(model, "20.0");
+		if (!r.ok || r.accel.fw !== "3.6") throw new Error("a parsed 3.6 address must resolve");
+		assert.equal(r.accel.board, 20);
+		assert.equal(r.accel.device, 0);
+		assert.equal(r.present, false);
+	}
+	// Positive control: the same read says present when the board has one.
+	const there = resolveAccel(modelWith(), "20.0");
+	assert.equal(there.ok && there.present, true);
 });
 
 test("3.6.3: sensors.accelerometers is NOT consulted", () => {
 	const model = modelWith({ boards: [board(0, false), board(20, false)] });
 	(model.sensors as unknown as Record<string, unknown>).accelerometers = [{ port: "20.i2c.lis", orientation: 41, points: 0, runs: 0 }];
-	assert.equal(resolveAccel(model, "20.0").ok, false);
+	const r = resolveAccel(model, "20.0");
+	assert.equal(r.ok && r.present, false);
+});
+
+test("3.6.3: a device other than 0 is addressed as stored, as on main", () => {
+	const model = modelWith();
+	const r = resolveAccel(model, "20.1");
+	if (!r.ok || r.accel.fw !== "3.6") throw new Error("20.1 must resolve on 3.6");
+	assert.equal(r.accel.device, 1);
+	assert.equal(r.present, true);
+	assert.equal(cmd.accelConfig(r.accel), "M955 P20.1");
+});
+
+test("3.7.1: a device other than 0 is refused, never resolved to the board's sensor", () => {
+	// RRF 3.7 has one accelerometer per board, so "20.1" names nothing there.
+	const model = modelWith({ firmware: "3.7.1", boards: FOUR_TOOLS() });
+	assert.deepEqual(resolveAccel(model, "20.1"), { ok: false, why: { kind: "one-per-board", stored: "20.1", board: 20 } });
+	// ...whether or not that board has a sensor at all.
+	assert.deepEqual(resolveAccel(model, "24.3"), { ok: false, why: { kind: "one-per-board", stored: "24.3", board: 24 } });
+	// Positive control: device 0 on the same board still resolves.
+	assert.equal(resolveAccel(model, "20.0").ok, true);
 });
 
 test("no entry, a malformed entry and an unknown firmware are three different answers", () => {
@@ -278,6 +305,15 @@ test("the run gate reports each unresolved case in words, after the machine's ow
 	};
 	// 3.7.1, tool mapped to a board with no accelerometer entry.
 	assert.equal(said(modelWith({ firmware: "3.7.1" }), "21.0"), "no accelerometer at 21.0 — check Settings › Input shaping");
+	assert.equal(
+		said(modelWith({ firmware: "3.7.1" }), "20.1"),
+		"RRF 3.7 has one accelerometer per board — set 20.0, not 20.1, in Settings › Input shaping",
+	);
+	// 3.6.3: the sentences main gave. The address is spelled as M955 takes it,
+	// so the mainboard's own sensor is the bare 0.
+	assert.equal(said(modelWith(), "21.0"), "no accelerometer at 21.0 — check Settings › Input shaping");
+	assert.equal(said(modelWith(), "0.0"), "no accelerometer at 0 — check Settings › Input shaping");
+	assert.equal(said(modelWith(), "21.1"), "no accelerometer at 21.1 — check Settings › Input shaping");
 	assert.equal(said(modelWith({ firmware: null }), "20.0"), "the board has not reported its firmware version yet");
 	const odd = modelWith();
 	odd.boards[0]!.firmwareVersion = "experimental";
@@ -294,6 +330,22 @@ test("the settings row tells a missing sensor from an unknown firmware", () => {
 	assert.equal(row(modelWith({ firmware: "3.7.1" }), "21.0"), "no sensor at 21.0");
 	assert.equal(row(modelWith({ firmware: "3.6.3" }), "20.0"), "");
 	assert.equal(row(modelWith({ firmware: null }), "20.0"), "firmware version not reported");
+	assert.equal(row(modelWith({ firmware: "3.6.3" }), "21.0"), "no sensor at 21.0");
+	assert.equal(row(modelWith({ firmware: "3.6.3" }), "20.1"), "");
+	assert.equal(row(modelWith({ firmware: "3.7.1" }), "20.1"), "RRF 3.7: one per board, use 20.0");
+});
+
+test("a stored address that is not board.device reads as no sensor there, as on main", () => {
+	// The store refuses such text, so this is a config written some other way.
+	// Main judged it "no sensor at <text>"; the row is not a commit refusal.
+	for (const firmware of ["3.6.3", "3.7.1"] as const) {
+		for (const bad of ["20", "nonsense", "127.0"]) {
+			const model = modelWith({ firmware });
+			const status = judgeAccel(bad, null, bad, resolveAccel(model, bad));
+			assert.deepEqual(status, { kind: "no-sensor", addr: bad }, `${firmware} ${bad}`);
+			assert.equal(accelStatusText(status), `no sensor at ${bad}`);
+		}
+	}
 });
 
 // --- the accel service (Settings › Accelerometers, the Lab's readout) ---------------
@@ -336,9 +388,36 @@ test("3.6.3: Read and Set keep the board.device forms", async () => {
 	assert.deepEqual(sent, ["M955 P21.0", "M955 P21.0 S1344 R10", "M955 P21.0"]);
 });
 
+test("3.6.3: Read and Set go to a parsed address whatever the object model reports, and show the board's reply", async () => {
+	// Main's behaviour: no board 21 in the model, no accelerometer anywhere —
+	// M955 P21.0 is still sent and the board's own words are what is shown.
+	const refusal = "Error: M955: Accelerometer 21.0 not found";
+	const { sent, svc } = serviceOn(modelWith({ boards: [board(0, false)] }), { 1: "21.0", 2: "22.1" }, refusal);
+	assert.notEqual(svc.accelFor(1), null);
+	await svc.readAccel(1);
+	assert.deepEqual(sent, ["M955 P21.0"]);
+	assert.deepEqual(svc.accelReportFor(1), { known: false, raw: refusal });
+	await svc.setAccelRate(2, 1344, 10);
+	assert.deepEqual(sent, ["M955 P21.0", "M955 P22.1 S1344 R10", "M955 P22.1"]);
+});
+
+test("3.7.1: a stored device other than 0 sends NOTHING", async () => {
+	const { sent, svc } = serviceOn(modelWith({ firmware: "3.7.1", boards: FOUR_TOOLS() }), { 0: "20.1", 1: "21.0" }, REPLY_37);
+	await svc.readAccel(0);
+	await svc.setAccelRate(0, 1344, 10);
+	assert.deepEqual(sent, []);
+	assert.equal(svc.accelFor(0), null);
+	// Positive control: the recorder does see a send for device 0.
+	await svc.readAccel(1);
+	assert.deepEqual(sent, ["M955 P1"]);
+});
+
 test("a tool whose setting does not resolve sends NOTHING, on either firmware", async () => {
-	for (const firmware of ["3.6.3", "3.7.1", null] as const) {
-		const { sent, svc } = serviceOn(modelWith({ firmware }), { 0: "24.0" }, "");
+	// 3.6.3 resolves any parsed address (above), so its unresolved case is text
+	// that does not parse; 3.7.1 and an unknown firmware also refuse a board
+	// with no sensor entry.
+	for (const [firmware, stored] of [["3.6.3", "24"], ["3.7.1", "24.0"], [null, "24.0"]] as const) {
+		const { sent, svc } = serviceOn(modelWith({ firmware }), { 0: stored }, "");
 		await svc.readAccel(0);
 		await svc.setAccelRate(0, 1344, 10);
 		await svc.readAccel(3);

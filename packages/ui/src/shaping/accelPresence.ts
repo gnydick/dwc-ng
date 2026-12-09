@@ -23,12 +23,14 @@
  * device 0 on CAN board 20 — and it stays that string on both (the config
  * format does not change). What it MEANS differs:
  *
- *  - 3.6 and earlier: the sensor is `boards[canAddress 20].accelerometer` and
- *    M955/M956 take `P20.0`;
- *  - 3.7 and later: `boards[].accelerometer` is gone. The sensor is the entry
- *    of `sensors.accelerometers[]` whose `port` is on board 20, M955/M956 take
+ *  - 3.6: M955/M956 take `P20.0`, which is the stored text itself, so the
+ *    address needs nothing from the object model; whether a sensor is there is
+ *    a separate reading, `boards[canAddress 20].accelerometer`;
+ *  - 3.7: `boards[].accelerometer` is gone. The sensor is the entry of
+ *    `sensors.accelerometers[]` whose `port` is on board 20, M955/M956 take
  *    that entry's INDEX in P, and a 3.7 board answers `P20.0` with
- *    "parameter 'P' too high".
+ *    "parameter 'P' too high". One accelerometer per board, so the device
+ *    half of the setting can only be 0 there.
  *
  * `resolveAccel` is where that difference lives, and the only place.
  */
@@ -97,11 +99,22 @@ export type AccelUnresolved =
 	/** The main board has not reported a version this build can read, so there
 	 *  is no telling which form it accepts. `reported` is what it did say. */
 	| { readonly kind: "firmware-unknown"; readonly reported: string }
-	/** The machine reports no accelerometer on that board. */
+	/** 3.7 only: the setting names a device other than 0. That firmware has one
+	 *  accelerometer per board, so there is no second device to mean; `board`
+	 *  is the board the setting names, whose only address is `<board>.0`. */
+	| { readonly kind: "one-per-board"; readonly stored: string; readonly board: number }
+	/** 3.7 only: the machine reports no accelerometer on that board. On 3.7 the
+	 *  P number IS the sensor's place in the machine's list, so without an entry
+	 *  there is nothing to address. (3.6 addresses from the text alone and
+	 *  reports an absent sensor as `present: false` instead.) */
 	| { readonly kind: "no-sensor"; readonly addr: string };
 
 export type AccelResolution =
-	| { readonly ok: true; readonly accel: AccelTarget }
+	/** `present` is whether the machine reported a sensor at `accel` in the
+	 *  model this was resolved from — `accelerometerOf`, asked once, here. Always
+	 *  true on 3.7, where the address is made from the entry; on 3.6 it can be
+	 *  false, and M955 may still be sent so the BOARD says what is there. */
+	| { readonly ok: true; readonly accel: AccelTarget; readonly present: boolean }
 	| { readonly ok: false; readonly why: AccelUnresolved };
 
 /** The stored `"board.device"`, as its two numbers. 0 is the mainboard and
@@ -167,6 +180,11 @@ const MAX_ACCELEROMETERS = 10;
  * line's home is not consulted — a leftover `boards[].accelerometer` on a 3.7
  * board must not mint a `board.device` address.
  *
+ * On 3.6 the ADDRESS is the stored text and nothing else, exactly as before
+ * #242: a setting that parses is addressable whether or not the model shows a
+ * sensor there, and only `present` reads the model. On 3.7 the address cannot
+ * be made without the sensor's entry, and the device half must be 0.
+ *
  * An unresolved setting is an answer with a reason, never a best guess: every
  * caller gets `ok: false` and has no address to send anything to.
  */
@@ -179,14 +197,16 @@ export function resolveAccel(om: ObjectModel, stored: string | undefined): Accel
 		case null:
 			return { ok: false, why: { kind: "firmware-unknown", reported: reportedFirmware(om) } };
 		case "3.6": {
-			if (boardAccelerometer(om, want.board) === null) return { ok: false, why: { kind: "no-sensor", addr: stored } };
-			return { ok: true, accel: { fw: "3.6", board: want.board, device: want.device } as AccelTarget36 };
+			const accel = { fw: "3.6", board: want.board, device: want.device } as AccelTarget36;
+			return { ok: true, accel, present: accelerometerOf(om, accel) !== null };
 		}
 		case "3.7": {
+			if (want.device !== 0) return { ok: false, why: { kind: "one-per-board", stored, board: want.board } };
 			for (let number = 0; number < MAX_ACCELEROMETERS; number++) {
 				const e = sensorEntry(om, number);
 				if (e === null || e.board !== want.board) continue;
-				return { ok: true, accel: { fw: "3.7", number, port: e.port, orientation: e.orientation, board: e.board } as AccelTarget37 };
+				const accel = { fw: "3.7", number, port: e.port, orientation: e.orientation, board: e.board } as AccelTarget37;
+				return { ok: true, accel, present: accelerometerOf(om, accel) !== null };
 			}
 			return { ok: false, why: { kind: "no-sensor", addr: stored } };
 		}

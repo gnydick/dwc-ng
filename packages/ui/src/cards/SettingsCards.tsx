@@ -584,7 +584,10 @@ export function AccelerometersBody(props: { ctx: CardCtx }) {
 	 *  SAME resolution the accel service sends M955 through and the Lab's gate
 	 *  reads, so a row here and a disabled Capture button cannot disagree about
 	 *  whether the sensor is there — on RRF 3.6 or 3.7. */
-	const accelPresent = (tool: number): boolean => accel.accelResolution(tool).ok;
+	const accelPresent = (tool: number): boolean => {
+		const r = accel.accelResolution(tool);
+		return r.ok && r.present;
+	};
 	const accelStatus = (tool: number): string =>
 		accelStatusText(judgeAccel(
 			accelField(tool), accelCommitted()[tool] ?? null, storedAddr(tool), accel.accelResolution(tool),

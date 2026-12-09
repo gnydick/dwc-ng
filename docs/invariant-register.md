@@ -1285,7 +1285,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:353`
+`packages/ui/src/shaping/preconditions.ts:366`
 
 ### `shaping/a-selection-is-one-of-this-tools-own-results` — rung 7
 
@@ -1317,7 +1317,7 @@ in the diff that drops it.
 
 **Why.** P is `board.device` on 3.6 and a logical number on 3.7, and each firmware reads the other's form as something else: 3.7.1 reads `P20.0` as 20 and refuses it as too high, and a bare index on 3.6 addresses the mainboard — on this toolchanger every accelerometer is on a CAN toolboard, so that would be a capture from the wrong sensor, which looks like a real capture and would be fitted, ranked and applied. The 3.6 mainboard spelling follows reference/dwc (plugins/InputShaping/RecordMotionProfileDialog.vue:273-277), which maps canAddress 0 to "0" and everything else to `${canAddress}.0`
 
-`packages/ui/src/shaping/accelPresence.ts:69`
+`packages/ui/src/shaping/accelPresence.ts:71`
 
 ### `shaping/capture-text-has-one-loader` — rung 6
 
@@ -1541,7 +1541,7 @@ in the diff that drops it.
 
 **Why.** the checks and the move must not be separable. A card that could assemble its own guard object would be free to omit the homed test, and an unhomed axis under a 200 mm/s G1 is a crash into the frame at full current — the failure this whole feature is built around
 
-`packages/ui/src/shaping/preconditions.ts:98`
+`packages/ui/src/shaping/preconditions.ts:102`
 
 ### `shaping/restore-is-structural` — rung 7
 

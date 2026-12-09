@@ -39,6 +39,10 @@ export type Refusal =
 	 *  so there is no telling which M955/M956 form it accepts (#242).
 	 *  `reported` is what it did say, "" when it said nothing. */
 	| { readonly kind: "firmware-unknown"; readonly reported: string }
+	/** RRF 3.7 only: the tool's setting names a device other than 0, and that
+	 *  firmware has one accelerometer per board (#242). `stored` is the
+	 *  setting; `board` is the board it names, addressed as `<board>.0`. */
+	| { readonly kind: "one-per-board"; readonly stored: string; readonly board: number }
 	| { readonly kind: "no-envelope" }
 	/** The carriage is PARKED outside the box. `point` is where the head IS —
 	 *  read from the object model, not planned — and the remedy is to move the
@@ -190,7 +194,6 @@ export class Preconditions {
 	 * sensor.
 	 */
 	static read(om: ObjectModel, cfg: ShapingConfig, sensor: AccelTarget | AccelResolution, now: number): ReadResult {
-		const resolution: AccelResolution = "ok" in sensor ? sensor : { ok: true, accel: sensor };
 		const status = om.state.status;
 		if (status !== "idle") return { ok: false, refusal: { kind: "not-idle", status } };
 
@@ -211,8 +214,16 @@ export class Preconditions {
 			return { ok: false, refusal: { kind: "not-homed", axes } };
 		}
 
-		if (!resolution.ok) return { ok: false, refusal: unresolvedRefusal(resolution.why) };
-		const accel = resolution.accel;
+		// An address, or a resolution that has one. The sensor's presence is read
+		// from THIS model just below, for both: a resolution's own `present` is
+		// about the model it was made from, which a run may have held for minutes.
+		let accel: AccelTarget;
+		if ("ok" in sensor) {
+			if (!sensor.ok) return { ok: false, refusal: unresolvedRefusal(sensor.why) };
+			accel = sensor.accel;
+		} else {
+			accel = sensor;
+		}
 		if (accelerometerOf(om, accel) === null) {
 			return { ok: false, refusal: { kind: "no-accelerometer", addr: accelLabel(accel) } };
 		}
@@ -263,6 +274,8 @@ function unresolvedRefusal(why: AccelUnresolved): Refusal {
 			return { kind: "no-accelerometer", addr: why.addr };
 		case "firmware-unknown":
 			return { kind: "firmware-unknown", reported: why.reported };
+		case "one-per-board":
+			return { kind: "one-per-board", stored: why.stored, board: why.board };
 		default: {
 			const unhandled: never = why;
 			throw new Error(`unhandled accelerometer resolution: ${JSON.stringify(unhandled)}`);
