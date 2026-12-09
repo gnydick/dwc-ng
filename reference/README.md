@@ -63,16 +63,17 @@ mentions `reference/` by name, and every scanner is scoped to `packages/*`.
 
 These files must never be compiled, bundled, or linted:
 
-- **TypeScript:** `reference` is listed in `tsconfig.app.json` → `exclude`,
-  and the compile scope is `include: ["src"]` regardless, so `tsc -b` never
-  sees it.
+- **TypeScript:** no tsconfig excludes `reference/` by name. Each package's
+  tsconfig compiles `include: ["src"]` (e.g. `packages/ui/tsconfig.app.json`),
+  and the root `tsconfig.json` references only packages, so `tsc -b` never
+  sees `reference/`.
 - **Vite:** only reaches modules imported from the app entry; nothing under
   `src/` imports from `reference/`, so it is never bundled.
-- **⚠️ pnpm workspace (future):** when the repo is restructured into the
-  `packages/*` workspace (CLAUDE.md Task #1), the `pnpm-workspace.yaml`
-  `packages:` glob **must not** match `reference/**` — otherwise pnpm will try
-  to adopt these vendored `package.json`s as workspace packages. Use
-  `packages/*` (not `**`), or add `!reference/**`.
+- **pnpm workspace:** `pnpm-workspace.yaml` lists `packages/*` only, so pnpm
+  never adopts the vendored `package.json`s as workspace packages. Keep it that
+  way: a `**` glob there must add `!reference/**`.
+- **Scanners and tests:** the invariants scanner (`packages/invariants/src/scan.ts`)
+  and the file-walking tests are scoped to `packages/*`.
 
 ## Where to start reading
 
