@@ -5076,6 +5076,33 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; appe
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* What ABORT did (#272), as the last item of the Steps caption row. ALWAYS in
+   the tree, and a box its text cannot change:
+     · inline — `width: 0` beside the grow, the pair `.shp-step-note` uses and
+       for its reason: the width is the row's free space whatever the sentence
+       is, and a nowrap sentence's min-content stays out of the card's width
+       stop, which `min-width: 0` alone does not do;
+     · block — a declared height, 4.5u, under the row's own declared 5u, so the
+       slot can never be what sets the row's height. `min-height` is the same
+       number, the floor every fixed-height clipped box declares (#136);
+     · `align-self: center` takes it out of the row's baseline group. An empty
+       box has no text baseline and a speaking one does, and in the group that
+       difference would be free to move the caption beside it.
+   Same face and colour as `.shp-msg`, where this sentence was until it was
+   found to add a line to the card. */
+.shp-said {
+	flex: 1 1 auto;
+	width: 0;
+	min-width: 0;
+	align-self: center;
+	height: calc(4.5 * var(--u));
+	min-height: calc(4.5 * var(--u));
+	font: 400 calc(3.5 * var(--u))/calc(4.5 * var(--u)) var(--font-body);
+	color: var(--fault);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .shp-warn-inline { color: var(--gold); }
 .shp-ok-inline { color: var(--ok); }
 

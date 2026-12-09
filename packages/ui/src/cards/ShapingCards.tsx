@@ -317,7 +317,10 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	});
 	const shaping = (): Shaping => props.ctx.om.om.move.shaping;
 	const selected = (): ToolResults => svc.results();
-	const message = (): string => statusMessageText(svc.store.error(), svc.problem(), abortStateText(svc.abortState()));
+	const message = (): string => statusMessageText(svc.store.error(), svc.problem());
+	/** What ABORT did, for the reserved slot in the Steps caption row. "" while
+	 *  there is nothing to say, which is also what RESET returns it to. */
+	const said = (): string => abortStateText(svc.abortState());
 
 	const inputsFor = (spec: StepSpec): StepInputs => ({
 		refusal: svc.gate(),
@@ -469,9 +472,20 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 					</tbody>
 				</table>
 			</div>
+			{/* The last item of this row is what ABORT did (#272), in a slot that is
+			    ALWAYS here: no `<Show>` around it, empty while there is nothing to
+			    say. `.shp-said` takes its width from the row's free space and
+			    declares its height, so text arriving, changing or clearing (RESET)
+			    changes the box of nothing — measured on the mock, every element of
+			    the card identical before ABORT, after it and after RESET. It is in
+			    this row because the row is the card's vertical centre and its
+			    right-hand side is empty in every state; the blank band above it is
+			    not, it is where the tpost line opens. One line, ellipsised, the
+			    whole sentence on hover. */}
 			<p class="shp-active shp-steps-cap">
 				<span class="shp-cap">Steps</span>
 				<span class="shp-mono">T{svc.tool()}</span>
+				<span class="shp-said" role="status" title={said()}>{said()}</span>
 			</p>
 			{/* Iterated over the REGISTRY, not over the workflow's array: the
 			    registry is a module constant, so <For> builds these five rows

@@ -833,12 +833,15 @@ export function applyStateText(s: ApplyState): string {
  * outranks a failed rank or run, because the unreadable file makes everything
  * else the card shows suspect. Empty when neither has anything to say, which
  * is the ordinary case and the one #98 stopped reserving a row for.
+ *
+ * What ABORT did is NOT one of the sources (#272). This line is mounted only
+ * when it has something to say, so a sentence routed through it adds a line to
+ * the card; ABORT's sentence has a slot of its own that is always there
+ * (`.shp-said`, cards/ShapingCards.tsx), and it is never behind an older
+ * sentence because it does not share a line with one.
  */
-export function statusMessageText(storeError: string, problem: string, abort: string): string {
-	// ABORT first. It is the newest thing on the screen by construction — the
-	// operator has just pressed it — and whether a stop reached the machine
-	// must not sit behind an older sentence about a results file.
-	return abort || storeError || problem;
+export function statusMessageText(storeError: string, problem: string): string {
+	return storeError || problem;
 }
 
 // `abortStateText` lives with `AbortState` (control/machineAbort.ts): the

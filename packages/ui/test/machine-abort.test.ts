@@ -121,8 +121,12 @@ test("every abort state has a sentence, and only idle is silent", () => {
 	assert.match(abortStateText({ kind: "no-form", reported: "" }), /sent nothing.*not reported/);
 });
 
-test("an abort's sentence is not hidden behind an older problem", () => {
-	assert.equal(statusMessageText("", "ranking failed: worker crashed", "ABORT sent (abort)."), "ABORT sent (abort).");
+test("an abort's sentence is not hidden behind an older problem: the two do not share a line", () => {
+	// #272: the sentence has a slot of its own on the status card, so the line
+	// an older problem sits on has no ABORT source to rank against
+	// (test/shaping-status-said-slot.test.ts pins the slot).
+	assert.equal(statusMessageText.length, 2);
+	assert.equal(statusMessageText("", "ranking failed: worker crashed"), "ranking failed: worker crashed");
 });
 
 /* ---------------------------------------- 3. a stopped run sends nothing more */
