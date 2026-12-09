@@ -11,8 +11,11 @@ replace the directory wholesale, then update the table below.
 
 ## Provenance
 
-Pinned to the **3.6.3 firmware line**. The two extracted npm packages
-(`objectmodel`, `connectors`) are versioned by branch, not tag, so the exact
+Two firmware lines are vendored side by side (owner ruling, Gabe, 2026-12-08:
+"dwc-ng should support both versions"): the **3.6.3 line** at the top level of
+this directory, and the **3.7.1 line** under `3.7/`. The 3.6.3 copies are never
+replaced; other code and skills cite them by file and line. The two extracted
+npm packages of the 3.6.3 line are versioned by branch, not tag, so the exact
 commit SHA is recorded for reproducibility.
 
 | Dir | Upstream repo | Ref | Commit / tag | Pkg version | Role |
@@ -20,6 +23,23 @@ commit SHA is recorded for reproducibility.
 | `objectmodel/` | [Duet3D/ObjectModel](https://github.com/Duet3D/ObjectModel) | branch `v3.6-dev` | `65b7e87` | `@duet3d/objectmodel` 3.6.3 | **Typed OM classes (TS).** Authoritative shape of the object model; the package CLAUDE.md wants to evaluate for reuse. |
 | `connectors/` | [Duet3D/Connectors](https://github.com/Duet3D/Connectors) | branch `v3.6-dev` | `777343d` | `@duet3d/connectors` 3.6.0 | **The real `PollConnector`.** `src/PollConnector.ts` is the authoritative `rr_` poll loop, seqs handling, chunked `rr_model`, upload CRC, and 503 retry logic. |
 | `dwc/` | [Duet3D/DuetWebControl](https://github.com/Duet3D/DuetWebControl) | tag `v3.6.3` | `dba59c3` | 3.6.3 | Official DWC Vue app. UI/UX reference. Note: the `rr_` connector logic was extracted to `connectors/` — it is **not** in this repo anymore. |
+
+### 3.7.1 line (`3.7/`)
+
+| Dir | Upstream repo | Ref | Commit / tag | Pkg version | Role |
+|---|---|---|---|---|---|
+| `3.7/objectmodel/` | [Duet3D/ObjectModel](https://github.com/Duet3D/ObjectModel) | tag `v3.7.3` | `4f6d5a2` | `@duet3d/objectmodel` 3.7.3 | Typed OM classes for 3.7. Shape authority for 3.7 firmware. |
+| `3.7/connectors/` | [Duet3D/Connectors](https://github.com/Duet3D/Connectors) | tag `v3.7.2` | `7034e99` | `@duet3d/connectors` 3.7.2 | `PollConnector` for 3.7. |
+| `3.7/dwc/` | [Duet3D/DuetWebControl](https://github.com/Duet3D/DuetWebControl) | tag `v3.7.1` | `0e4cb06` | 3.7.1 | Official DWC for 3.7.1. Its `package.json` depends on exactly connectors 3.7.2 and objectmodel 3.7.3. Now a Vite build (`vite.config.mts`), not webpack. |
+
+Full SHAs: objectmodel `4f6d5a2bafe107e59806856a6a48da34e4ab0f06`, connectors
+`7034e99d39d413237372103771fd3c0bca2332db`, dwc
+`0e4cb063208705d5c8c7b4561bf705a920248bf3`. Vendored 2026-12-08, all files of
+each tag except `.git`.
+
+| File | Upstream | Retrieved | Role |
+|---|---|---|---|
+| `3.7/duet-gcode.md` | [docs.duet3d.com Gcodes](https://docs.duet3d.com/User_manual/Reference/Gcodes) | 2026-12-08 | G/M/T-code dictionary of the current docs, covering RRF 3.7 (M955, M956, M953, M25.1 and the rest). Version-specific text sits in "RRF 3.7 and later" / "RRF 3.6 and earlier" tab blocks. Converted from the page HTML with pandoc, so trust the facts over the formatting. Same lookup-only rule as `duet-gcode.md`. |
 
 Additionally, a documentation snapshot (not source code):
 
@@ -38,18 +58,22 @@ There is no 3.6.3 release of `@duet3d/connectors`; its 3.6.x line is
 
 ## Build exclusion
 
+`3.7/` is covered the same way as the rest of `reference/`: no config
+mentions `reference/` by name, and every scanner is scoped to `packages/*`.
+
 These files must never be compiled, bundled, or linted:
 
-- **TypeScript:** `reference` is listed in `tsconfig.app.json` → `exclude`,
-  and the compile scope is `include: ["src"]` regardless, so `tsc -b` never
-  sees it.
+- **TypeScript:** no tsconfig excludes `reference/` by name. Each package's
+  tsconfig compiles `include: ["src"]` (e.g. `packages/ui/tsconfig.app.json`),
+  and the root `tsconfig.json` references only packages, so `tsc -b` never
+  sees `reference/`.
 - **Vite:** only reaches modules imported from the app entry; nothing under
   `src/` imports from `reference/`, so it is never bundled.
-- **⚠️ pnpm workspace (future):** when the repo is restructured into the
-  `packages/*` workspace (CLAUDE.md Task #1), the `pnpm-workspace.yaml`
-  `packages:` glob **must not** match `reference/**` — otherwise pnpm will try
-  to adopt these vendored `package.json`s as workspace packages. Use
-  `packages/*` (not `**`), or add `!reference/**`.
+- **pnpm workspace:** `pnpm-workspace.yaml` lists `packages/*` only, so pnpm
+  never adopts the vendored `package.json`s as workspace packages. Keep it that
+  way: a `**` glob there must add `!reference/**`.
+- **Scanners and tests:** the invariants scanner (`packages/invariants/src/scan.ts`)
+  and the file-walking tests are scoped to `packages/*`.
 
 ## Where to start reading
 
