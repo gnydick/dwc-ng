@@ -40,3 +40,7 @@ decided and must keep holding.
 ## Deprecations
 
 - When a deprecation is encountered — an object-model field, G-code, API or library feature that its owner marks deprecated and replaced — adopt the replacement immediately rather than keeping the deprecated form. For a replacement that exists on only one supported firmware line, read the replacement on that line and keep the old form only on the line that lacks it. (Gabe, 2026-12-09: 'whenever we encounter a deprecatation we adopt the replacement immediately'; follows his ruling on #250 the same day: 'everything deprecated and replaced in 3.7 should get the new version'.)
+
+## Machine motion after a tool load
+
+- When motion follows a tool load, treat the position the tool-loading scripts leave the head at as safe for any next move: the scripts are designed so they always end at a safe position for anything, so a move away from it needs no path check and is not refused. (Gabe, 2026-12-09: 'the design of loading tool scripts should always be that they end up at a safe position for anything, which is how they are designed'; dictated with #256.)

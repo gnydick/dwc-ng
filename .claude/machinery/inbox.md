@@ -35,3 +35,9 @@ disposition: filed → .claude/rules/reference-material.md § What counts as ref
 PRULE: whenever we encounter a deprecatation we adopt the replacement immediately
 
 disposition: filed → .claude/rules/architecture.md § Deprecations
+
+## FILED 2026-12-09T18:58:35Z PRULE c05bd64a-ef32-4dee-a63a-1790ae6547a6
+
+PRULE: the design of loading tool scripts should always be that they end up at a safe position for anything, which is how they are designed
+
+disposition: filed → .claude/rules/architecture.md § Machine motion after a tool load
