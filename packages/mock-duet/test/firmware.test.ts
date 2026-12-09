@@ -253,9 +253,9 @@ test("M204 T and P set the accelerations; on 3.7.1 motionSystems[0] reports them
 		const m = machineAt("3.7.1", model);
 		const before = rr(m, "move", FULL);
 		assert.notEqual(before.motionSystems[0].travelAcceleration, 4321, "positive control: not already the value sent");
-		const seq = m.seqs.move;
+		const seq = m.seqs.move ?? 0;
 		assert.equal(m.execute("M204 T4321"), "");
-		assert.ok(m.seqs.move > seq, "a seqs-driven client must be told move changed");
+		assert.ok((m.seqs.move ?? 0) > seq, "a seqs-driven client must be told move changed");
 		let move = rr(m, "move", FULL);
 		assert.equal(move.motionSystems[0].travelAcceleration, 4321);
 		assert.equal(move.travelAcceleration, 4321, "the obsolete field tracks it, as measured on the real 3.7.1 board");
