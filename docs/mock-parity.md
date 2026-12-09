@@ -99,8 +99,13 @@ stored model is DSF-shaped at both. In 3.7.1 mode its shape follows the real
 DSF 3.7.1 capture (`captures/om-snapshot-3.7.1-2026-12-08.json`), and what
 `rr_model` shows of it follows the RRF 3.7.1 firmware: obsolete fields need
 `o`, six `boards[0]` fields need `v`, `boards[0].maxHeaters` is gone, and
-kinematics names are the 3.7 ones. **Not modelled in 3.7.1 mode:** the `held`
-status and M25.1; `move.motionSystems` in the live (`f`) projection; the other
+kinematics names are the 3.7 ones. Feed hold: `M25.1` makes the status `held`
+and stops the job advancing, `M24` releases it back to the status beneath
+(a job paused before the hold is still paused), `M25` is refused during it
+and `M0` cancels a held job; in 3.6.3 mode `M25.1` answers "Command is not
+supported" and changes nothing. **Not modelled in 3.7.1 mode:** `M25.1 S1`
+(stop and abort), jogging during a hold, and the M581 feed-hold trigger;
+`move.motionSystems` in the live (`f`) projection; the other
 fields 3.7 flags obsolete (`move.printingAcceleration`, `move.rotation`,
 `move.travelAcceleration`, `move.virtualEPos`, `move.workplaceNumber`,
 `state.nextTool`, `state.previousTool`, `state.restorePoints`), which are still

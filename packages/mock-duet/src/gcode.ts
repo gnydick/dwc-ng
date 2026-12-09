@@ -275,15 +275,24 @@ function executeLine(machine: Machine, line: string): string {
 			const path = name.startsWith("0:") || name.startsWith("/") ? name : `0:/gcodes/${name}`;
 			return machine.startJob(path) ? `File ${path} selected for printing` : `Error: GCode file "${name}" not found`;
 		}
+		// During a feed hold M24 releases the hold and does nothing else; M25
+		// is refused (reference/3.7/duet-gcode.md, M24 and M25; the refusal's
+		// text is RRF 3.7.1 src/GCodes/GCodes2.cpp, case 25). A hold exists
+		// only on a 3.7.1 machine (Machine.feedHold), so at 3.6.3 both are the
+		// plain resume and pause they always were.
 		case "M24":
+			if (machine.releaseFeedHold()) return "";
 			machine.resumeJob();
 			return "";
 		case "M25":
+			if (machine.feedHeld) return "Error: M25: Cannot pause while a feed hold is active";
 			machine.pauseJob();
 			return "";
+		case "M25.1":
+			return machine.feedHold(param("S") === 1);
 		case "M0":
 		case "M2":
-			if (om.state.status === "paused" || om.state.status === "processing") machine.finishJob(true);
+			if (om.state.status === "paused" || om.state.status === "processing" || om.state.status === "held") machine.finishJob(true);
 			return "";
 		// Clear a latched heater fault. RRF refuses to heat until this runs, so
 		// a mock that ignores it would make the UI's reset look like it worked.
