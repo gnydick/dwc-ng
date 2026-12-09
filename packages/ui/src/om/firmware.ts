@@ -39,7 +39,7 @@ export type FirmwareLine = "3.6" | "3.7";
  *       name to this file (as test/shaping-motion-fence.test.ts does for
  *       `sendCode`) would make this rung 7 in effect
  */
-export function firmwareLineOf(om: ObjectModel): FirmwareLine | null {
+export function firmwareLineOf(om: Pick<ObjectModel, "boards">): FirmwareLine | null {
 	// First item = the main board (reference/objectmodel/src/ObjectModel.ts).
 	const reported: unknown = om.boards[0]?.firmwareVersion;
 	if (typeof reported !== "string") return null;
@@ -58,7 +58,7 @@ export function firmwareLineOf(om: ObjectModel): FirmwareLine | null {
 
 /** The version text the main board reported, or "" when it reported none —
  *  for a message that has to say what was seen. */
-export function reportedFirmware(om: ObjectModel): string {
+export function reportedFirmware(om: Pick<ObjectModel, "boards">): string {
 	const reported: unknown = om.boards[0]?.firmwareVersion;
 	return typeof reported === "string" ? reported.trim() : "";
 }

@@ -19,6 +19,7 @@ import {
 	accelStatusText, draftEnvelope, draftOf, envelopeStatusText, judgeAccel, judgeDraft, sameDraft,
 	type EnvelopeAxis, type EnvelopeDraft, type EnvelopeVerdict,
 } from "../shaping/settingsDraft.ts";
+import { bedChamberHeatersOf, bedChamberNotice } from "../om/bedChamberHeaters.ts";
 import { heaterSeries } from "../om/heaterSeries.ts";
 import { groundOf, theme } from "../shell/theme.ts";
 import { nearestCollision, isHexColor } from "../util/colorDistance.ts";
@@ -70,11 +71,11 @@ export function AxisRolesBody() {
  */
 export function HeaterColorsBody() {
 	const app = useApp();
+	const bedChamber = createMemo(() => bedChamberHeatersOf(app.om.om));
 	const series = createMemo(() =>
 		heaterSeries({
 			heaters: app.om.om.heat.heaters,
-			bedHeaters: app.om.om.heat.bedHeaters,
-			chamberHeaters: app.om.om.heat.chamberHeaters,
+			bedChamber: bedChamber(),
 			tools: app.om.om.tools,
 		}, app.config.config.heaterColors, groundOf(theme())),
 	);
@@ -94,6 +95,11 @@ export function HeaterColorsBody() {
 			    the live <input type="color"> and the OS colour dialog closes
 			    the instant you pick anything. Index keys by position and
 			    updates in place, so the input element survives. */}
+			{/* Only on a firmware line this build does not know: no row is then
+			    labelled Bed or Chamber, and the card says why. */}
+			<Show when={bedChamberNotice(bedChamber())}>
+				{text => <p class="hint">{text()}</p>}
+			</Show>
 			<Show when={series().length} fallback={<p class="job-empty">Waiting…</p>}>
 				<Index each={series()}>
 					{(s, i) => {

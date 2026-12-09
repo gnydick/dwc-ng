@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 194 invariants · 167 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 195 invariants · 168 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1179,6 +1179,14 @@ in the diff that drops it.
 
 `packages/ui/src/om/store.ts:160`
 
+### `om/bed-and-chamber-heaters-follow-the-firmware-line` — rung 7
+
+**Mechanism.** sole-constructor type — the result carries a brand whose key this module does not export, so this function is the only way to hold a value of the type, and heaterSeries and bedControlRows accept nothing else. The four field names are also absent from the `Heat` type, so a card that reads one off `heat` itself does not compile. The line comes from firmwareLineOf and the switch has no default arm that names a line; an unknown line produces a value with no `beds` or `chambers` property at all
+
+**Why.** 3.7 serves the flat arrays only on request, and over DSF serves them beside the mapping. Reading whichever is present would show no bed on a 3.7 board over rr_model, and would let a stale flat array outvote the mapping over DSF — for a multi-heater bed, showing one heater of several
+
+`packages/ui/src/om/bedChamberHeaters.ts:96`
+
 ### `om/console-log-is-bounded` — rung 6
 
 **Mechanism.** choke-point — every APPLICATION of the bound lives in this module. om/store.ts used to import CONSOLE_LIMIT and splice the live array itself; it now calls appendCapped and has no way to express an uncapped append. The two entry points that remain — live append and the storage boundary — are two operations on one bound rather than two implementations of it. The constant stays exported because the tests build an overflowing log from it, which is reading the bound, not re-applying it
@@ -1225,7 +1233,7 @@ in the diff that drops it.
 
 **Debt — promotion.** two routes in means the gate is not a gate, and om/speeds.ts re-parses currentMove at the point of DISPLAY to cover the ungated one — a second mechanism for the same property, i.e. the drift hazard. CORRECTED 2026-08-01. This used to say "promote by routing both through one entry that brands what it produces". Following that literally would have introduced a bug, measured rather than reasoned about: this function FILLS IN defaults for absent arrays, so conforming a PARTIAL patch invents them. conformModelKey("heat", { heaters: [...] }) returns that patch plus bedHeaters: [] and chamberHeaters: [], and deep-merging those empties over the store wipes the real lists — on this machine the bed heater would vanish from the UI mid-print. Pinned by test/om-conform.test.ts. The two routes are not one operation with two callers. A wholesale subtree may be completed from defaults because it IS the whole truth; a live patch may never be, because absence there means "unchanged", not "empty". The real promotion is a conform that distinguishes the two — filling only on replacement — and only then can both share an entry. Until that exists, speeds.ts's second parse is load bearing and must not be deleted as redundant.
 
-`packages/ui/src/om/types.ts:524`
+`packages/ui/src/om/types.ts:527`
 
 ### `om/position-frame-is-one-row` — rung 7
 

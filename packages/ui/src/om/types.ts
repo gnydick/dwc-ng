@@ -145,8 +145,11 @@ export interface Heater {
 
 /** reference/objectmodel/src/heat/index.ts (Heat) */
 export interface Heat {
-	bedHeaters: number[];
-	chamberHeaters: number[];
+	// NOT DECLARED HERE, on purpose: which heaters are the bed's and the
+	// chamber's. 3.6 keeps that in two flat arrays and 3.7 in two mappings,
+	// and om/bedChamberHeaters.ts is the one reader, choosing by firmware line
+	// (GIT_240). With no property to name, a card reading one of them off
+	// `heat` does not compile.
 	heaters: (Heater | null)[];
 }
 
@@ -412,7 +415,7 @@ export function emptyModel(): ObjectModel {
 	return {
 		boards: [],
 		fans: [],
-		heat: { bedHeaters: [], chamberHeaters: [], heaters: [] },
+		heat: { heaters: [] },
 		job: { file: null, filePosition: null, duration: null, layer: null, layers: [], lastFileName: null, timesLeft: { filament: null, file: null, slicer: null }, build: null },
 		move: {
 			axes: [],
@@ -570,8 +573,15 @@ export function conformModelKey(key: string, value: unknown): { ok: true; value:
 			const d = defaults.heat;
 			return { ok: true, value: {
 				...value,
-				bedHeaters: arrayOr(value.bedHeaters, d.bedHeaters),
-				chamberHeaters: arrayOr(value.chamberHeaters, d.chamberHeaters),
+				// Both lines' bed and chamber lists are completed, so a wholesale
+				// heat subtree that omits one REPLACES the store's copy with "none"
+				// instead of leaving a stale list behind (3.7 rr_model omits the
+				// flat pair; 3.6 has no mappings). The Heat type does not declare
+				// them: om/bedChamberHeaters.ts is their one reader.
+				bedHeaters: arrayOr(value.bedHeaters, []),
+				chamberHeaters: arrayOr(value.chamberHeaters, []),
+				bedHeaterMapping: arrayOr(value.bedHeaterMapping, []),
+				chamberHeaterMapping: arrayOr(value.chamberHeaterMapping, []),
 				heaters: arrayOr(value.heaters, d.heaters),
 			} };
 		}
