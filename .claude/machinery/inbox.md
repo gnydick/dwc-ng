@@ -29,3 +29,9 @@ disposition: filed → .claude/rules/project_issue_tracking.md
 PRULE: we're now pinning RRF 3.6.3 and 3.7.1 for compatability. Duet generally releases all associated versions of all of the libraries and support based on the RRF release number so we don't have to have any further compatability matrix to track
 
 disposition: filed → .claude/rules/reference-material.md § What counts as reference here
+
+## FILED 2026-12-09T18:02:49Z PRULE c05bd64a-ef32-4dee-a63a-1790ae6547a6
+
+PRULE: whenever we encounter a deprecatation we adopt the replacement immediately
+
+disposition: filed → .claude/rules/architecture.md § Deprecations

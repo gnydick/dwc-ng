@@ -36,3 +36,7 @@ decided and must keep holding.
   layouts per machine.
 - The mobile UI is mobile first, not a copy of desktop paradigms by default. Desktop
   paradigms are not ruled out.
+
+## Deprecations
+
+- When a deprecation is encountered — an object-model field, G-code, API or library feature that its owner marks deprecated and replaced — adopt the replacement immediately rather than keeping the deprecated form. For a replacement that exists on only one supported firmware line, read the replacement on that line and keep the old form only on the line that lacks it. (Gabe, 2026-12-09: 'whenever we encounter a deprecatation we adopt the replacement immediately'; follows his ruling on #250 the same day: 'everything deprecated and replaced in 3.7 should get the new version'.)
