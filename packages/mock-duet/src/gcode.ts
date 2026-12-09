@@ -1,6 +1,7 @@
 import type { Machine } from "./machine.ts";
 import { readParams } from "./gcodeParams.ts";
 import { executeM593, executeM955, executeM956, onMove } from "./accelerometer.ts";
+import { bedHeaterNumbers } from "./firmware.ts";
 import { moveToMachine, moveToUser } from "./axisPosition.ts";
 
 /**
@@ -184,7 +185,7 @@ function executeLine(machine: Machine, line: string): string {
 		case "M190": {
 			const s = param("S");
 			if (s !== null) {
-				const bed = om.heat.heaters[om.heat.bedHeaters[0]];
+				const bed = om.heat.heaters[bedHeaterNumbers(om, machine.firmware)[0] ?? -1];
 				bed.active = s;
 				bed.state = s > 0 ? "active" : "off";
 			}

@@ -94,6 +94,21 @@ taken with the keys DWC queries: verbose `boards fans global heat inputs job mov
 network sensors spindles state tools`, and a live `d99fn` projection carrying
 `boards fans heat inputs job move sensors seqs spindles state tools`.
 
+**Two firmware lines** (`--firmware 3.6.3` | `3.7.1`, `src/firmware.ts`). The
+stored model is DSF-shaped at both. In 3.7.1 mode its shape follows the real
+DSF 3.7.1 capture (`captures/om-snapshot-3.7.1-2026-12-08.json`), and what
+`rr_model` shows of it follows the RRF 3.7.1 firmware: obsolete fields need
+`o`, six `boards[0]` fields need `v`, `boards[0].maxHeaters` is gone, and
+kinematics names are the 3.7 ones. **Not modelled in 3.7.1 mode:** the `held`
+status and M25.1; `move.motionSystems` in the live (`f`) projection; the other
+fields 3.7 flags obsolete (`move.printingAcceleration`, `move.rotation`,
+`move.travelAcceleration`, `move.virtualEPos`, `move.workplaceNumber`,
+`state.nextTool`, `state.previousTool`, `state.restorePoints`), which are still
+shown without `o`; `network.interfaces[].type` becoming verbose-only; and the
+smaller `inputs[]` in live responses. **Unverified:** no standalone 3.7.1
+`rr_model` capture exists yet — the rr view is built from the changelog and the
+RRF source, not from a board's own replies.
+
 **Not served, and not currently read by the UI:** `httpEndpoints`,
 `userSessions`, `scanner`. SBC-only keys (`sbc`, `plugins`) are dropped from
 captures on purpose — this project targets standalone first, and a key the
@@ -175,6 +190,7 @@ unreachable. **Do not remove one to make the default machine tidier.**
 | `--unidentified` | No `boards[].uniqueId`, no interface MAC: the UI's unidentified path — the identity card's "Not identified" branch, and `nullCanvasKeys`, the in-memory canvas that writes nowhere (verified live 2026-08-28: zero `dwc-ng.m.*` keys in the browser) |
 | `--frozen-screen` | A pre-#86 `screens.layouts` override naming a SUBSET of a screen's coded cards, with no tombstones — the state every operator who ever pressed Save was in |
 | `--config-version 1` / `2` | A pre-v3 config file on the card, so the migration path a real SD can still carry is reachable live, not only in the parser's own tests |
+| `--firmware 3.7.1` | An RRF 3.7.1 board: the 3.7 object model, the 3.7 `rr_model` flag behaviour and the 3.7 M955/M956 form, all at once. Default is 3.6.3 |
 | `--snapshot ""` | The bare synthetic Duet 3 Mini 5+ instead of the toolchanger capture: one tool, fewer axes |
 | `--state <file>` | State that survives a restart, so a migration has something an older build actually wrote |
 | `--busy-every`, `--max-sessions`, `--session-timeout` | A server as scarce as the real one |

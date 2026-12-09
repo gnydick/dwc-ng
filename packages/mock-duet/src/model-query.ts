@@ -1,8 +1,10 @@
 import type { Machine } from "./machine.ts";
 import { POLLED_KEYS } from "./snapshot.ts";
+import { rrView } from "./firmware.ts";
 
 /**
- * rr_model / M409 response builder. Implements the semantics documented in
+ * rr_model / M409 response builder — the ONLY producer of an rr_model result
+ * (firmware.ts rr-view-follows-firmware relies on that). Implements the semantics documented in
  * reference/rrf-m409-object-model.md:
  *  - flag letters f / v / n / o / d<n> / a<offset> / p (separators allowed)
  *  - default depth 1 when no key is given and `f` is absent
@@ -80,7 +82,7 @@ export function buildModelResponse(machine: Machine, keyParam: string, flagsPara
 			response.result = liveModel(machine);
 		} else {
 			const full: Record<string, unknown> = {};
-			for (const key of POLLED_KEYS) full[key] = machine.om[key];
+			for (const key of POLLED_KEYS) full[key] = rrView(machine.firmware, [key], machine.om[key], flags);
 			full.messages = machine.om.messages;
 			response.result = applyDepth(full, Number.isFinite(flags.depth) ? flags.depth : 1);
 		}
@@ -89,7 +91,9 @@ export function buildModelResponse(machine: Machine, keyParam: string, flagsPara
 
 	const countOnly = keyParam.startsWith("#");
 	const path = countOnly ? keyParam.slice(1) : keyParam;
-	let result = resolvePath(machine.om, path);
+	// What this firmware line shows of the stored model — applied to the whole
+	// subtree, before any chunking, so a rule about boards[0] means board 0.
+	let result = rrView(machine.firmware, path.split("."), resolvePath(machine.om, path), flags);
 	if (countOnly) {
 		response.result = Array.isArray(result) ? result.length : null;
 		return response;

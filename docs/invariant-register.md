@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 188 invariants · 161 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 193 invariants · 166 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1011,6 +1011,16 @@ in the diff that drops it.
 
 `packages/mock-duet/src/ports.ts:95`
 
+### `mock-duet/an-accelerometer-has-one-home-per-firmware` — rung 6
+
+**Mechanism.** choke-point — `slotAt` is the one place that knows where an accelerometer lives: `boards[].accelerometer` keyed by CAN address on 3.6.3, `sensors.accelerometers[]` keyed by M955 P number on 3.7.1. The capture path (`onMove`, `advanceCaptures`) and both 3.7.1 handlers reach the counters, the sampling settings and the seqs key to bump only through the `Slot` it returns, so a run cannot be counted in one firmware's home while the client is polling the other's. The switch is exhaustive over FirmwareVersion
+
+**Why.** the Shaping Lab decides a capture is finished from `runs`. A mock that counted the run under `boards` while serving a 3.7 model would leave `sensors.accelerometers[].runs` at 0 for ever, and the UI would wait on a capture that had already landed
+
+**Debt — promotion.** promotion to 7 is making `Slot` the only type the M955/M956 handlers can be written against at all; the 3.6.3 handlers predate it and still read `boards[].accelerometer` through `accelAt`, which is the same object `slotAt` hands out for that line.
+
+`packages/mock-duet/src/accelerometer.ts:540`
+
 ### `mock-duet/capture-files-come-only-from-the-synth` — rung 6
 
 **Mechanism.** choke-point — this is the sole route from a MOVE to a file under `0:/sys/accelerometer`, and it consumes the armed record before it writes, so one M956 can produce at most one file. The synth runs here, once, and its text is carried on the queued `Dump` until `advanceCaptures` lands it: `writeCapture` is the only call either half makes to the SD card, so the two moments are one route, not two. It does not own the directory: `rr_upload` (server.ts) and the DSF `PUT /machine/file` route (dsf.ts) write arbitrary bytes to any path, exactly as a real board lets you upload a CSV there
@@ -1019,7 +1029,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 is a `CaptureFile` type whose sole constructor takes the synth's output, with `VirtualSD.write` refusing plain bytes under that directory. That needs the SD store to know about capture paths, which is a bigger change to a shared type than this earns today.
 
-`packages/mock-duet/src/accelerometer.ts:639`
+`packages/mock-duet/src/accelerometer.ts:865`
 
 ### `mock-duet/captures-are-reproducible` — rung 6
 
@@ -1029,7 +1039,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 is a branded `CaptureCsv` string type minted only here, so a hand-built CSV cannot reach the SD write in `onMove`. It is worth doing at the same time as the `CaptureFile` promotion filed under capture-files-come-only-from-the-synth, not before.
 
-`packages/mock-duet/src/accelerometer.ts:287`
+`packages/mock-duet/src/accelerometer.ts:288`
 
 ### `mock-duet/every-shaper-is-modelled` — rung 8
 
@@ -1037,7 +1047,15 @@ in the diff that drops it.
 
 **Why.** a shaper the mock silently failed to model would leave the ring at full height, and the Verify step would report a real shaper as having done nothing — a wrong verdict about the machine, produced by the test rig rather than measured
 
-`packages/mock-duet/src/accelerometer.ts:118`
+`packages/mock-duet/src/accelerometer.ts:119`
+
+### `mock-duet/firmware-is-one-closed-value` — rung 7
+
+**Mechanism.** sole-constructor type — `FirmwareVersion` is a union of exactly the two pinned lines, `parseFirmwareVersion` is the only function that turns text into one, and every place behaviour differs is an exhaustive `switch` ending in `unknownFirmware(x: never)`. A branch for a version outside the union does not compile, and a third line added to the union stops compilation at every switch until each says what that line does. `Machine.firmware` is `readonly`, so a machine cannot change line under a model shaped for the other
+
+**Why.** a mock that served a 3.7 model while parsing 3.6 G-code (or the reverse) would be a board that does not exist; UAT against it proves nothing about either real one, and a UI fix "verified" there ships broken to both
+
+`packages/mock-duet/src/firmware.ts:25`
 
 ### `mock-duet/g28-axis-set-from-model` — rung 4
 
@@ -1047,7 +1065,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 is a branded AxisLetter type mintable only by looking one up in om.move.axes, so a handler can never hold a letter value the model doesn't have; that closes the gap the source scan can only detect after the fact.
 
-`packages/mock-duet/src/gcode.ts:104`
+`packages/mock-duet/src/gcode.ts:105`
 
 ### `mock-duet/mock-state-atomic-replace` — rung 6
 
@@ -1064,6 +1082,26 @@ in the diff that drops it.
 **Why.** the SD tree and the machine's own state are two stores. Persisted through two paths they drift, and a restored machine claims a homed axis with no file behind it (GIT_114 design constraint). One snapshot, one restore — and the type is what makes "one" true
 
 `packages/mock-duet/src/persist.ts:21`
+
+### `mock-duet/model-shape-follows-firmware` — rung 6
+
+**Mechanism.** choke-point — the Machine constructor is the only way a model becomes a machine's pristine model (the base model, a capture and a caller-supplied one all arrive there), and it passes every one through this function with its own `firmware`. Every surface then serves clones of that pristine model, so no route hands out a model that skipped the shaping. 3.6.3 with a 3.6-shaped model is the identity; 3.7.1 CONVERTS a 3.6-shaped model and leaves a 3.7-shaped one as captured; 3.6.3 handed a 3.7-shaped model throws, because going backwards would mean making up 3.6 fields the capture does not hold
+
+**Why.** the bundled 3.6.3 capture, the synthetic board and every test fixture are 3.6-shaped. Without one conversion each of them would need a hand-written 3.7 twin, and the twins would drift from the originals the first time either was edited
+
+**Debt — promotion.** promotion to 7 is a `ShapedModel<F>` type only this function returns, with `Machine` storing nothing else. It needs `Om` to stop being `Record<string, any>`, which snapshot.ts keeps open on purpose so a capture can be replayed verbatim.
+
+`packages/mock-duet/src/firmware.ts:67`
+
+### `mock-duet/motion-system-mirrors-are-read-not-stored` — rung 6
+
+**Mechanism.** choke-point — `bindMotionSystems` replaces every repeated field of `move.motionSystems[0]` with a getter over its old home and gives it no setter, so there is no second number to fall out of step and a write to the mirror throws instead of storing one. Its sole caller is the `om` setter on Machine, the only way a model becomes the served model, so the fresh clone a reset makes is bound like the first. Only element 0 is bound: no board the mock models has a second motion system
+
+**Why.** every G-code handler that selects a tool, changes the speed factor or moves an axis writes the 3.6 home. A stored copy under motionSystems would need each of them to write twice, and the first one that forgot would have the mock telling a 3.7 client two different current tools
+
+**Debt — promotion.** promotion to 7 needs a typed model (see user-position-is-machine-plus- tool-offset in axisPosition.ts, which has the same shape and the same limit): `Om` is `Record<string, any>`, so nothing at compile time stops a handler replacing `move.motionSystems` with unbound objects.
+
+`packages/mock-duet/src/firmware.ts:219`
 
 ### `mock-duet/nothing-is-killed-without-being-identified-first` — rung 7
 
@@ -1093,6 +1131,16 @@ in the diff that drops it.
 
 `packages/mock-duet/src/pidfile.ts:894`
 
+### `mock-duet/rr-view-follows-firmware` — rung 6
+
+**Mechanism.** choke-point — `buildModelResponse` (model-query.ts) is the only producer of an `rr_model` result, and it passes every keyed and whole-model result through this function BEFORE depth-limiting or chunking it, so a rule written against `boards[0]` means board 0 in every chunk. The rules are data (`HIDDEN_371`), matched against the absolute path, so the same field is treated the same whether it is reached through `boards`, the whole model, or its own key — and this function turns every all-digit step of the path it is handed into the number the rules are written in (`indexSteps`), so a key that walks into an array by a step (`boards.0`) is the same path as the one the walk over `boards` builds. 3.6.3 returns the value itself, untouched: that mode shows what it always showed. The `f` (live) projection is built separately in model-query.ts and contains none of the fields ruled on here
+
+**Why.** the stored model is DSF-shaped and DSF keeps fields the 3.7 firmware dropped or hid. A standalone client served the stored model verbatim would see `boards[0].maxHeaters` and an unflagged `heat.bedHeaters`, and a UI that still read them would pass UAT on the mock and lose its bed heater on the real board
+
+**Debt — promotion.** promotion to 7 is a `RrResult` type only this function mints, which the HTTP layer requires in order to answer `rr_model`. It lands with the typed-model work the other mock-duet rows name.
+
+`packages/mock-duet/src/firmware.ts:325`
+
 ### `mock-duet/shaping-has-one-home` — rung 6
 
 **Mechanism.** choke-point — M593 writes the object model and nothing else keeps a copy: the report string is rendered from `move.shaping`, and the synth reads its impulses from the same place through `activeShaper`. A client polling the model and the console reply therefore cannot be told two different things
@@ -1101,7 +1149,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7 needs the object model to be typed rather than `Record<string, any>`, which snapshot.ts holds open on purpose so the mock can replay captured responses verbatim.
 
-`packages/mock-duet/src/accelerometer.ts:732`
+`packages/mock-duet/src/accelerometer.ts:958`
 
 ### `mock-duet/sole-frame-parser` — rung 7
 
