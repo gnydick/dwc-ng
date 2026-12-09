@@ -105,6 +105,7 @@ and stops the job advancing, `M24` releases it back to the status beneath
 and `M0` cancels a held job; in 3.6.3 mode `M25.1` answers "Command is not
 supported" and changes nothing. **Not modelled in 3.7.1 mode:** `M25.1 S1`
 (stop and abort), jogging during a hold, and the M581 feed-hold trigger;
+a heater fault during a hold (the mock pauses the job beneath the hold; what RRF 3.7.1 does is unverified);
 `move.motionSystems` in the live (`f`) projection; the other
 fields 3.7 flags obsolete (`move.printingAcceleration`, `move.rotation`,
 `move.travelAcceleration`, `move.virtualEPos`, `move.workplaceNumber`,

@@ -99,6 +99,17 @@ for (const firmware of FIRMWARE_VERSIONS) {
 		assert.equal(machine.om.state.status, "idle");
 	});
 
+	test(`${firmware}: M0 while held with no print refuses and keeps the hold`, () => {
+		// RRF 3.7.1 src/GCodes/GCodes2.cpp case 0: M0 cancels only a paused
+		// print or a held print; otherwise it answers this error and the hold
+		// stays (only M24 releases it). 3.6.3 never holds.
+		const machine = new Machine(scenarios["idle"], undefined, undefined, undefined, undefined, firmware);
+		machine.execute("M25.1");
+		const reply = machine.execute("M0");
+		assert.equal(reply, expectAt(firmware, { "3.6.3": "", "3.7.1": "Error: M0: Pause the print before attempting to cancel it" }));
+		assert.equal(machine.om.state.status, expectAt(firmware, { "3.6.3": "idle", "3.7.1": "held" }));
+	});
+
 	test(`${firmware}: a reset ends a hold`, () => {
 		const machine = printing(firmware);
 		machine.execute("M25.1");

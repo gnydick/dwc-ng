@@ -1229,7 +1229,7 @@ in the diff that drops it.
 
 ### `om/machine-status-is-read-once-and-switched-exhaustively` — rung 7
 
-**Mechanism.** sole-constructor type — the constructor is private and `read` is the only way to get one, so `known` is one of `MACHINE_STATUSES` or null and nothing else. `jobViewOf` and `preflightTone` take this type, not text, and each is a `switch` over `known` that names every status and ends in `unhandledStatus(x: never)`: a status added to the list stops compilation at both until each says what it shows, and an unknown one is the `null` case, which is given no known status's colour, job state or control
+**Mechanism.** sole-constructor type — the constructor is private and `read` is the only way to get one, so `known` is one of `MACHINE_STATUSES` or null and nothing else. `jobViewOf`, `preflightTone` and `isIdle` take this type, not text, and each is a `switch` over `known` that names every status and ends in `unhandledStatus(x: never)`: a status added to the list stops compilation at all three until each says what it shows or answers, and an unknown one is the `null` case, which is given no known status's colour, job state or control
 
 **Why.** the status was compared to string literals in three components, each with a branch for "anything else": the job card offered Pause and a busy chip for every status that was not `paused`. `held` — where the firmware refuses M25 and M24 is the control — fell into that branch, and so would any status a later firmware adds
 
@@ -1311,7 +1311,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:366`
+`packages/ui/src/shaping/preconditions.ts:370`
 
 ### `shaping/a-selection-is-one-of-this-tools-own-results` — rung 7
 
@@ -1567,7 +1567,7 @@ in the diff that drops it.
 
 **Why.** the checks and the move must not be separable. A card that could assemble its own guard object would be free to omit the homed test, and an unhomed axis under a 200 mm/s G1 is a crash into the frame at full current — the failure this whole feature is built around
 
-`packages/ui/src/shaping/preconditions.ts:102`
+`packages/ui/src/shaping/preconditions.ts:103`
 
 ### `shaping/restore-is-structural` — rung 7
 

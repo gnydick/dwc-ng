@@ -38,11 +38,11 @@ const NO_STATUS_TEXT = "unknown";
  * @invariant machine-status-is-read-once-and-switched-exhaustively
  * @rung 7  sole-constructor type — the constructor is private and `read` is
  *          the only way to get one, so `known` is one of `MACHINE_STATUSES`
- *          or null and nothing else. `jobViewOf` and `preflightTone` take this
+ *          or null and nothing else. `jobViewOf`, `preflightTone` and `isIdle` take this
  *          type, not text, and each is a `switch` over `known` that names
  *          every status and ends in `unhandledStatus(x: never)`: a status
- *          added to the list stops compilation at both until each says what
- *          it shows, and an unknown one is the `null` case, which is given no
+ *          added to the list stops compilation at all three until each says what
+ *          it shows or answers, and an unknown one is the `null` case, which is given no
  *          known status's colour, job state or control
  * @why the status was compared to string literals in three components, each
  *      with a branch for "anything else": the job card offered Pause and a
@@ -110,6 +110,37 @@ export function preflightTone(status: MachineStatus): StatusTone {
 		case "simulating":
 		case "changingTool":
 			return "plain";
+		default:
+			return unhandledStatus(known);
+	}
+}
+
+/**
+ * The machine is doing nothing and is ready to be moved: `idle` and no other
+ * status. `held` is not idle, and neither is a status this build does not
+ * know — a caller that will move the machine must not take either for one.
+ */
+export function isIdle(status: MachineStatus): boolean {
+	const known = status.known;
+	if (known === null) return false;
+	switch (known) {
+		case "idle":
+			return true;
+		case "disconnected":
+		case "starting":
+		case "updating":
+		case "off":
+		case "halted":
+		case "held":
+		case "pausing":
+		case "paused":
+		case "resuming":
+		case "cancelling":
+		case "processing":
+		case "simulating":
+		case "busy":
+		case "changingTool":
+			return false;
 		default:
 			return unhandledStatus(known);
 	}

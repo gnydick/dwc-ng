@@ -17,12 +17,10 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { MACHINE_STATUSES, MachineStatus, jobViewOf, preflightTone, type JobView, type StatusTone } from "../src/om/machineStatus.ts";
+import { MACHINE_STATUSES, MachineStatus, isIdle, jobViewOf, preflightTone, type JobView, type StatusTone } from "../src/om/machineStatus.ts";
 import { isJobActive } from "../src/om/job.ts";
-import { firmwareLineOf } from "../src/om/firmware.ts";
-import { scenarioModel } from "../src/dev/cardScenarios.ts";
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
@@ -89,17 +87,41 @@ test("held: the job is active and the one toggle is Resume, never Pause", () => 
 	assert.equal(isJobActive("held"), true);
 });
 
-test("the mapping is the same whichever pinned line the board reports", () => {
-	for (const [version, line] of [["3.6.3", "3.6"], ["3.7.1", "3.7"]] as const) {
-		const om = scenarioModel("printing");
-		om.boards[0]!.firmwareVersion = version;
-		assert.equal(firmwareLineOf(om), line, "the fixture is on the line it says");
-		for (const name of Object.keys(EXPECTED)) {
-			om.state.status = name;
-			const status = MachineStatus.read(om.state.status);
-			assert.deepEqual(jobViewOf(status), EXPECTED[name]!.job, `${name} at ${version}`);
-			assert.equal(preflightTone(status), EXPECTED[name]!.preflight, `${name} at ${version}`);
-		}
+/** True only when the two tuple types are the same. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+test("the mapping has no way to be given a firmware line", () => {
+	// The mapping must be the same at 3.6.3 and at 3.7.1. Running it at both
+	// proves nothing, because it never sees the line. What can be checked is
+	// that it CANNOT see one: each function takes the status and nothing else
+	// (checked by tsc -b, which compiles this file), and the module imports
+	// nothing, so om/firmware.ts is out of its reach.
+	const takesOnlyTheStatus: [
+		Same<Parameters<typeof MachineStatus.read>, [raw: unknown]>,
+		Same<Parameters<typeof jobViewOf>, [status: MachineStatus]>,
+		Same<Parameters<typeof preflightTone>, [status: MachineStatus]>,
+		Same<Parameters<typeof isIdle>, [status: MachineStatus]>,
+	] = [true, true, true, true];
+	// Positive control: a second parameter is a different type.
+	const control: Same<[status: MachineStatus, line: string], [status: MachineStatus]> = false;
+	assert.deepEqual([...takesOnlyTheStatus, control], [true, true, true, true, false]);
+
+	const anImport = /^\s*import\b|\bimport\s*\(|\brequire\s*\(/m;
+	// Positive control: the pattern matches the import that would bring the line in.
+	assert.match('import { firmwareLineOf } from "./firmware.ts";', anImport);
+	assert.match('const f = await import("./firmware.ts");', anImport);
+	assert.doesNotMatch(read("../src/om/machineStatus.ts"), anImport);
+});
+
+test("only idle reads as idle; held and an unknown status do not", () => {
+	// The expectation is a literal: idle is the one status at which the
+	// machine is doing nothing and is ready to be moved.
+	for (const name of [...new Set([...STATUSES_363, ...STATUSES_371])]) {
+		assert.equal(isIdle(MachineStatus.read(name)), name === "idle", name);
+	}
+	assert.equal(isIdle(MachineStatus.read("held")), false);
+	for (const raw of ["warpDrive", "Idle", "idle ", "", undefined, null]) {
+		assert.equal(isIdle(MachineStatus.read(raw)), false, String(raw));
 	}
 });
 
@@ -123,11 +145,81 @@ test("a status that is no text at all is unknown and still not blank", () => {
 	}
 });
 
-test("no component compares state.status to a literal itself", () => {
-	// Positive control: the pattern matches the form main had in Shell.tsx.
-	const pattern = /state\.status\s*[!=]==/;
-	assert.ok(pattern.test(`"chip-ok": app.om.om.state.status === "idle",`));
-	for (const rel of ["../src/shell/Shell.tsx", "../src/cards/ActiveJobCard.tsx", "../src/cards/FileCards.tsx", "../src/om/job.ts"]) {
-		assert.equal(pattern.test(read(rel)), false, `${rel} must ask om/machineStatus.ts`);
+// --- the fence: nothing outside om/machineStatus.ts compares a status to a status literal ---
+
+/** Every .ts and .tsx file under src/, as paths from src/ with forward slashes. */
+function sourceFiles(): string[] {
+	const root = fileURLToPath(new URL("../src/", import.meta.url));
+	return readdirSync(root, { recursive: true, encoding: "utf8" })
+		.map(p => p.replaceAll("\\", "/"))
+		.filter(p => /\.tsx?$/.test(p))
+		.sort();
+}
+
+/**
+ * Comparisons of a status value to a machine-status literal, either way
+ * round: the last name of the value ends in "status" (state.status, a local
+ * named status, machineStatus()), and the literal is one of the vendored
+ * statuses. A chip colour (statusTone() === "busy") is not a status: its name
+ * does not end in one.
+ *
+ * The connection's own status (om.connection.status, a different field with
+ * its own vocabulary, which also has a "disconnected") is not a machine
+ * status and is left out by name.
+ *
+ * What this cannot see: a status copied into a name that does not end in "status",
+ * a list of literals searched with includes, and a switch on the raw text.
+ */
+function statusComparisons(source: string, statuses: readonly string[]): string[] {
+	const literal = "[\"'" + "\x60" + "](?:" + statuses.join("|") + ")[\"'" + "\x60" + "]";
+	const operand = "[\\w$.?!()\\[\\]]+";
+	const either = new RegExp("(" + operand + ")\\s*[!=]==?\\s*" + literal + "|" + literal + "\\s*[!=]==?\\s*(" + operand + ")", "g");
+	const found: string[] = [];
+	for (const m of source.matchAll(either)) {
+		const value = (m[1] ?? m[2])!;
+		const lastName = value.replace(/[()!?\[\]]+$/, "").split(/\??\./).pop()!;
+		if (!/status$/i.test(lastName)) continue;
+		if (/(^|\.)connection\??\.status$/.test(value)) continue;
+		found.push(m[0]);
 	}
+	return found;
+}
+
+test("the fence's pattern sees the forms it must and leaves the others alone", () => {
+	const statuses = [...new Set([...STATUSES_363, ...STATUSES_371])];
+	const caught = [
+		'"chip-ok": app.om.om.state.status === "idle",', // main, Shell.tsx
+		'if (status !== "idle") return;', // an alias, as shaping/preconditions.ts had
+		"if (om.state?.status == 'held') {}",
+		'const p = "paused" === props.status;',
+		'when={machineStatus() !== "processing"}',
+		'if (s.state.status!=="busy") {}',
+	];
+	for (const line of caught) assert.equal(statusComparisons(line, statuses).length, 1, line);
+	const left = [
+		'<Show when={app.om.connection.status === "disconnected"}>', // the connection, not the machine
+		'om.connection?.status !== "disconnected"',
+		'"is-pending": state() === "idle",', // a button's own send state
+		'"chip-busy": statusTone() === "busy",', // a chip colour from preflightTone
+		'if (f.status === "ok") {}', // not a machine status
+		'status() === "saving"',
+		'case "idle":',
+	];
+	for (const line of left) assert.deepEqual(statusComparisons(line, statuses), [], line);
+});
+
+test("nothing under src/ but om/machineStatus.ts compares a status to a status literal", () => {
+	const statuses = [...new Set([...STATUSES_363, ...STATUSES_371])];
+	const files = sourceFiles();
+	// The walk is alive: it reached the four files main compared in, and the
+	// one file that is allowed to.
+	for (const must of ["shell/Shell.tsx", "cards/ActiveJobCard.tsx", "cards/FileCards.tsx", "om/job.ts", "shaping/preconditions.ts", "om/machineStatus.ts"]) {
+		assert.ok(files.includes(must), must + " was scanned");
+	}
+	const offenders: string[] = [];
+	for (const rel of files) {
+		if (rel === "om/machineStatus.ts") continue;
+		for (const hit of statusComparisons(read("../src/" + rel), statuses)) offenders.push(rel + ": " + hit);
+	}
+	assert.deepEqual(offenders, [], "ask om/machineStatus.ts");
 });

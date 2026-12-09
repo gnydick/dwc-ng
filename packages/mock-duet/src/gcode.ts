@@ -292,6 +292,9 @@ function executeLine(machine: Machine, line: string): string {
 			return machine.feedHold(param("S") === 1);
 		case "M0":
 		case "M2":
+			// RRF 3.7.1 GCodes2.cpp case 0: a hold with no print is not cancelled;
+			// the board refuses and the hold stays until M24.
+			if (machine.feedHeld && om.job.file === null) return `Error: ${code}: Pause the print before attempting to cancel it`;
 			if (om.state.status === "paused" || om.state.status === "processing" || om.state.status === "held") machine.finishJob(true);
 			return "";
 		// Clear a latched heater fault. RRF refuses to heat until this runs, so
