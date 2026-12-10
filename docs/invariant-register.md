@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 217 invariants · 190 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 219 invariants · 192 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -123,7 +123,7 @@ in the diff that drops it.
 
 **Debt — promotion.** nothing makes a NEW board-changing flow use `commit` rather than `task` — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing the connector's write methods to this service only inside `commit`'s `effect`, so a write outside one does not compile
 
-`packages/ui/src/compose/shapingService.ts:1030`
+`packages/ui/src/compose/shapingService.ts:1058`
 
 ### `compose/a-shaped-fingerprint-cannot-become-a-baseline` — rung 8
 
@@ -131,7 +131,7 @@ in the diff that drops it.
 
 **Why.** a baseline measured through a shaper ranks against modes that are not there, applies, and re-measures — nothing downstream can detect it and the output looks clean
 
-`packages/ui/src/compose/shapingService.ts:139`
+`packages/ui/src/compose/shapingService.ts:140`
 
 ### `compose/a-superseded-write-lands-nowhere` — rung 6
 
@@ -141,7 +141,7 @@ in the diff that drops it.
 
 **Debt — promotion.** a flow that asked for a FRESH lease after an `await` would write as if it were new — a bypass route, which is what rung 6 fails to. Promote to 7 by making `Epoch.lease` private to `task` and to the synchronous `act`, so a lease cannot be taken mid-flow
 
-`packages/ui/src/compose/shapingService.ts:241`
+`packages/ui/src/compose/shapingService.ts:242`
 
 ### `compose/accel-reports-are-asked-by-the-service-not-by-a-mount` — rung 6
 
@@ -186,6 +186,16 @@ in the diff that drops it.
 **Debt — promotion.** promote by branding the parsed composition so a stored blob cannot be cast into slot position at a future load site.
 
 `packages/ui/src/compose/composition.ts:16`
+
+### `compose/configured-after-a-write-is-a-read-made-after-it` — rung 6
+
+**Mechanism.** choke-point — `applyShaper` is the one flow that uploads `toolMacroPath`, and it calls this in the `finally` of that upload. `forget` (util/latestRead.ts) empties the tool's copy and retires the reads out for it in one call, so the next value the copy can hold comes from a read begun after this. test/shaping-configured-read.test.ts resets the screen while the upload is on the wire, on a card that does not keep the write
+
+**Why.** a RESET during the upload read the old file and ended the apply's hold on the screen, so no check followed the write. The apply then stored the line it had sent as the file's reading (#286)
+
+**Debt — promotion.** a NEW flow that uploads the macro must call this itself. Promote with `the-tpost-file-is-checked-after-every-action`'s promotion: hand the connector's write methods out only inside `Epoch.commit`'s `effect`, and make this part of that step
+
+`packages/ui/src/compose/shapingService.ts:1002`
 
 ## compose/controls
 
@@ -261,7 +271,7 @@ in the diff that drops it.
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1226`
+`packages/ui/src/compose/shapingService.ts:1256`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -333,17 +343,15 @@ in the diff that drops it.
 
 **Debt — promotion.** a NEW flow that changes the macro and is not one of those three signals is not followed by a check — a new bypass route. Promote by making the check part of `Epoch.commit`'s `screen` step
 
-`packages/ui/src/compose/shapingService.ts:1563`
+`packages/ui/src/compose/shapingService.ts:1594`
 
-### `compose/the-tpost-reading-is-the-latest-read` — rung 6
+### `compose/the-tpost-reading-is-the-latest-read` — rung 7
 
-**Mechanism.** choke-point — `checkMacro` is the one reader of a tool's macro for the screen and `putMacro` the one writer of this copy. Each read takes the tool's next ticket and its answer lands only while that ticket is still the newest, so a slow read cannot land over a later one. test/shaping-configured-read.test.ts answers two reads in the wrong order
+**Mechanism.** sole-constructor — the copy lives in `macroReads` (util/latestRead.ts), which is handed the signal and returns no setter. A reading is stored only by the function `begin` hands a read that is going out, and that function is dead once a later read of the tool begins or the copy is forgotten. So a slow read cannot land over a later one, and a read from a connection that has gone cannot land at all: the disconnect's `forgetAll` empties the copy and retires the reads in one call. test/shaping-configured-read.test.ts answers two reads in the wrong order, and answers one after a disconnect
 
-**Why.** every action that can change the file is followed by a read (#286), so two reads are often out at once. The older one landing last would put back a file the card no longer holds
+**Why.** every action that can change the file is followed by a read (#286), so two reads are often out at once. The older one landing last would put back a file the card no longer holds. And a disconnect emptied the copy while the old connection's read was still out, which then showed the old machine's line on the new connection @limit this is about the one copy. Nothing stops a new flow downloading `toolMacroPath` for itself and holding a second one; a type for the macro's text that only `checkMacro` can make would
 
-**Debt — promotion.** nothing stops a new flow downloading `toolMacroPath` for itself and holding a second copy. Promote to 7 by giving the macro's text a type only `checkMacro` can make
-
-`packages/ui/src/compose/shapingService.ts:948`
+`packages/ui/src/compose/shapingService.ts:949`
 
 ### `compose/tool-change-disarms` — rung 6
 
@@ -351,7 +359,7 @@ in the diff that drops it.
 
 **Why.** before this, an arm payload carrying its OWN tool (`{ kind: "save", tool }`) was how a stale arm was DETECTED — `save()` compared `armed().tool` against `svc.tool()` on every click. The review that closed GIT_90 round 2 traced every such comparison and found no reachable mis-save, but the mismatch was still REPRESENTABLE: two copies of "which tool" existed in the running code, and only careful reading kept them from disagreeing. Gabe, invoking cant-break-by-design: "it shouldn't be possible to mismatch tool identification in the same active code." Removing the second copy (the arm payloads no longer carry a tool at all — ShapingCards.tsx's Decay/Sweep/Capture save arms) and disarming on every tool change makes a stale arm impossible to CLICK rather than merely unprofitable to click: by the time a second click could fire a write, the control has already reverted to unarmed.
 
-`packages/ui/src/compose/shapingService.ts:753`
+`packages/ui/src/compose/shapingService.ts:754`
 
 ## config
 
@@ -2002,6 +2010,14 @@ in the diff that drops it.
 `packages/ui/src/index.css:181`
 
 ## util
+
+### `util/a-held-read-is-the-latest-read-begun` — rung 7
+
+**Mechanism.** sole-constructor — the signal's setter is taken as an argument and is reachable from nothing this returns. A value is stored only through the function `begin` returns, and `forget` and `forgetAll` empty a slot and retire every read out for it in the same call: there is no way to empty one without retiring the other. A ticket is never issued twice, so emptying the table cannot make an old ticket current again. test/latest-read.test.ts
+
+**Why.** the Shaping screen kept its ticket table apart from the signal (#286). A disconnect emptied the signal and left the tickets standing, so a download from the old connection landed in the emptied slot @limit the caller must pass a signal nobody else holds the setter of. A caller that keeps the setter has a second writer, and this cannot see it
+
+`packages/ui/src/util/latestRead.ts:11`
 
 ### `util/closed-unions-stay-total` — rung 7
 

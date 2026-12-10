@@ -47,6 +47,15 @@ function heldService() {
 	return { held, base: { ...base, connector, om } };
 }
 
+/**
+ * The same machine, connected: a one-tool board, so the service's own reads
+ * of the card (the tool's macro, #286) go out and are held like the rest.
+ */
+function connected(base: ReturnType<typeof heldService>["base"]): ReturnType<typeof heldService>["base"] {
+	const om = { om: { tools: [{ number: 0 }], boards: [{ firmwareVersion: "3.7.1" }] } } as unknown as typeof base.om;
+	return { ...base, connected: () => true, om };
+}
+
 /** Let every promise chain already resolved run to its end. */
 const settle = async (): Promise<void> => {
 	// A macrotask turn drains every microtask queued before it, however long
@@ -246,10 +255,13 @@ test("an apply the board REFUSED after a RESET records nothing: there is no effe
 	});
 });
 
-test("a macro apply: RESET after the tpost upload is accepted — the store matches the file, and the macro row is closed rather than stale", async () => {
+test("a macro apply: RESET after the tpost upload is accepted — the store matches the file, and the row holds a read made after the upload", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
-		const svc = shapingService(base);
+		// Connected: the file is read on load, and again whenever it may have
+		// changed (#286). A machine that is not connected holds no reading.
+		const svc = shapingService(connected(base));
+		await settle();
 		// The operator has the tool's macro row open, showing the OLD line.
 		svc.toggleMacro(0);
 		held[0]!.release('M593 P"none"\n');
@@ -262,20 +274,30 @@ test("a macro apply: RESET after the tpost upload is accepted — the store matc
 		assert.match(held[2]!.what, /^upload .*tpost0\.g/, "the rewritten macro is on the wire");
 
 		svc.reset();
+		await settle();
+		assert.match(held[3]!.what, /^download .*tpost0\.g/, "the fixture: RESET reads the file while the upload is still out");
 		held[2]!.release();
 		await settle();
 
 		// #278: RESET closed the row, as a fresh load has it. #286: what the
-		// file says is the card's and not the row's, so it is the line the
-		// board accepted — not the old one the row showed before the reset.
+		// row holds is a read of the file, and only one begun after the upload
+		// ended. Not the old line, not RESET's read, not the line the app sent.
 		assert.equal(svc.macroOpen(0), false);
-		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"zvd" F40 S0.1' }, "not the old line the row showed before the reset");
+		assert.equal(svc.macroFor(0).kind, "reading", "the old line is gone and nothing has been read since the write");
+		assert.match(held[4]!.what, /^download .*tpost0\.g/, "a read of the file follows the upload");
+		held[3]!.release('; tpost0\nM593 P"none"\n');
+		await settle();
+		assert.equal(svc.macroFor(0).kind, "reading", "RESET's read began before the upload ended, and is not shown");
+		held[4]!.release('; tpost0\nM593 P"zvd" F40 S0.1\n');
+		await settle();
+		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"zvd" F40 S0.1' });
 		assert.deepEqual(svc.resultsFor(0).applied, ZVD);
-		assert.match(held[3]!.what, /^upload .*tool0\.json/, "and the results file is written to match");
-		held[3]!.release();
+		assert.match(held[5]!.what, /^upload .*tool0\.json/, "and the results file is written to match");
+		held[5]!.release();
 		await applying;
 		await settle();
 		assert.equal(svc.applyState().kind, "idle", "the screen stays reset");
+		assert.equal(held.length, 6, "and nothing more is asked of the board");
 		dispose();
 	});
 });
@@ -283,7 +305,8 @@ test("a macro apply: RESET after the tpost upload is accepted — the store matc
 test("positive control: a macro apply nobody reset does correct the open macro row", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
-		const svc = shapingService(base);
+		const svc = shapingService(connected(base));
+		await settle();
 		svc.toggleMacro(0);
 		held[0]!.release('M593 P"none"\n');
 		await settle();
@@ -292,10 +315,15 @@ test("positive control: a macro apply nobody reset does correct the open macro r
 		await settle();
 		held[2]!.release();
 		await settle();
-		const line = svc.macroFor(0);
-		assert.match(line.kind === "line" ? line.line : "", /^M593 P"zvd" F40/, "the row says what the file now says");
+		assert.match(held[3]!.what, /^upload .*tool0\.json/);
 		held[3]!.release();
 		await applying;
+		await settle();
+		assert.match(held[4]!.what, /^download .*tpost0\.g/, "the file is read once the apply has ended");
+		held[4]!.release('; tpost0\nM593 P"zvd" F40 S0.1\n');
+		await settle();
+		const line = svc.macroFor(0);
+		assert.match(line.kind === "line" ? line.line : "", /^M593 P"zvd" F40/, "the row says what the file now says");
 		dispose();
 	});
 });
