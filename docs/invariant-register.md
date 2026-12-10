@@ -175,7 +175,7 @@ in the diff that drops it.
 
 **Why.** a delete that removes a card from every screen at once is exactly the action whose scope the operator must see before confirming — "delete this card?" cannot precede stripping it from screens they forgot it was on. The plan freezes usage at arm time; the studio is modal over composition edits, so the frozen report cannot go stale between the two clicks
 
-`packages/ui/src/compose/screens.ts:624`
+`packages/ui/src/compose/screens.ts:629`
 
 ### `compose/composition-degrades-per-slot` — rung 6
 
@@ -325,7 +325,7 @@ in the diff that drops it.
 
 **Why.** Save applies this browser's edits to the file on the card (#198), and an edit is "differs from the save base". A rect copied from the canvas that no gesture produced differed from a base that had no rect, so a browser that moved nothing reverted a card another browser had moved @limit a canvas that is stale AND on a screen whose layout this browser has also changed since (without opening it, which would have dropped the canvas) is still captured: the two causes of a changed basis are not told apart per card @limit value equality only (Gabe, 2026-12-06). A card pushed aside by a neighbour's drag differs from its resolved rect and IS written; and a saved card dragged back to its coded spot is written at that spot, not un-saved. Both finer points stay on #146
 
-`packages/ui/src/compose/screens.ts:498`
+`packages/ui/src/compose/screens.ts:503`
 
 ### `compose/services-die-with-their-screen` — rung 7
 
