@@ -19,6 +19,8 @@ import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { hz } from "../src/shaping/engine/units.ts";
 import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
+import { emptyResults, RESULTS_PATH, type ToolResults } from "../src/shaping/results.ts";
+import { serializeResults } from "../src/shaping/resultsCodec.ts";
 import { findShapingNote, toolMacroPath, toolRowOf } from "../src/shaping/toolMacro.ts";
 import { measuredUnder, prototypeFingerprint, stubShapingBase } from "./helpers/shaping.ts";
 
@@ -38,6 +40,8 @@ function machine(files: Record<string, string>, tools = 4) {
 	let out = 0;
 	let mostOut = 0;
 	let hold: Array<() => void> | null = null;
+	/** Paths whose download fails as a transfer, not as a missing file. */
+	const broken = new Set<string>();
 	const connector = {
 		sendCode: async (code: string): Promise<string> => { calls.push(String(code)); return ""; },
 		upload: async (path: string, content: string): Promise<void> => {
@@ -51,6 +55,7 @@ function machine(files: Record<string, string>, tools = 4) {
 			mostOut = Math.max(mostOut, out);
 			try {
 				if (hold !== null) await new Promise<void>(resolve => { hold!.push(resolve); });
+				if (broken.has(path)) throw new Error(`rr_download?name=${path}: HTTP 503`);
 				const text = files[path];
 				if (text === undefined) throw new FileNotFoundError(path);
 				return text;
@@ -63,7 +68,7 @@ function machine(files: Record<string, string>, tools = 4) {
 	const base = stubShapingBase();
 	const om = { om: { tools: Array.from({ length: tools }, (_, number) => ({ number })), boards: [{ firmwareVersion: "3.7.1" }] } } as unknown as typeof base.om;
 	return {
-		calls, files, setConnected,
+		calls, files, setConnected, broken,
 		base: { ...base, connector, connected, om },
 		mostOut: (): number => mostOut,
 		hold: (): void => { hold = []; },
@@ -225,6 +230,120 @@ test("SAVE for a tool with no measurement writes no comment, and removes a stale
 		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"zvd" F40 S0.1' });
 		dispose();
 	});
+});
+
+/* ------------------------- SAVE, by what the results file's read came back as */
+
+/**
+ * The comment is removed only when the tool's results file has ANSWERED that
+ * there is no measurement. A file this page has not read, could not read, or
+ * cannot parse says nothing about the tool, and a SAVE then must not take
+ * away a comment an earlier SAVE wrote (#286 review).
+ *
+ * One test per way a read can end. Each file starts with a comment that is
+ * not the one a SAVE here would write, so "kept" and "written" cannot be
+ * mistaken for each other.
+ */
+const STALE = "; dwc-ng shaping: X 1.0Hz z0.001, measured 2020-01-01";
+const ZVD_LINE = 'M593 P"zvd" F40 S0.1';
+
+/** A results file for `tool`, measured on 2026-12-10 or not at all. */
+const resultsFile = (tool: number, measured: boolean): string => {
+	const under = measuredUnder();
+	const results: ToolResults = measured
+		? { ...emptyResults(tool), measurement: { fingerprint: prototypeFingerprint(), captures: [], provenance: under.kind === "measured" ? { ...under, at: "2026-12-10T09:14:02" } : under } }
+		: emptyResults(tool);
+	return serializeResults(results);
+};
+
+type ReadCase = {
+	readonly name: string;
+	/** The tool that is saved. */
+	readonly tool: number;
+	/** How many tools the machine reports: 0 leaves every tool but T0 unread. */
+	readonly tools: number;
+	/** Put the results file's state on the card. */
+	readonly card: (m: ReturnType<typeof machine>) => void;
+	readonly expect: "written" | "removed" | "kept";
+};
+
+const READ_CASES: readonly ReadCase[] = [
+	{ name: "a results file with a measurement", tool: 0, tools: 4, expect: "written", card: m => { m.files[RESULTS_PATH(0)] = resultsFile(0, true); } },
+	{ name: "a results file with no measurement", tool: 0, tools: 4, expect: "removed", card: m => { m.files[RESULTS_PATH(0)] = resultsFile(0, false); } },
+	{ name: "no results file on the card", tool: 0, tools: 4, expect: "removed", card: () => undefined },
+	{ name: "a results file nobody has read", tool: 1, tools: 0, expect: "kept", card: m => { m.files[RESULTS_PATH(1)] = resultsFile(1, true); } },
+	{ name: "a results file whose read failed", tool: 0, tools: 4, expect: "kept", card: m => { m.files[RESULTS_PATH(0)] = resultsFile(0, true); m.broken.add(RESULTS_PATH(0)); } },
+	{ name: "a results file this build cannot parse", tool: 0, tools: 4, expect: "kept", card: m => { m.files[RESULTS_PATH(0)] = "not a shaping results file"; } },
+];
+
+for (const c of READ_CASES) {
+	test(`SAVE over ${c.name}: the comment is ${c.expect}`, async () => {
+		await createRoot(async dispose => {
+			const path = toolMacroPath(c.tool);
+			const m = machine({ [path]: `; tpost\n${STALE}\n${EI2_LINE}\nM400\n` }, c.tools);
+			c.card(m);
+			const svc = shapingService(m.base);
+			await settle();
+			if (c.expect === "kept" && c.tool !== 0) {
+				assert.equal(m.calls.includes(`download ${RESULTS_PATH(c.tool)}`), false, "the fixture: this tool's results file was never asked for");
+			}
+
+			await svc.applyShaper(c.tool, ZVD, "macro");
+			await settle();
+
+			const text = m.files[path]!;
+			assert.equal(text.includes(ZVD_LINE), true, "the fixture: the SAVE wrote the line");
+			const note = findShapingNote(text);
+			if (c.expect === "kept") {
+				assert.equal(text, `; tpost\n${STALE}\n${ZVD_LINE}\nM400\n`, "the comment is exactly where and what it was");
+			} else if (c.expect === "removed") {
+				assert.equal(note, null);
+			} else {
+				const fp = prototypeFingerprint();
+				assert.notEqual(note, STALE);
+				assert.match(note!, new RegExp(`X ${fp.X!.f.toFixed(1)}Hz z${fp.X!.zeta.toFixed(3)}`));
+				assert.match(note!, /measured 2026-12-10$/);
+				assert.equal(text.split("dwc-ng shaping:").length - 1, 1, "one comment, never two");
+			}
+			dispose();
+		});
+	});
+}
+
+test("SAVE with the results file unread, failed or foreign, and no comment in the file: none is written", async () => {
+	for (const c of READ_CASES.filter(k => k.expect === "kept")) {
+		await createRoot(async dispose => {
+			const path = toolMacroPath(c.tool);
+			const m = machine({ [path]: `${EI2_LINE}\n` }, c.tools);
+			c.card(m);
+			const svc = shapingService(m.base);
+			await settle();
+			await svc.applyShaper(c.tool, ZVD, "macro");
+			await settle();
+			assert.equal(m.files[path], `${ZVD_LINE}\n`, c.name);
+			dispose();
+		});
+	}
+});
+
+test("SAVE with a measurement made in this session writes its comment, whatever the results file's read came back as", async () => {
+	for (const c of READ_CASES.filter(k => k.expect === "kept")) {
+		await createRoot(async dispose => {
+			const path = toolMacroPath(c.tool);
+			const m = machine({ [path]: `${STALE}\n${EI2_LINE}\n` }, c.tools);
+			c.card(m);
+			const svc = shapingService(m.base);
+			await settle();
+			measure(svc, c.tool);
+			await svc.applyShaper(c.tool, ZVD, "macro");
+			await settle();
+			const note = findShapingNote(m.files[path]!);
+			assert.notEqual(note, STALE, c.name);
+			assert.match(note!, /measured 2026-12-10$/, c.name);
+			assert.equal(m.files[path]!.split("dwc-ng shaping:").length - 1, 1, c.name);
+			dispose();
+		});
+	}
 });
 
 test("Send writes no file: the comment is SAVE's alone", async () => {

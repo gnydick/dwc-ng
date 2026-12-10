@@ -173,19 +173,59 @@ export function findShapingNote(text: string): string | null {
 }
 
 /**
+ * What a SAVE does with the file's comment line.
+ *
+ * @invariant a-save-that-does-not-know-keeps-the-comment
+ * @rung 8  illegal state unrepresentable — "write this comment", "there is no
+ *          measurement, remove it" and "this page does not know, leave it" are
+ *          three arms of one union, and `writeShaping` takes nothing else. No
+ *          value of this type says two of them: the `string | null` it
+ *          replaces had one null for both "remove" and "do not know". The
+ *          switch in `writeShaping` has no default arm, so a fourth arm does
+ *          not compile until it is handled
+ * @why SAVE built the comment from the tool's measurement as the page held
+ *      it. A results file not read yet, one whose read failed and one this
+ *      build cannot parse all showed as "no measurement", and SAVE removed a
+ *      comment an earlier SAVE had written (#286 review)
+ * @note which arm a SAVE passes is decided from the results store's own read
+ *       (shaping/store.ts `measurementOf`), in compose/shapingService.ts
+ *       `applyShaper`. test/shaping-tpost-table-reads.test.ts walks one SAVE
+ *       per way a read can end
+ */
+export type ShapingNoteWrite =
+	/** The measurement is known: this is its comment. Every older one goes. */
+	| { readonly kind: "write"; readonly note: string }
+	/** The tool is known to have no measurement to state. No comment is left. */
+	| { readonly kind: "remove" }
+	/** The tool's measurement is not known. The file's comment is not touched. */
+	| { readonly kind: "keep" };
+
+/**
+ * What SAVE does with the comment for a measurement that IS known: write it,
+ * or remove it when no axis has a mode to state. Never `keep`: that is for a
+ * measurement nobody could read, and this is handed one.
+ */
+export function shapingNoteWrite(measured: { readonly X: MeasuredAxis | null; readonly Y: MeasuredAxis | null }, at: string | null): Extract<ShapingNoteWrite, { kind: "write" | "remove" }> {
+	const note = shapingNoteLine(measured, at);
+	return note === null ? { kind: "remove" } : { kind: "write", note };
+}
+
+/**
  * The file as SAVE leaves it: the shaping line replaced or appended
- * (`replaceShapingLine`), every comment line of ours removed, and `note`
- * written directly above the shaping line, at its indent, when there is one.
+ * (`replaceShapingLine`), and the comment line as `note` says — written
+ * directly above the shaping line at its indent with every older one removed,
+ * all removed, or left exactly as the file has it.
  *
  * @invariant save-writes-the-line-and-its-comment-in-one-act
  * @rung 6  choke-point — this is the one function that writes the comment,
  *          and it places it from the same "last active M593" answer the
  *          reader uses, after `replaceShapingLine` has made that line.
  *          The service's SAVE calls this and nothing else to build the file
- *          (compose/shapingService.ts `applyShaper`). Every old comment line
- *          goes before the new one is written, so there is at most one, and a
- *          null `note` leaves none. test/shaping-tpost-table.test.ts walks
- *          replace, append, an `if` block, CRLF, a stale comment and two
+ *          (compose/shapingService.ts `applyShaper`). On `write`, every old
+ *          comment line goes before the new one is written, so there is at
+ *          most one; `remove` leaves none; `keep` changes the shaping line
+ *          alone. test/shaping-tpost-table.test.ts walks replace, append, an
+ *          `if` block, CRLF, a stale comment, two, and a kept one
  * @why the table's X and Y come from the comment and its Shaper, F and S from
  *      the line. Written by two calls, a file could keep the comment of the
  *      shaper before this one, and the row would show a measurement beside a
@@ -194,19 +234,36 @@ export function findShapingNote(text: string): string | null {
  *       the comment. Promote with `one-answer-to-which-line-is-the-shaper`:
  *       a type for the file's next text that only this function makes
  */
-export function writeShaping(text: string, line: string, note: string | null): string {
-	const crlf = text.includes("\r\n");
-	const rows = replaceShapingLine(text, line).split(/\r?\n/).filter(row => !NOTE_START.test(row));
-	if (note !== null) {
-		let target = -1;
-		for (let i = 0; i < rows.length; i++) {
-			const t = rows[i]!.trim();
-			if (!t.startsWith(";") && /^M593\b/i.test(t)) target = i;
+export function writeShaping(text: string, line: string, note: ShapingNoteWrite): string {
+	const replaced = replaceShapingLine(text, line);
+	switch (note.kind) {
+		case "keep":
+			return replaced;
+		case "remove": {
+			const { rows, eol } = withoutNotes(text, replaced);
+			return rows.join(eol);
 		}
-		// `replaceShapingLine` has just made sure there is one.
-		if (target >= 0) rows.splice(target, 0, `${/^\s*/.exec(rows[target]!)?.[0] ?? ""}${note}`);
+		case "write": {
+			const { rows, eol } = withoutNotes(text, replaced);
+			let target = -1;
+			for (let i = 0; i < rows.length; i++) {
+				const t = rows[i]!.trim();
+				if (!t.startsWith(";") && /^M593\b/i.test(t)) target = i;
+			}
+			// `replaceShapingLine` has just made sure there is one.
+			if (target >= 0) rows.splice(target, 0, `${/^\s*/.exec(rows[target]!)?.[0] ?? ""}${note.note}`);
+			return rows.join(eol);
+		}
 	}
-	return rows.join(crlf ? "\r\n" : "\n");
+}
+
+/** `replaced`'s rows with every comment line of ours gone, and the line
+ *  ending `text` uses to put them back together with. */
+function withoutNotes(text: string, replaced: string): { rows: string[]; eol: string } {
+	return {
+		rows: replaced.split(/\r?\n/).filter(row => !NOTE_START.test(row)),
+		eol: text.includes("\r\n") ? "\r\n" : "\n",
+	};
 }
 
 /**

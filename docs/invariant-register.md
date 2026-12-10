@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 223 invariants · 196 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 225 invariants · 198 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -249,7 +249,7 @@ in the diff that drops it.
 
 **Debt — promotion.** the selected tool's read and this walk are two readers, so two tpost downloads can be out at once. Promote by one queue for every read of the card that this service makes
 
-`packages/ui/src/compose/shapingService.ts:1634`
+`packages/ui/src/compose/shapingService.ts:1646`
 
 ### `compose/header-abort-sends-without-the-lab` — rung 6
 
@@ -281,7 +281,7 @@ in the diff that drops it.
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1244`
+`packages/ui/src/compose/shapingService.ts:1256`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -353,7 +353,7 @@ in the diff that drops it.
 
 **Debt — promotion.** a NEW flow that changes the macro and is not one of those three signals is not followed by a check — a new bypass route. Promote by making the check part of `Epoch.commit`'s `screen` step
 
-`packages/ui/src/compose/shapingService.ts:1582`
+`packages/ui/src/compose/shapingService.ts:1594`
 
 ### `compose/the-tpost-reading-is-the-latest-read` — rung 7
 
@@ -1435,6 +1435,14 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/preconditions.ts:442`
 
+### `shaping/a-save-that-does-not-know-keeps-the-comment` — rung 8
+
+**Mechanism.** illegal state unrepresentable — "write this comment", "there is no measurement, remove it" and "this page does not know, leave it" are three arms of one union, and `writeShaping` takes nothing else. No value of this type says two of them: the `string | null` it replaces had one null for both "remove" and "do not know". The switch in `writeShaping` has no default arm, so a fourth arm does not compile until it is handled
+
+**Why.** SAVE built the comment from the tool's measurement as the page held it. A results file not read yet, one whose read failed and one this build cannot parse all showed as "no measurement", and SAVE removed a comment an earlier SAVE had written (#286 review) @note which arm a SAVE passes is decided from the results store's own read (shaping/store.ts `measurementOf`), in compose/shapingService.ts `applyShaper`. test/shaping-tpost-table-reads.test.ts walks one SAVE per way a read can end
+
+`packages/ui/src/shaping/toolMacro.ts:178`
+
 ### `shaping/a-selection-is-one-of-this-tools-own-results` — rung 7
 
 **Mechanism.** sole-constructor type — `Selection` carries `selectionBrand`, a `unique symbol` declared in this module and never exported, so an object literal of that type cannot be written anywhere else: a second route to a selection is a compile error, not a review catch. `made` is the only expression in the program that produces one, it is module-private, and both of its call sites are inside `selectionOf`. Neither can hand it a foreign spec: one passes what `findSpec` located inside the `ToolResults` argument, the other passes what `recommendation` returned, which is itself an element of `r.verified` or `r.candidates`. A `SpecKey` naming nothing in `r` — the previous tool's shaper, a spec dropped by a re-rank — resolves to the default rather than to itself, so the stale-key state has no representation to reach.
@@ -1449,7 +1457,7 @@ in the diff that drops it.
 
 **Why.** the table showed a tool's X and Y from its results file and a state word from this app's record (#286). Gabe, 2026-12-10: "back in the table should be values written to the tpost file" @limit the card must call this with `svc.macroFor(n)` for the row's own tool. That is a source assertion in the same test (rung 3)
 
-`packages/ui/src/shaping/toolMacro.ts:355`
+`packages/ui/src/shaping/toolMacro.ts:412`
 
 ### `shaping/a-verify-run-names-the-shaper-it-installs` — rung 8
 
@@ -1465,7 +1473,7 @@ in the diff that drops it.
 
 **Why.** a failed read was stored as an empty record — the same value as "no file" — and unsaved work was a whole record built on it. A dropped request at load, then any save, replaced a tool's measurement, sweep and ranking with whatever the session had made since. Round 2 of #258 added a write nobody asks for, which made the exposure larger (Gabe, 2026-12-09: "yes, fix it in 258"). The same rule as the configuration file's (#198): read, lay the change over what was read, and refuse when the read failed @limit the brand is defeated by `as Written`, as every TypeScript brand is. test/shaping-results-read-failed.test.ts backstops the two writers through a card that fails its reads @note a file this build cannot PARSE is refused too. It may be a newer build's. Until this change a save wrote over it
 
-`packages/ui/src/shaping/store.ts:502`
+`packages/ui/src/shaping/store.ts:564`
 
 ### `shaping/absence-of-a-file-is-not-evidence-about-memory` — rung 6
 
@@ -1515,7 +1523,7 @@ in the diff that drops it.
 
 **Why.** the screen said "applied" from the results file's record (#286). That record is this app's note of what it once did. A file edited by hand, a write the card did not keep, or a record a Measure left standing made the screen state a shaper that the macro did not hold @limit the line read is the module's one answer to "which line is the shaper": the last active `M593`. A line inside an `if` block reads as configured although the firmware may not run it
 
-`packages/ui/src/shaping/toolMacro.ts:291`
+`packages/ui/src/shaping/toolMacro.ts:348`
 
 ### `shaping/editor-adds-no-second-envelope-gate` — rung 6
 
@@ -1709,6 +1717,14 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/procedure.ts:1035`
 
+### `shaping/no-measurement-is-said-only-by-a-read-that-answered` — rung 7
+
+**Mechanism.** sole-constructor type — the type carries a brand whose key this module declares and never exports, and `heldFrom` below is the one function that mints it. `heldFrom` says `none` only for a `Readable`: the card's read came back as a file with no measurement, or as no file. A tool never read, a read that failed and a file this build cannot parse are not assignable to that parameter and come out `unknown`. It is DERIVED from the card mirror and the session's work on every call, so there is no second record of the read to disagree with the first @limit the brand is defeated by `as MeasurementHeld`, as every TypeScript brand is. test/shaping-tpost-table-reads.test.ts backstops it with one SAVE per way a read can end
+
+**Why.** `resultsFor` gives the empty record for all four of "no file", "not read", "read failed" and "not a file this build understands". SAVE read `measurement === null` off it as "this tool has none" and took the tool's comment out of `tpost<N>.g` (#286 review) @note this covers a reader that asks `measurementOf`. `resultsFor(n) .measurement === null` is still there for any reader to test, and it still cannot tell the four apart: a reader that acts on "no measurement" asks here
+
+`packages/ui/src/shaping/store.ts:268`
+
 ### `shaping/one-answer-to-which-line-is-the-shaper` — rung 6
 
 **Mechanism.** choke-point — `findShapingLine` and this share the "last non-comment M593 wins" rule in one module, and it is the only route by which the UI edits a tool macro. A second writer elsewhere could still disagree; there is none, and a test pins the pair against the same fixtures
@@ -1797,7 +1813,7 @@ in the diff that drops it.
 
 **Debt — promotion.** nothing stops a third writer calling `conn.upload` beside these. Promote with `results-persist-through-one-writer`'s own debt: a branded path only `writeFile` can address
 
-`packages/ui/src/shaping/store.ts:455`
+`packages/ui/src/shaping/store.ts:517`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
@@ -1809,13 +1825,13 @@ in the diff that drops it.
 
 ### `shaping/save-writes-the-line-and-its-comment-in-one-act` — rung 6
 
-**Mechanism.** choke-point — this is the one function that writes the comment, and it places it from the same "last active M593" answer the reader uses, after `replaceShapingLine` has made that line. The service's SAVE calls this and nothing else to build the file (compose/shapingService.ts `applyShaper`). Every old comment line goes before the new one is written, so there is at most one, and a null `note` leaves none. test/shaping-tpost-table.test.ts walks replace, append, an `if` block, CRLF, a stale comment and two
+**Mechanism.** choke-point — this is the one function that writes the comment, and it places it from the same "last active M593" answer the reader uses, after `replaceShapingLine` has made that line. The service's SAVE calls this and nothing else to build the file (compose/shapingService.ts `applyShaper`). On `write`, every old comment line goes before the new one is written, so there is at most one; `remove` leaves none; `keep` changes the shaping line alone. test/shaping-tpost-table.test.ts walks replace, append, an `if` block, CRLF, a stale comment, two, and a kept one
 
 **Why.** the table's X and Y come from the comment and its Shaper, F and S from the line. Written by two calls, a file could keep the comment of the shaper before this one, and the row would show a measurement beside a shaper it was not saved with
 
 **Debt — promotion.** a second writer of `tpost<N>.g` could still write the line without the comment. Promote with `one-answer-to-which-line-is-the-shaper`: a type for the file's next text that only this function makes
 
-`packages/ui/src/shaping/toolMacro.ts:180`
+`packages/ui/src/shaping/toolMacro.ts:219`
 
 ### `shaping/shaping-motion-only-via-procedure` — rung 7
 
@@ -1839,7 +1855,7 @@ in the diff that drops it.
 
 **Why.** `load` ran beside the queue. A download asked for before an upload could answer after it, with the file as it was, and replace the mirror the write had just set. The next write was built over that old copy: it put back the shaper a Measure had switched off, and dropped a sweep a save had just written (#258 review; Gabe, 2026-12-09: "yes, fix it in 258") @limit the brand is defeated by `as CardTurn`, as every TypeScript brand is, and a job that kept its turn in a variable could use it after its turn had ended: the type does not expire. test/shaping-results-stale-load.test.ts backstops both through a card that holds a download open across a write @note one queue for every tool. A read of T1 waits for a write of T0. The board serves very few requests at once, so nothing is lost
 
-`packages/ui/src/shaping/store.ts:431`
+`packages/ui/src/shaping/store.ts:493`
 
 ### `shaping/the-results-file-holds-no-applied-record` — rung 8
 

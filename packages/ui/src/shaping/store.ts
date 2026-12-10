@@ -176,6 +176,12 @@ export type ShapingStore = {
 	 * exactly as an indexed read did.
 	 */
 	resultsFor(tool: number): ToolResults;
+	/**
+	 * What this page knows of a tool's measurement: it, that there is none, or
+	 * that the card has not said. For a reader that must not take "not read"
+	 * for "never measured" — `resultsFor` gives the same empty record for both.
+	 */
+	measurementOf(tool: number): MeasurementHeld;
 	/** True while this tool holds work the results file does not have yet. */
 	unsaved(tool: number): boolean;
 	readonly loading: Accessor<boolean>;
@@ -255,6 +261,56 @@ type Readable = Extract<CardRead, { kind: "file" | "absent" }>;
 
 const readable = (read: CardRead | undefined): read is Readable =>
 	read !== undefined && (read.kind === "file" || read.kind === "absent");
+
+/**
+ * What this page knows of one tool's measurement.
+ *
+ * @invariant no-measurement-is-said-only-by-a-read-that-answered
+ * @rung 7  sole-constructor type — the type carries a brand whose key this
+ *          module declares and never exports, and `heldFrom` below is the one
+ *          function that mints it. `heldFrom` says `none` only for a
+ *          `Readable`: the card's read came back as a file with no
+ *          measurement, or as no file. A tool never read, a read that failed
+ *          and a file this build cannot parse are not assignable to that
+ *          parameter and come out `unknown`. It is DERIVED from the card
+ *          mirror and the session's work on every call, so there is no second
+ *          record of the read to disagree with the first
+ * @limit the brand is defeated by `as MeasurementHeld`, as every TypeScript
+ *        brand is. test/shaping-tpost-table-reads.test.ts backstops it with
+ *        one SAVE per way a read can end
+ * @why `resultsFor` gives the empty record for all four of "no file", "not
+ *      read", "read failed" and "not a file this build understands". SAVE
+ *      read `measurement === null` off it as "this tool has none" and took
+ *      the tool's comment out of `tpost<N>.g` (#286 review)
+ * @note this covers a reader that asks `measurementOf`. `resultsFor(n)
+ *       .measurement === null` is still there for any reader to test, and it
+ *       still cannot tell the four apart: a reader that acts on "no
+ *       measurement" asks here
+ */
+export type MeasurementHeld = (
+	/** There is one: made in this session, or read off the card. */
+	| { readonly kind: "measured"; readonly measurement: Measurement }
+	/** The card answered, and the tool has none. */
+	| { readonly kind: "none" }
+	/** The card has not said: not read, a read that failed, or a file this
+	 *  build cannot parse. Not evidence that the tool has no measurement. */
+	| { readonly kind: "unknown" }
+) & { readonly [__heldByTheStore]: true };
+
+// Declared, never exported, no runtime value: see `__verified` above.
+declare const __heldByTheStore: unique symbol;
+
+/**
+ * The sole producer of a `MeasurementHeld`.
+ *
+ * `answered` is the card's read when it said what is on the card, and null
+ * when it did not. "There is none" is built only from the first.
+ */
+function heldFrom(measurement: Measurement | null, answered: Readable | null): MeasurementHeld {
+	// The session's own measurement is known whatever the card said.
+	if (measurement !== null) return { kind: "measured", measurement } as MeasurementHeld;
+	return (answered === null ? { kind: "unknown" } : { kind: "none" }) as MeasurementHeld;
+}
 
 /** What the session has built and not written: the fields it set, and no
  *  others. NOT a whole record — see `a-write-follows-a-read`. */
@@ -406,6 +462,12 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 		return work === undefined ? shown(tool) : { ...shown(tool), ...work };
 	};
 
+	// See `no-measurement-is-said-only-by-a-read-that-answered`.
+	const measurementOf = (tool: number): MeasurementHeld => {
+		const read = cards[tool];
+		return heldFrom(resultsFor(tool).measurement, readable(read) ? read : null);
+	};
+
 	// The session's part is written field by field, and only the fields the
 	// session set.
 	//
@@ -545,6 +607,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 
 	return {
 		resultsFor,
+		measurementOf,
 		unsaved: (tool: number): boolean => staged[tool] !== undefined,
 		loading,
 		error,

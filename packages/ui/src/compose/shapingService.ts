@@ -43,7 +43,7 @@ import { createShapingStore, verifyAnalysis } from "../shaping/store.ts";
 import { type CaptureRecord, fingerprintOf, RESULTS_PATH, type ToolResults } from "../shaping/results.ts";
 import { Preconditions, type Refusal, travelAcceleration } from "../shaping/preconditions.ts";
 import type { Conditions, MachineNow, Provenance } from "../shaping/evidence/evidence.ts";
-import { type MacroRead, macroReadOf, shapingNoteLine, toolMacroPath, writeShaping } from "../shaping/toolMacro.ts";
+import { type MacroRead, macroReadOf, type ShapingNoteWrite, shapingNoteWrite, toolMacroPath, writeShaping } from "../shaping/toolMacro.ts";
 import type { ShapingStep } from "../shaping/steps.ts";
 import { candidateFor, shortlist } from "../shaping/engine/rank.ts";
 import { type Selection, selectionOf, specKey, type SpecKey } from "../shaping/selection.ts";
@@ -1127,13 +1127,25 @@ export function shapingService(base: ServiceBaseCtx) {
 				else {
 					// The line, and beside it the comment the tools table reads
 					// this tool's measured X and Y from: the tool's measurement
-					// as this page holds it now, with its own date. No
-					// measurement, no comment, and a stale one is removed
-					// (shaping/toolMacro.ts `writeShaping`).
-					const measurement = resultsFor(n).measurement;
-					const note = measurement === null
-						? null
-						: shapingNoteLine(measurement.fingerprint, measurement.provenance.kind === "measured" ? measurement.provenance.at : null);
+					// as this page holds it now, with its own date. A tool the
+					// card says has no measurement gets no comment, and a stale
+					// one is removed. A tool whose results file this page has
+					// not read, could not read or cannot parse keeps the
+					// comment its file has (shaping/toolMacro.ts
+					// `ShapingNoteWrite`, shaping/store.ts `MeasurementHeld`).
+					const held = store.measurementOf(n);
+					let note: ShapingNoteWrite;
+					switch (held.kind) {
+						case "measured":
+							note = shapingNoteWrite(held.measurement.fingerprint, held.measurement.provenance.kind === "measured" ? held.measurement.provenance.at : null);
+							break;
+						case "none":
+							note = { kind: "remove" };
+							break;
+						case "unknown":
+							note = { kind: "keep" };
+							break;
+					}
 					// Accepted or not, the file may no longer be what was read.
 					try {
 						await base.connector.upload(path, writeShaping(text, line, note));

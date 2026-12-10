@@ -22,7 +22,7 @@ import { readFileSync } from "node:fs";
 
 import { savedText, savedTone, toolRowText, toolRowTone } from "../src/shaping/copy.ts";
 import {
-	configuredOf, findShapingLine, findShapingNote, macroReadOf, type MacroRead, parseShapingNote, shapingNoteLine, toolRowOf, writeShaping,
+	configuredOf, findShapingLine, findShapingNote, macroReadOf, type MacroRead, parseShapingNote, shapingNoteLine, type ShapingNoteWrite, shapingNoteWrite, toolRowOf, writeShaping,
 } from "../src/shaping/toolMacro.ts";
 import { statusBodySource, whyConditional } from "./helpers/reservedSlot.ts";
 
@@ -65,46 +65,70 @@ test("a hand-edited or malformed comment gives empty axes, never a throw", () =>
 
 /* ------------------------------------------------------- the file write */
 
+const WRITE: ShapingNoteWrite = { kind: "write", note: NOTE };
+const REMOVE: ShapingNoteWrite = { kind: "remove" };
+const KEEP: ShapingNoteWrite = { kind: "keep" };
+
 test("SAVE on a file with an M593 line: the line is replaced and the comment sits directly above it", () => {
-	const out = writeShaping('; tpost0\nM593 P"none"\nM400\n', M593, NOTE);
+	const out = writeShaping('; tpost0\nM593 P"none"\nM400\n', M593, WRITE);
 	assert.equal(out, `; tpost0\n${NOTE}\n${M593}\nM400\n`);
 	assert.equal(findShapingLine(out), M593);
 	assert.equal(findShapingNote(out), NOTE);
 });
 
 test("SAVE again replaces the comment, never adds a second one", () => {
-	const once = writeShaping('M593 P"none"\n', M593, NOTE);
+	const once = writeShaping('M593 P"none"\n', M593, WRITE);
 	const newer = "; dwc-ng shaping: X 20.0Hz z0.040";
-	const twice = writeShaping(once, 'M593 P"ei2" F40 S0.1', newer);
+	const twice = writeShaping(once, 'M593 P"ei2" F40 S0.1', { kind: "write", note: newer });
 	assert.equal(twice, `${newer}\nM593 P"ei2" F40 S0.1\n`);
 	assert.equal(twice.split("dwc-ng shaping:").length - 1, 1);
 });
 
 test("SAVE with no measurement writes no comment, and removes a stale one", () => {
 	const stale = `${NOTE}\n${M593}\n`;
-	assert.equal(writeShaping(stale, 'M593 P"ei2" F40 S0.1', null), 'M593 P"ei2" F40 S0.1\n');
-	assert.equal(writeShaping("M400\n", M593, null), `M400\n${M593}\n`);
+	assert.equal(writeShaping(stale, 'M593 P"ei2" F40 S0.1', REMOVE), 'M593 P"ei2" F40 S0.1\n');
+	assert.equal(writeShaping("M400\n", M593, REMOVE), `M400\n${M593}\n`);
+});
+
+test("SAVE that does not know the tool's measurement keeps the comment as it is, and writes none where there is none", () => {
+	assert.equal(writeShaping(`; tpost0\n${NOTE}\nM593 P"none"\nM400\n`, M593, KEEP), `; tpost0\n${NOTE}\n${M593}\nM400\n`);
+	assert.equal(writeShaping('M593 P"none"\n', M593, KEEP), `${M593}\n`);
+	assert.equal(writeShaping("M400\n", M593, KEEP), `M400\n${M593}\n`);
+	// Exactly as it is: where a person left it, two of them, and CRLF.
+	const far = `${NOTE}\r\nM400\r\n; dwc-ng shaping: X 1.0Hz z0.001\r\nM593 P"none"\r\n`;
+	assert.equal(writeShaping(far, M593, KEEP), `${NOTE}\r\nM400\r\n; dwc-ng shaping: X 1.0Hz z0.001\r\n${M593}\r\n`);
+});
+
+test("positive control: the same file with REMOVE loses the comment that KEEP leaves", () => {
+	const text = `${NOTE}\nM593 P"none"\n`;
+	assert.equal(findShapingNote(writeShaping(text, M593, KEEP)), NOTE);
+	assert.equal(findShapingNote(writeShaping(text, M593, REMOVE)), null);
+});
+
+test("the comment for a measurement: written when an axis has a mode, removed when none has", () => {
+	assert.deepEqual(shapingNoteWrite(BOTH, "2026-12-10T09:14:02"), WRITE);
+	assert.deepEqual(shapingNoteWrite({ X: null, Y: null }, "2026-12-10"), REMOVE);
 });
 
 test("a stale comment far from the M593 line, or two of them, all go", () => {
 	const text = `${NOTE}\nM400\n; dwc-ng shaping: X 1.0Hz z0.001\nM593 P"none"\n`;
-	assert.equal(writeShaping(text, M593, NOTE), `M400\n${NOTE}\n${M593}\n`);
+	assert.equal(writeShaping(text, M593, WRITE), `M400\n${NOTE}\n${M593}\n`);
 });
 
 test("an M593 inside an if block keeps its indent, and the comment takes the same one", () => {
-	const out = writeShaping('if state.currentTool == 0\n  M593 P"none"\n', M593, NOTE);
+	const out = writeShaping('if state.currentTool == 0\n  M593 P"none"\n', M593, WRITE);
 	assert.equal(out, `if state.currentTool == 0\n  ${NOTE}\n  ${M593}\n`);
 	assert.deepEqual(configuredOf(macroReadOf(out)), { kind: "shaper", type: "zvddd", F: 52 }, "an if block still counts as saved");
 });
 
 test("a file with no M593 gets the comment and the line appended, and CRLF stays CRLF", () => {
-	assert.equal(writeShaping("; created\n", M593, NOTE), `; created\n${NOTE}\n${M593}\n`);
-	assert.equal(writeShaping('; a\r\nM593 P"none"\r\n', M593, NOTE), `; a\r\n${NOTE}\r\n${M593}\r\n`);
+	assert.equal(writeShaping("; created\n", M593, WRITE), `; created\n${NOTE}\n${M593}\n`);
+	assert.equal(writeShaping('; a\r\nM593 P"none"\r\n', M593, WRITE), `; a\r\n${NOTE}\r\n${M593}\r\n`);
 });
 
 test("every other line is kept as it is, commented-out attempts included", () => {
 	const text = `;M593 P"zvd" F52\nG4 P10\nM593 P"none" ; live\n; tail\n`;
-	assert.equal(writeShaping(text, M593, null), `;M593 P"zvd" F52\nG4 P10\n${M593}\n; tail\n`);
+	assert.equal(writeShaping(text, M593, REMOVE), `;M593 P"zvd" F52\nG4 P10\n${M593}\n; tail\n`);
 });
 
 /* ---------------------------------------------------------- the read */
