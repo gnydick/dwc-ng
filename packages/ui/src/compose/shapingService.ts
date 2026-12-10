@@ -39,7 +39,7 @@
  * Nothing about WHAT the service does changed when it moved.
  */
 import { createEffect, createMemo, onCleanup } from "solid-js";
-import { createShapingStore, verifyAnalysis } from "../shaping/store.ts";
+import { type AppliedReading, createShapingStore, verifyAnalysis } from "../shaping/store.ts";
 import { type CaptureRecord, fingerprintOf, RESULTS_PATH, type ToolResults } from "../shaping/results.ts";
 import { Preconditions, type Refusal, travelAcceleration } from "../shaping/preconditions.ts";
 import type { Conditions, MachineNow, Provenance } from "../shaping/evidence/evidence.ts";
@@ -1255,9 +1255,10 @@ export function shapingService(base: ServiceBaseCtx) {
 		 *
 		 * `null` is `M593 P"none"` — a Measure or a Sweep switching shaping
 		 * off, which nothing sends back afterwards (#258). The tool's applied
-		 * shaper is then not applied any more, and the record says so: that
-		 * is what makes the status card's warning true for a tool that HAD
-		 * one (shaping/shapingOff.ts). A verify's candidate is not recorded:
+		 * shaper is then not applied any more, and the record says so — in
+		 * the store and, at once, in the tool's results file: that is what
+		 * makes the status card's warning true for a tool that HAD one
+		 * (shaping/shapingOff.ts), on this page and on one loaded later. A verify's candidate is not recorded:
 		 * its run puts the prior shaper back.
 		 *
 		 * NOT through the run's lease, unlike every other member here, and
@@ -1333,9 +1334,22 @@ export function shapingService(base: ServiceBaseCtx) {
 				else run.end(state);
 			},
 			shaperStated: (n, through): void => {
-				// Only a real change is written: a tool with nothing applied has
-				// nothing to clear, and an entry here marks the tool unsaved.
-				if (through === null && store.resultsFor(n).applied !== null) store.setApplied(n, null);
+				if (through !== null) return;
+				// Only a real change is written: a tool KNOWN to have nothing
+				// applied has nothing to clear, and an entry here marks the
+				// tool unsaved. A tool whose file is still unread is not that:
+				// what this run did to the machine is recorded, and reaches
+				// the card once the file is in (shaping/store.ts `load`).
+				const was = store.applied(n);
+				if (was.kind === "known" && was.applied === null) return;
+				store.setApplied(n, null);
+				// Onto the card now, with nobody asked: the operator has not
+				// saved anything and may not, and a page reloaded before they
+				// do must still warn (#258; Gabe, 2026-12-09: "Fix in #258").
+				// The fact alone — unsaved work stays unsaved. A write that
+				// fails leaves the fact in the store, which is what this page
+				// warns from, and the next load or save writes it.
+				void store.saveApplied(n).catch(() => undefined);
 			},
 			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {
 				setFitted(lease, records, purpose, under);
@@ -1561,6 +1575,9 @@ export function shapingService(base: ServiceBaseCtx) {
 		// thrown away with the session rather than cleared one by one.
 		session: session.generation,
 		results: (): ToolResults => resultsFor(tool()),
+		/** What is applied to the tool on screen, or that its file is unread:
+		 *  the shaping-off warning's one input from this side (#258). */
+		applied: (): AppliedReading => store.applied(tool()),
 		capturePick, setCapturePick, imports, beginImport, loadCapture: loader.text,
 		board, boardState, boardError, wantBoard, refreshBoard, liveness,
 		runState, fitCaptures, saveMeasurement, clearRun, machineNow,

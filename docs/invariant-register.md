@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 210 invariants · 183 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 212 invariants · 185 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1345,7 +1345,7 @@ in the diff that drops it.
 
 **Debt — promotion.** one field today. A second board fact would need its own member here and its own line in `resultsFor`, and nothing makes whoever adds it choose this container over `staged` — a new bypass route, which is what rung 6 fails to. Promote to 7 by splitting `ToolResults` into a session part and a machine part, so a board fact has no setter that addresses `staged` at all
 
-`packages/ui/src/shaping/store.ts:317`
+`packages/ui/src/shaping/store.ts:355`
 
 ### `shaping/a-capture-is-proved-not-named` — rung 6
 
@@ -1429,7 +1429,7 @@ in the diff that drops it.
 
 **Why.** `load()` ran `replace(tool, emptyResults(tool))` for every tool with no file on the card — the normal state of a tool nobody has measured — and that replaced the WHOLE entry. A sweep matrix built and not yet saved was destroyed by the Reload link on the same screen, and because Save's gate reads the matrix, the loss showed up as a permanently dead button rather than as lost work (GitHub #100, reported during UAT as "save is not working for sweep, ghosted"). The file being absent said nothing whatever about what was in memory, and the old shape could not tell the two apart because it stored them in the same place @limit the residue is the one-line adapter `load` passes as `put`, which is written inside the factory where both setters are nameable. It forwards and does nothing else, and every branch of the load path is pinned against it in test/shaping-results.test.ts — that is a BACKSTOP for those two lines, not the mechanism for the invariant, exactly as the `as VerifiedCandidate` residue is above
 
-`packages/ui/src/shaping/store.ts:39`
+`packages/ui/src/shaping/store.ts:40`
 
 ### `shaping/accelerometer-address-is-a-type` — rung 7
 
@@ -1438,6 +1438,16 @@ in the diff that drops it.
 **Why.** P is `board.device` on 3.6 and a logical number on 3.7, and each firmware reads the other's form as something else: 3.7.1 reads `P20.0` as 20 and refuses it as too high, and a bare index on 3.6 addresses the mainboard — on this toolchanger every accelerometer is on a CAN toolboard, so that would be a capture from the wrong sensor, which looks like a real capture and would be fitted, ranked and applied. The 3.6 mainboard spelling follows reference/dwc (plugins/InputShaping/RecordMotionProfileDialog.vue:273-277), which maps canAddress 0 to "0" and everything else to `${canAddress}.0`
 
 `packages/ui/src/shaping/accelPresence.ts:71`
+
+### `shaping/applied-is-read-from-one-place` — rung 6
+
+**Mechanism.** choke-point — `applied` above is the one reading of what is on the machine for a tool: the board-fact container, else the card mirror, else UNREAD. `resultsFor` takes its `applied` field from that reading and never from `staged`, whose copy of the field is whatever the record said when the first unsaved edit was made. So unsaved work cannot answer for the machine, and the warning's predicate (shaping/shapingOff.ts), which takes an `AppliedReading` and not a record, cannot be handed a guess: a `ToolResults` does not have the type. test/shaping-off-survives-reload.test.ts walks card, unsaved work and board fact and compares the two readings at each step
+
+**Why.** a results entry is written whole (`patch`), so unsaved work carries a copy of `applied`. Once a board fact could be written to the card on its own (`saveApplied`) and retired, that copy was the next thing `resultsFor` returned — the shaper a Measure had just switched off, back on the screen
+
+**Debt — promotion.** `staged` still STORES the inert copy; nothing reads it, and nothing stops a later reader from doing so. Promote to 7 with the split `a-board-fact-outlives-a-discard` already owes: a session part with no `applied` field at all
+
+`packages/ui/src/shaping/store.ts:389`
 
 ### `shaping/capture-text-has-one-loader` — rung 6
 
@@ -1703,13 +1713,23 @@ in the diff that drops it.
 
 ### `shaping/results-persist-through-one-writer` — rung 6
 
-**Mechanism.** choke-point — RESULTS_PATH is imported by this module alone, so the card file has exactly one reader (load) and one writer (save), and both go through parseResults/serializeResults. `save` also creates the directory chain the path needs, so "wrote the file" and "the place it goes exists" are one act rather than a precondition on whoever calls it
+**Mechanism.** choke-point — RESULTS_PATH is imported by this module alone, so the card file has exactly one reader (load) and one writer (`writeFile`, which `save` and `saveApplied` both end in), and both go through parseResults/serializeResults. `writeFile` also creates the directory chain the path needs, so "wrote the file" and "the place it goes exists" are one act rather than a precondition on whoever calls it
 
 **Why.** per-tool results written from two places would interleave a half-built session over a finished one, and a reader that skipped parseResults would put hand-edited numbers straight into a ranking
 
 **Debt — promotion.** the path is a plain string (see results.ts); promote by branding it so a second writer cannot address the file at all. Tracked on GitHub #19.
 
 `packages/ui/src/shaping/store.ts:26`
+
+### `shaping/results-writes-do-not-interleave` — rung 6
+
+**Mechanism.** choke-point — `upload` is called in `writeFile` alone, and `writeFile` is called only from inside `inTurn`. A writer that decides what to write when its turn comes (`saveApplied`) therefore reads a card mirror every earlier write has already updated
+
+**Why.** the file is one document and there are now two writers of it: a save, which writes everything, and a board fact, which writes the card's copy with one field changed. Run side by side, the second to land would put back the file the first had just replaced
+
+**Debt — promotion.** nothing stops a third writer calling `conn.upload` beside these. Promote with `results-persist-through-one-writer`'s own debt: a branded path only `writeFile` can address
+
+`packages/ui/src/shaping/store.ts:441`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
@@ -1729,13 +1749,13 @@ in the diff that drops it.
 
 ### `shaping/shaping-off-warning-has-one-predicate` — rung 6
 
-**Mechanism.** choke-point — `shapingOffUnfinished` is the one expression that decides the warning, and `shaperLive` is the one reading of "is the board running a shaper": the status card's Running row and the warning beside it both call it, so the row cannot say "no shaper configured" over a warning that thinks one is live. The warning's words come from `shapingOffText` (shaping/copy.ts), which takes this predicate's boolean and nothing else. test/shaping-measure-leaves-off.test.ts pins the card's source to those three calls and walks the four input combinations
+**Mechanism.** choke-point — `shapingOffUnfinished` is the one expression that decides the warning, and `shaperLive` is the one reading of "is the board running a shaper": the status card's Running row and the warning beside it both call it, so the row cannot say "no shaper configured" over a warning that thinks one is live. The warning's words come from `shapingOffText` (shaping/copy.ts), which takes this predicate's boolean and nothing else. test/shaping-measure-leaves-off.test.ts pins the card's source to those three calls and walks the four input combinations; test/shaping-off-survives-reload.test.ts holds a file's download open and reads the predicate while it is on the way
 
 **Why.** the run that switches shaping off is the screen's own, and the print that follows is not. An operator who measures, is called away and prints later prints unshaped unless something on the screen still says so — and a second reading of "is shaping off" beside the first is how that something goes quiet while the row above it still says none
 
 **Debt — promotion.** nothing stops a new surface reading `move.shaping.type` for itself — a new bypass route, which is what rung 6 fails to. Promote to 7 by making the board's shaper a parsed value (`Unshaped | Shaped`) minted where the object model is conformed, so the raw `type` string has no reader left
 
-`packages/ui/src/shaping/shapingOff.ts:20`
+`packages/ui/src/shaping/shapingOff.ts:28`
 
 ### `shaping/step-readiness-has-one-answer` — rung 6
 

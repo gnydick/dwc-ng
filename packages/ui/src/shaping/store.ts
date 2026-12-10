@@ -25,11 +25,12 @@
  *
  * @invariant results-persist-through-one-writer
  * @rung 6  choke-point — RESULTS_PATH is imported by this module alone, so the
- *          card file has exactly one reader (load) and one writer (save), and
- *          both go through parseResults/serializeResults. `save` also creates
- *          the directory chain the path needs, so "wrote the file" and "the
- *          place it goes exists" are one act rather than a precondition on
- *          whoever calls it
+ *          card file has exactly one reader (load) and one writer
+ *          (`writeFile`, which `save` and `saveApplied` both end in), and
+ *          both go through parseResults/serializeResults. `writeFile` also
+ *          creates the directory chain the path needs, so "wrote the file" and
+ *          "the place it goes exists" are one act rather than a precondition
+ *          on whoever calls it
  * @why per-tool results written from two places would interleave a half-built
  *      session over a finished one, and a reader that skipped parseResults
  *      would put hand-edited numbers straight into a ranking
@@ -164,6 +165,23 @@ export function verifyAnalysis(baseline: Fingerprint, candidate: Candidate, meas
 	return analysed as VerifiedCandidate;
 }
 
+/**
+ * What is applied to a tool, as far as this page can know.
+ *
+ * `unread` is NOT `known` with nothing in it, and the two are separate arms
+ * so that no reader can take one for the other: until the card's file has been
+ * read for a tool, "no applied shaper" is a statement about this page's
+ * memory and says nothing about the machine (#258: the shaping-off warning
+ * spoke for a tool whose file, still on its way, said a shaper was applied).
+ * A board fact recorded here (`setApplied`) is `known` whatever the card has
+ * or has not said: this page watched it happen.
+ */
+export type AppliedReading =
+	| { readonly kind: "unread" }
+	| { readonly kind: "known"; readonly applied: ShaperSpec | null };
+
+const UNREAD: AppliedReading = { kind: "unread" };
+
 export type ShapingStore = {
 	/**
 	 * A tool's results as this session knows them: its unsaved work if it has
@@ -176,6 +194,13 @@ export type ShapingStore = {
 	 * exactly as an indexed read did.
 	 */
 	resultsFor(tool: number): ToolResults;
+	/**
+	 * What is applied to a tool, or that the card has not been read for it
+	 * yet. The ONE reading of that fact: `resultsFor(tool).applied` is derived
+	 * from it, so the record a card shows and the warning beside it cannot
+	 * come to different conclusions.
+	 */
+	applied(tool: number): AppliedReading;
 	/** True while this tool holds anything the results file does not have yet:
 	 *  unsaved work, or a change to the machine not yet written down. */
 	unsaved(tool: number): boolean;
@@ -225,6 +250,19 @@ export type ShapingStore = {
 	 * it (`a-board-fact-outlives-a-discard`, below).
 	 */
 	setApplied(tool: number, applied: ShaperSpec | null): void;
+	/**
+	 * Put what `setApplied` recorded onto the card, and nothing else: the
+	 * card's own file with its `applied` replaced. Unsaved work is not
+	 * written and stays unsaved.
+	 *
+	 * For a board change nobody is going to save — a run that switched shaping
+	 * off (#258; Gabe, 2026-12-09: the fact must survive a page reload). Does
+	 * nothing while the card is unread for the tool: a file this page has not
+	 * seen is not one it may write over, and `load` calls this itself once the
+	 * file is in. Rejects when the upload did; the fact then stays recorded
+	 * here, and the next `load` or `save` writes it.
+	 */
+	saveApplied(tool: number): Promise<void>;
 };
 
 /** The connector surface this store needs: reads, plus the two writes that put
@@ -340,10 +378,42 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	const [loading, setLoading] = createSignal(false);
 	const [error, setError] = createSignal("");
 
-	const resultsFor = (tool: number): ToolResults => {
-		const held = staged[tool] ?? cards[tool] ?? emptyResults(tool);
+	const applied = (tool: number): AppliedReading => {
 		const fact = owed[tool];
-		return fact === undefined ? held : { ...held, applied: fact.applied };
+		if (fact !== undefined) return { kind: "known", applied: fact.applied };
+		const card = cards[tool];
+		return card === undefined ? UNREAD : { kind: "known", applied: card.applied };
+	};
+
+	/**
+	 * @invariant applied-is-read-from-one-place
+	 * @rung 6  choke-point — `applied` above is the one reading of what is on
+	 *          the machine for a tool: the board-fact container, else the card
+	 *          mirror, else UNREAD. `resultsFor` takes its `applied` field from
+	 *          that reading and never from `staged`, whose copy of the field is
+	 *          whatever the record said when the first unsaved edit was made.
+	 *          So unsaved work cannot answer for the machine, and the warning's
+	 *          predicate (shaping/shapingOff.ts), which takes an
+	 *          `AppliedReading` and not a record, cannot be handed a guess: a
+	 *          `ToolResults` does not have the type.
+	 *          test/shaping-off-survives-reload.test.ts walks card, unsaved
+	 *          work and board fact and compares the two readings at each step
+	 * @why a results entry is written whole (`patch`), so unsaved work carries
+	 *      a copy of `applied`. Once a board fact could be written to the card
+	 *      on its own (`saveApplied`) and retired, that copy was the next thing
+	 *      `resultsFor` returned — the shaper a Measure had just switched off,
+	 *      back on the screen
+	 * @debt `staged` still STORES the inert copy; nothing reads it, and nothing
+	 *       stops a later reader from doing so. Promote to 7 with the split
+	 *       `a-board-fact-outlives-a-discard` already owes: a session part
+	 *       with no `applied` field at all
+	 */
+	const resultsFor = (tool: number): ToolResults => {
+		const work = staged[tool];
+		const card = cards[tool];
+		if (work === undefined && owed[tool] === undefined) return card ?? emptyResults(tool);
+		const now = applied(tool);
+		return { ...(work ?? card ?? emptyResults(tool)), applied: now.kind === "known" ? now.applied : null };
 	};
 
 	// A tool entry is written whole rather than by path.
@@ -365,8 +435,64 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 		setStaged(tool, { ...current, ...change(current) });
 	};
 
+	/**
+	 * One write to the card at a time, in the order they were asked for.
+	 *
+	 * @invariant results-writes-do-not-interleave
+	 * @rung 6  choke-point — `upload` is called in `writeFile` alone, and
+	 *          `writeFile` is called only from inside `inTurn`. A writer that
+	 *          decides what to write when its turn comes (`saveApplied`)
+	 *          therefore reads a card mirror every earlier write has already
+	 *          updated
+	 * @why the file is one document and there are now two writers of it: a
+	 *      save, which writes everything, and a board fact, which writes the
+	 *      card's copy with one field changed. Run side by side, the second
+	 *      to land would put back the file the first had just replaced
+	 * @debt nothing stops a third writer calling `conn.upload` beside these.
+	 *       Promote with `results-persist-through-one-writer`'s own debt: a
+	 *       branded path only `writeFile` can address
+	 */
+	let writes: Promise<void> = Promise.resolve();
+	const inTurn = (job: () => Promise<void>): Promise<void> => {
+		const mine = writes.then(job);
+		writes = mine.catch(() => undefined);
+		return mine;
+	};
+	const writeFile = async (tool: number, content: ToolResults): Promise<void> => {
+		const path = RESULTS_PATH(tool);
+		// The directory chain first. RRF's rr_upload does not create it and
+		// `0:/sys/dwc-ng/shaping/` does not exist on a machine that has
+		// never saved one — which is every machine, this being the first
+		// writer. Each level is attempted and its rejection ignored,
+		// because "already exists" and "parent missing" are the same
+		// rejection from this API and only the upload can tell us which
+		// mattered: if the chain really is absent the upload fails next
+		// line, with the error the operator needs to see.
+		for (const dir of parentDirs(path)) {
+			await conn.mkdir(dir).catch(() => undefined);
+		}
+		// No swallow to worry about here: a write reports failure by
+		// rejecting, so a writer that did not load surfaces to the operator
+		// as a save that did not happen — which is exactly what it is.
+		const { serializeResults } = await resultsCodec();
+		await conn.upload(path, serializeResults(content));
+	};
+
+	const saveApplied = (tool: number): Promise<void> => inTurn(async () => {
+		// Read when the turn comes, not when it was asked for: an earlier
+		// save in the queue has changed what the card holds.
+		const fact = unwrap(owed)[tool];
+		const card = unwrap(cards)[tool];
+		if (fact === undefined || card === undefined) return;
+		const written: ToolResults = { ...card, applied: fact.applied };
+		await writeFile(tool, written);
+		setCards(tool, written);
+		if (unwrap(owed)[tool] === fact) setOwed(tool, undefined);
+	});
+
 	return {
 		resultsFor,
+		applied,
 		unsaved: (tool: number): boolean => staged[tool] !== undefined || owed[tool] !== undefined,
 		loading,
 		error,
@@ -379,6 +505,10 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			} finally {
 				setLoading(false);
 			}
+			// A board fact recorded before the card was read, or whose write
+			// failed, goes onto the file now that this page has seen it. A
+			// failure leaves it owed, exactly as before this attempt.
+			if (unwrap(owed)[tool] !== undefined) void saveApplied(tool).catch(() => undefined);
 		},
 
 		save: async (tool: number): Promise<void> => {
@@ -387,23 +517,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			// is retired below, and one recorded while the upload was in
 			// flight stays owed.
 			const fact = unwrap(owed)[tool];
-			const path = RESULTS_PATH(tool);
-			// The directory chain first. RRF's rr_upload does not create it and
-			// `0:/sys/dwc-ng/shaping/` does not exist on a machine that has
-			// never saved one — which is every machine, this being the first
-			// writer. Each level is attempted and its rejection ignored,
-			// because "already exists" and "parent missing" are the same
-			// rejection from this API and only the upload can tell us which
-			// mattered: if the chain really is absent the upload fails next
-			// line, with the error the operator needs to see.
-			for (const dir of parentDirs(path)) {
-				await conn.mkdir(dir).catch(() => undefined);
-			}
-			// No swallow to worry about here: `save` reports failure by
-			// rejecting, so a writer that did not load surfaces to the operator
-			// as a save that did not happen — which is exactly what it is.
-			const { serializeResults } = await resultsCodec();
-			await conn.upload(path, serializeResults(current));
+			await inTurn(() => writeFile(tool, current));
 			// Only now, past the upload: this is the one moment the card and
 			// memory are known to hold the same thing, so it is the only place
 			// staged work may be retired. A failed upload rejects above and the
@@ -412,6 +526,8 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			setStaged(tool, undefined);
 			if (unwrap(owed)[tool] === fact) setOwed(tool, undefined);
 		},
+
+		saveApplied,
 
 		discardUnsaved: (): void => {
 			// The staged container alone: the card mirror is not named here.

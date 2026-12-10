@@ -9,13 +9,21 @@
  * tool's results record — so the warning has no state of its own to fall out
  * of step with either.
  *
- * UNFINISHED, precisely: the tool's record holds no applied shaper
- * (`ToolResults.applied === null`). A run that states `M593 P"none"` clears
- * the record (compose/shapingService.ts, `MotionSlot.shaperStated`), and
- * Apply — sent, or written into the tool's macro — sets it. So "no applied
- * shaper since the tool's last Measure" is one field read, and a tool that has
- * never had a shaper applied at all reads the same as one whose Measure just
- * switched it off: on both machines the operator is about to print unshaped.
+ * UNFINISHED, precisely: the tool is KNOWN to have no applied shaper
+ * (`AppliedReading`, shaping/store.ts — `known` with `applied: null`). A run
+ * that states `M593 P"none"` clears the record and writes that to the tool's
+ * results file at once (compose/shapingService.ts, `MotionSlot.shaperStated`),
+ * and Apply — sent, or written into the tool's macro — sets it. So "no applied
+ * shaper since the tool's last Measure" is one reading that a page reload
+ * reads back, and a tool that has never had a shaper applied at all reads the
+ * same as one whose Measure just switched it off (Gabe, 2026-12-09: "Yes, any
+ * tool with no shaper"): on both machines the operator is about to print
+ * unshaped.
+ *
+ * NOT unfinished: a tool whose file has not been read yet. That is `unread`,
+ * a separate arm of the reading, and the predicate takes the reading rather
+ * than a results record so that "not read" cannot arrive here looking like
+ * "nothing applied" — a `ToolResults` is not assignable to the parameter.
  *
  * @invariant shaping-off-warning-has-one-predicate
  * @rung 6  choke-point — `shapingOffUnfinished` is the one expression that
@@ -26,7 +34,9 @@
  *          words come from `shapingOffText` (shaping/copy.ts), which takes
  *          this predicate's boolean and nothing else.
  *          test/shaping-measure-leaves-off.test.ts pins the card's source to
- *          those three calls and walks the four input combinations
+ *          those three calls and walks the four input combinations;
+ *          test/shaping-off-survives-reload.test.ts holds a file's download
+ *          open and reads the predicate while it is on the way
  * @why the run that switches shaping off is the screen's own, and the print
  *      that follows is not. An operator who measures, is called away and
  *      prints later prints unshaped unless something on the screen still says
@@ -39,7 +49,7 @@
  *       reader left
  */
 import type { Shaping } from "../om/types.ts";
-import type { ToolResults } from "./results.ts";
+import type { AppliedReading } from "./store.ts";
 
 /**
  * Is the board running a shaper?
@@ -61,7 +71,11 @@ export function shaperLive(board: Pick<Shaping, "type">): boolean {
  * which takes effect at the next tool change and is a finished workflow. The
  * record alone would warn over a machine that is plainly shaped — a shaper set
  * from the console, or by a tool change's own macro.
+ *
+ * And it waits for the card: while the tool's file is unread there is no
+ * record to be unfinished, so a page that has only just loaded says nothing
+ * rather than warning over a tool whose file says a shaper is applied.
  */
-export function shapingOffUnfinished(board: Pick<Shaping, "type">, results: Pick<ToolResults, "applied">): boolean {
-	return !shaperLive(board) && results.applied === null;
+export function shapingOffUnfinished(board: Pick<Shaping, "type">, record: AppliedReading): boolean {
+	return !shaperLive(board) && record.kind === "known" && record.applied === null;
 }

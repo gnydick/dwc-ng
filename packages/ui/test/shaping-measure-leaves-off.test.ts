@@ -32,7 +32,6 @@ import { runMotion } from "../src/shaping/runner.ts";
 import { motionBad, type MotionState, stoppedShort } from "../src/shaping/motionRun.ts";
 import { armedRunText, motionStateText, shapingOffText } from "../src/shaping/copy.ts";
 import { shaperLive, shapingOffUnfinished } from "../src/shaping/shapingOff.ts";
-import { emptyResults } from "../src/shaping/results.ts";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { SendStop } from "../src/control/machineAbort.ts";
 import { hz, mm, mmPerS } from "../src/shaping/engine/units.ts";
@@ -220,8 +219,8 @@ test("the Measure and Sweep confirms say shaping is left off, where a Verify's s
 /* --------------------------------------------------------------- 4. the warning */
 
 test("the warning is one predicate: the board reports no shaper AND the tool has none applied", () => {
-	const none = emptyResults(0);
-	const applied = { ...none, applied: SPEC };
+	const none = { kind: "known", applied: null } as const;
+	const applied = { kind: "known", applied: SPEC } as const;
 	assert.equal(shapingOffUnfinished(NO_SHAPER, none), true);
 	assert.equal(shapingOffUnfinished(NO_SHAPER, applied), false, "Apply clears it, even one that only wrote the tool's macro");
 	assert.equal(shapingOffUnfinished(EI2_PRIOR, none), false, "the board reporting a shaper clears it, whoever set it");
@@ -232,7 +231,7 @@ test("an empty type is no shaper, exactly as the Running row already reads it", 
 	assert.equal(shaperLive({ type: "" }), false);
 	assert.equal(shaperLive({ type: "none" }), false);
 	assert.equal(shaperLive({ type: "ei2" }), true);
-	assert.equal(shapingOffUnfinished({ ...NO_SHAPER, type: "" }, emptyResults(0)), true);
+	assert.equal(shapingOffUnfinished({ ...NO_SHAPER, type: "" }, { kind: "known", applied: null }), true);
 });
 
 test("the warning has words when it is on and none when it is off", () => {
@@ -264,21 +263,21 @@ test("Measure states the disable -> the tool's applied shaper is cleared -> warn
 		// A tool that had a shaper applied last week.
 		await svc.applyShaper(0, SPEC, "send");
 		assert.deepEqual(svc.resultsFor(0).applied, SPEC);
-		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.resultsFor(0)), false, "the control: applied, so no warning");
+		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.store.applied(0)), false, "the control: applied, so no warning");
 
 		// Today's Measure switches shaping off.
 		const slot = svc.beginMotion()!;
 		slot.shaperStated(0, null);
 		assert.equal(svc.resultsFor(0).applied, null, "what is on the machine for T0 is now nothing");
-		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.resultsFor(0)), true);
+		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.store.applied(0)), true);
 
 		// The board flips shaping on outside the UI: gone, with the record untouched.
-		assert.equal(shapingOffUnfinished(EI2_PRIOR, svc.resultsFor(0)), false);
+		assert.equal(shapingOffUnfinished(EI2_PRIOR, svc.store.applied(0)), false);
 
 		// Apply sets a shaper: gone, whatever the board has got round to reporting.
 		slot.report(ended({}));
 		await svc.applyShaper(0, SPEC, "send");
-		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.resultsFor(0)), false);
+		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.store.applied(0)), false);
 		dispose();
 	});
 });
@@ -305,7 +304,7 @@ test("the record survives ABORT and RESET: a stopped Measure still switched shap
 		// The run was already sending when RESET dropped it.
 		slot.shaperStated(0, null);
 		assert.equal(svc.resultsFor(0).applied, null, "a board fact is recorded whatever the screen was reset to");
-		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.resultsFor(0)), true);
+		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.store.applied(0)), true);
 		dispose();
 	});
 });
@@ -314,6 +313,8 @@ test("a tool with nothing applied is not marked unsaved by a Measure", async () 
 	await createRoot(async dispose => {
 		const { base } = liveService();
 		const svc = shapingService(base);
+		// The card is read first: "nothing applied" is only known once it is.
+		await svc.store.load(0);
 		svc.beginMotion()!.shaperStated(0, null);
 		assert.equal(svc.store.unsaved(0), false, "nothing changed, so there is nothing to write down");
 		dispose();
@@ -345,6 +346,6 @@ test("the warning is the last item of the Running row, and its words come from t
 		/<p class="shp-active">\s*<span class="shp-cap">Running<\/span>(?:(?!<\/p>)[\s\S])*<span class="shp-said" role="status" title=\{off\(\)\}>\{off\(\)\}<\/span>\s*<\/p>/,
 		"the slot must close the Running row — the row that says what the board is running",
 	);
-	assert.match(body, /const off = \(\): string => shapingOffText\(shapingOffUnfinished\(shaping\(\), selected\(\)\)\);/);
+	assert.match(body, /const off = \(\): string => shapingOffText\(shapingOffUnfinished\(shaping\(\), svc\.applied\(\)\)\);/);
 	assert.match(body, /when=\{shaperLive\(shaping\(\)\)\}/, "the row and the warning read the board through the same function");
 });

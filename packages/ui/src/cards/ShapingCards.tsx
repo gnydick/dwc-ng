@@ -369,9 +369,10 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	 *  there is nothing to say, which is also what RESET returns it to. */
 	const said = (): string => abortStateText(svc.abortState());
 	/** The constant warning (#258): shaping is off and this tool has no shaper
-	 *  applied. "" while there is nothing to warn about. One predicate decides
-	 *  it (shaping/shapingOff.ts) from the board and the tool's record. */
-	const off = (): string => shapingOffText(shapingOffUnfinished(shaping(), selected()));
+	 *  applied. "" while there is nothing to warn about, and while the tool's
+	 *  file is still unread. One predicate decides it (shaping/shapingOff.ts)
+	 *  from the board and the store's reading of what is applied. */
+	const off = (): string => shapingOffText(shapingOffUnfinished(shaping(), svc.applied()));
 
 	const inputsFor = (spec: StepSpec): StepInputs => ({
 		refusal: svc.gate(),
