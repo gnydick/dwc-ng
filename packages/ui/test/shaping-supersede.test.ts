@@ -14,7 +14,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRoot } from "solid-js";
-import type { Connector } from "@dwc-ng/connector";
+import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { motionBusy, type MotionState, stoppedShort } from "../src/shaping/motionRun.ts";
 import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
@@ -36,7 +36,11 @@ function heldService() {
 	const connector = {
 		sendCode: (code: string) => hold(String(code)),
 		upload: (path: string) => hold(`upload ${path}`).then(() => undefined),
-		download: (path: string) => hold(`download ${path}`),
+		// A results file is read before it is written (shaping/store.ts
+		// `a-write-follows-a-read`). On this card there is none, and the card
+		// says so at once: these tests are about the sends and uploads a
+		// RESET arrives during, and a tool with no file is what they model.
+		download: (path: string) => (path.includes("/dwc-ng/shaping/") ? Promise.reject(new FileNotFoundError(path)) : hold(`download ${path}`)),
 		mkdir: async () => undefined,
 	} as unknown as Connector;
 	const om = { om: { boards: [{ firmwareVersion: "3.7.1" }] } } as unknown as typeof base.om;

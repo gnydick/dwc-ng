@@ -9,7 +9,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ConnectorReads, ConnectorWrites } from "@dwc-ng/connector";
+import { type ConnectorReads, type ConnectorWrites, FileNotFoundError } from "@dwc-ng/connector";
 import { unwrap } from "solid-js/store";
 import { RESULTS_PATH, emptyResults, parentDirs, type ToolResults } from "../src/shaping/results.ts";
 import { parseResults, serializeResults } from "../src/shaping/resultsCodec.ts";
@@ -165,7 +165,7 @@ function fakeConn(): ConnectorReads & Pick<ConnectorWrites, "upload" | "mkdir"> 
 		},
 		download: async (path: string) => {
 			const text = files.get(path);
-			if (text === undefined) throw new Error(`${path}: not found`);
+			if (text === undefined) throw new FileNotFoundError(path);
 			return text;
 		},
 		list: async () => [],

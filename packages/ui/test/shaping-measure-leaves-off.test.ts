@@ -25,7 +25,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRoot } from "solid-js";
-import type { Connector } from "@dwc-ng/connector";
+import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 
 import { planProcedure, type ProcEvent, type SweepPlan, type VerifyPlan } from "../src/shaping/procedure.ts";
 import { runMotion } from "../src/shaping/runner.ts";
@@ -249,7 +249,7 @@ function liveService() {
 	const connector = {
 		sendCode: async (code: string) => { calls.push(String(code)); return ""; },
 		upload: async (path: string) => { calls.push(`upload ${path}`); },
-		download: async (path: string) => { calls.push(`download ${path}`); throw new Error("no such file"); },
+		download: async (path: string) => { calls.push(`download ${path}`); throw new FileNotFoundError(path); },
 		mkdir: async () => undefined,
 	} as unknown as Connector;
 	const om = { om: { boards: [{ firmwareVersion: "3.7.1" }] } } as unknown as typeof base.om;

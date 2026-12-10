@@ -22,7 +22,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRoot } from "solid-js";
-import type { Connector } from "@dwc-ng/connector";
+import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 
 import { shapingOffUnfinished } from "../src/shaping/shapingOff.ts";
 import { createShapingStore } from "../src/shaping/store.ts";
@@ -52,7 +52,7 @@ function card() {
 		download: async (path: string): Promise<string> => {
 			await gate;
 			const text = files.get(path);
-			if (text === undefined) throw new Error(`${path}: not found`);
+			if (text === undefined) throw new FileNotFoundError(path);
 			return text;
 		},
 		upload: async (path: string, content: Uint8Array | string): Promise<void> => {

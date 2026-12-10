@@ -1347,8 +1347,12 @@ export function shapingService(base: ServiceBaseCtx) {
 				// saved anything and may not, and a page reloaded before they
 				// do must still warn (#258; Gabe, 2026-12-09: "Fix in #258").
 				// The fact alone — unsaved work stays unsaved. A write that
-				// fails leaves the fact in the store, which is what this page
-				// warns from, and the next load or save writes it.
+				// fails, or that the store refuses because it could not read
+				// the file first, leaves the fact in the store, which is what
+				// this page warns from, and the next load or save writes it.
+				// The refusal is on the screen already: `store.error` is the
+				// sentence for a file that cannot be read, and says nothing
+				// is being written to it.
 				void store.saveApplied(n).catch(() => undefined);
 			},
 			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {

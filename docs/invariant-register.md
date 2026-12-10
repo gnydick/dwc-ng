@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 212 invariants · 185 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 213 invariants · 186 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1345,7 +1345,7 @@ in the diff that drops it.
 
 **Debt — promotion.** one field today. A second board fact would need its own member here and its own line in `resultsFor`, and nothing makes whoever adds it choose this container over `staged` — a new bypass route, which is what rung 6 fails to. Promote to 7 by splitting `ToolResults` into a session part and a machine part, so a board fact has no setter that addresses `staged` at all
 
-`packages/ui/src/shaping/store.ts:355`
+`packages/ui/src/shaping/store.ts:432`
 
 ### `shaping/a-capture-is-proved-not-named` — rung 6
 
@@ -1423,6 +1423,14 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/runPlan.ts:61`
 
+### `shaping/a-write-follows-a-read` — rung 7
+
+**Mechanism.** sole-constructor type — `writeFile` takes a `Written`, whose brand key this module declares and never exports, and `over` is the one function that mints it. `over` takes a `Readable`: the `file` and `absent` arms of `CardRead`. A read that failed, a file this build cannot parse and a tool never read are not assignable to it, so there is no expression in this module that uploads contents built over one of them. The narrowing below is what makes the call compile, and the refusal is its other branch
+
+**Why.** a failed read was stored as an empty record — the same value as "no file" — and unsaved work was a whole record built on it. A dropped request at load, then any save, replaced a tool's measurement, sweep and ranking with whatever the session had made since. Round 2 of #258 added a write nobody asks for, which made the exposure larger (Gabe, 2026-12-09: "yes, fix it in 258"). The same rule as the configuration file's (#198): read, lay the change over what was read, and refuse when the read failed @limit the brand is defeated by `as Written`, as every TypeScript brand is. test/shaping-results-read-failed.test.ts backstops the two writers through a card that fails its reads @note a file this build cannot PARSE is refused too. It may be a newer build's. Until this change a save wrote over it
+
+`packages/ui/src/shaping/store.ts:569`
+
 ### `shaping/absence-of-a-file-is-not-evidence-about-memory` — rung 6
 
 **Mechanism.** disjoint containers behind a single load choke point — a tool's results live in TWO separately-held stores rather than one: `cards`, the mirror of what the results file said, and `staged`, the work this session produced and has not written. The load path is `loadFromCard`, a MODULE-LEVEL function outside createShapingStore's closure, and the only writer it is handed is a `put` that addresses the card mirror. `setStaged` is a closure-local `const` that is not in its scope at all, so a load that erased unsaved work is not a mistake to review for — the name does not resolve and the file does not compile. The empty value a missing file produces therefore has nowhere to land except the mirror, whatever anyone writes in loadFromCard later. NOT rung 7, and the distinction is the point: the compile barrier covers loadFromCard's BODY, not the whole invariant. The adapter `load` hands it as `put` is written inside the factory, where `setStaged` IS nameable, so editing that one line to clear staged compiles and reproduces GitHub #100 exactly. What stops that is test/shaping-results.test.ts, which is rung 3 doing the work at the seam. Rung 6 is the honest reading — one route, sealed against everything except its own adapter — and promotion to 7 means giving `put` a type only the card mirror's setter inhabits
@@ -1441,13 +1449,13 @@ in the diff that drops it.
 
 ### `shaping/applied-is-read-from-one-place` — rung 6
 
-**Mechanism.** choke-point — `applied` above is the one reading of what is on the machine for a tool: the board-fact container, else the card mirror, else UNREAD. `resultsFor` takes its `applied` field from that reading and never from `staged`, whose copy of the field is whatever the record said when the first unsaved edit was made. So unsaved work cannot answer for the machine, and the warning's predicate (shaping/shapingOff.ts), which takes an `AppliedReading` and not a record, cannot be handed a guess: a `ToolResults` does not have the type. test/shaping-off-survives-reload.test.ts walks card, unsaved work and board fact and compares the two readings at each step
+**Mechanism.** choke-point — `applied` above is the one reading of what is on the machine for a tool: the board-fact container, else the card mirror, else UNREAD. `resultsFor` takes its `applied` field from that reading, and `staged` has no such field to answer with (`SessionWork`). So unsaved work cannot answer for the machine, and the warning's predicate (shaping/shapingOff.ts), which takes an `AppliedReading` and not a record, cannot be handed a guess: a `ToolResults` does not have the type. test/shaping-off-survives-reload.test.ts walks card, unsaved work and board fact and compares the two readings at each step
 
 **Why.** a results entry is written whole (`patch`), so unsaved work carries a copy of `applied`. Once a board fact could be written to the card on its own (`saveApplied`) and retired, that copy was the next thing `resultsFor` returned — the shaper a Measure had just switched off, back on the screen
 
-**Debt — promotion.** `staged` still STORES the inert copy; nothing reads it, and nothing stops a later reader from doing so. Promote to 7 with the split `a-board-fact-outlives-a-discard` already owes: a session part with no `applied` field at all
+**Debt — promotion.** the session part is now a type with no `applied` field, which is the split `a-board-fact-outlives-a-discard` owed. What is left is that `applied` and `resultsFor` are two functions that must agree; promote to 7 by returning the reading itself in place of the field
 
-`packages/ui/src/shaping/store.ts:389`
+`packages/ui/src/shaping/store.ts:475`
 
 ### `shaping/capture-text-has-one-loader` — rung 6
 
@@ -1713,7 +1721,7 @@ in the diff that drops it.
 
 ### `shaping/results-persist-through-one-writer` — rung 6
 
-**Mechanism.** choke-point — RESULTS_PATH is imported by this module alone, so the card file has exactly one reader (load) and one writer (`writeFile`, which `save` and `saveApplied` both end in), and both go through parseResults/serializeResults. `writeFile` also creates the directory chain the path needs, so "wrote the file" and "the place it goes exists" are one act rather than a precondition on whoever calls it
+**Mechanism.** choke-point — RESULTS_PATH is imported by this module alone, so the card file has exactly one reader (`loadFromCard`) and one writer (`writeFile`, which `save` and `saveApplied` both end in), and both go through parseResults/serializeResults. `writeFile` also creates the directory chain the path needs, so "wrote the file" and "the place it goes exists" are one act rather than a precondition on whoever calls it
 
 **Why.** per-tool results written from two places would interleave a half-built session over a finished one, and a reader that skipped parseResults would put hand-edited numbers straight into a ranking
 
@@ -1723,13 +1731,13 @@ in the diff that drops it.
 
 ### `shaping/results-writes-do-not-interleave` — rung 6
 
-**Mechanism.** choke-point — `upload` is called in `writeFile` alone, and `writeFile` is called only from inside `inTurn`. A writer that decides what to write when its turn comes (`saveApplied`) therefore reads a card mirror every earlier write has already updated
+**Mechanism.** choke-point — `upload` is called in `writeFile` alone, and `writeFile` is called only from inside `write`'s turn. A writer decides what to write when its turn comes, so it reads a card mirror every earlier write has already updated
 
-**Why.** the file is one document and there are now two writers of it: a save, which writes everything, and a board fact, which writes the card's copy with one field changed. Run side by side, the second to land would put back the file the first had just replaced
+**Why.** the file is one document and there are two writers of it: a save, which writes the session's work, and a board fact, which writes one field. Run side by side, the second to land would put back the file the first had just replaced
 
 **Debt — promotion.** nothing stops a third writer calling `conn.upload` beside these. Promote with `results-persist-through-one-writer`'s own debt: a branded path only `writeFile` can address
 
-`packages/ui/src/shaping/store.ts:441`
+`packages/ui/src/shaping/store.ts:525`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
