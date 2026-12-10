@@ -857,6 +857,9 @@ export const CARD_DEFS = {
 		title: "Decay",
 		ariaLabel: "Shaping decay",
 		tip: "0:/sys/accelerometer",
+		// #266: ⇅ is the layout below (capture table under the graph), ⇄ puts
+		// the table to the right of it. The default and its size are unchanged.
+		orientationToggle: true,
 		// 75 -> 159 for the chart (E1), 159 -> 189 for the board browser and the
 		// fingerprint bar. MEASURED with auditCard against the
 		// `shaping-measured` scenario, and it is a floor rather than a reading:

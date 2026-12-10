@@ -558,26 +558,40 @@
    block in this figure declares its own size: the plot has a floor, the facts
    column reserves every row it can show, and the verdict box is a fixed three
    lines whichever of its four sentences it is holding. */
+/* The four lengths BOTH layouts are built from (#266). The horizontal layout
+   adds them up for its own floors and for the graph's height, so each is
+   written here once and read by name, never restated.
+
+   On the three boxes that read them (their children inherit) and not on
+   :root: this sheet arrives with the Lab and holds `.shp-` rules only
+   (test/lazy-bundle.test.ts). */
+.shp-decay-figure, .shp-decay-note, .shp-decay-h {
+	--shp-decay-figure-min: calc(55 * var(--u));
+	--shp-decay-figure-gap: calc(2 * var(--u));
+	--shp-decay-stage-min: calc(44 * var(--u));
+	--shp-decay-side-w: calc(48 * var(--u));
+	--shp-decay-note-h: calc(15 * var(--u));
+}
 .shp-decay-figure {
 	flex: 1 1 auto;
 	display: flex;
 	flex-direction: row;
 	gap: var(--ctl-gap);
-	margin-bottom: calc(2 * var(--u));
+	margin-bottom: var(--shp-decay-figure-gap);
 	/* The row's floor is whichever of its two children is taller, DECLARED
 	   rather than discovered: the facts column sits BESIDE the plot, so the
 	   plot's own 30u floor would let the card be dragged into the facts. Five
 	   fact rows at 7u, 1.5u of gap and four key rows at 4.5u is 55u, and the
 	   facts column wins — arithmetic over the same tokens the rows are sized
 	   by, so the floor cannot disagree with what is drawn. */
-	min-height: calc(55 * var(--u));
+	min-height: var(--shp-decay-figure-min);
 }
 /* The plot's stage: relatively positioned so the empty-state message can sit
    over the canvas without occupying any layout, and UNCONTAINED so the
    ResizeObserver in DecayChart has a parent that reports resizes (a
    size-contained element is not notified when its containing block resizes
    it — the finding TemperatureChart records). */
-.shp-decay-stage { position: relative; flex: 1 1 0; display: flex; min-width: calc(44 * var(--u)); }
+.shp-decay-stage { position: relative; flex: 1 1 0; display: flex; min-width: var(--shp-decay-stage-min); }
 .shp-decay-plot {
 	flex: 1;
 	position: relative;
@@ -606,7 +620,7 @@
 	font-size: calc(3.5 * var(--u));
 	pointer-events: none;
 }
-.shp-decay-side { flex: 0 0 auto; width: calc(48 * var(--u)); display: flex; flex-direction: column; }
+.shp-decay-side { flex: 0 0 auto; width: var(--shp-decay-side-w); display: flex; flex-direction: column; }
 .shp-decay-facts { margin-bottom: calc(1.5 * var(--u)); }
 /* Every fact row is EXACTLY one line tall, whatever it holds.
    min-height was not enough and the lab said so: at the shared 24u label track
@@ -665,12 +679,80 @@
 .shp-decay-note {
 	flex: 0 0 auto;
 	margin: 0 0 calc(2 * var(--u));
-	height: calc(15 * var(--u));
+	height: var(--shp-decay-note-h);
 	overflow: hidden;
 	color: var(--silk-dim);
 	font-size: calc(3.5 * var(--u));
 	line-height: calc(5 * var(--u));
 }
+
+/* ---------- Decay card, horizontal layout (#266) ----------------------------
+
+   The header's ⇄ state. Left: the figure above (graph, facts and key) with the
+   verdict under it. Right: the capture browser — controls, filter, table,
+   batch bar. Gabe, 2026-12-09: "split the card vertically below the graph.
+   then the bottom part goes to the left of the top" · "Table on the right".
+
+   THE GRAPH FOLLOWS THE CARD'S HEIGHT HERE, where in the vertical layout it
+   follows the width ("the alternate layout graph size follows card height").
+   Its height is the card's, less the verdict; its width is that height times
+   16/9; the table takes what is left. So a taller card draws a larger graph
+   and a wider card draws a wider table.
+
+   A SIZE CONTAINER, because "a width made of a height" needs the height as a
+   length and `cqh` is the only one there is. Containment means this box
+   reports no content size at all, so it STATES both floors — the same
+   declared-not-discovered rule the figure row above follows — and
+   contentRowSpan reads the min-height because the box grows. */
+.shp-decay-h {
+	flex: 1 1 0;
+	display: flex;
+	flex-direction: row;
+	gap: var(--ctl-gap);
+	container-type: size;
+	/* The browser's narrowest: the widest of its rows, which is the captures
+	   table. MEASURED 2026-12-09 (headless Edge, min-content of each row of
+	   the right column: controls 115u, filter 121u, table 123u). Declared here
+	   so the floor below can add it; the column inherits it.
+
+	   With it the card stops at 88 rows by 228 columns in this layout, the
+	   same at scale 0.75 and 1.5 (Card Lab scale sweep). That is wider than
+	   the 156 columns the card is placed at, so after the toggle the card has
+	   to be dragged wider; until then its body scrolls sideways. */
+	--shp-decay-list-min: calc(123 * var(--u));
+	/* The left column: the figure's floor, its gap, the verdict. The right
+	   column's own fixed rows add up to 50u, so the left one is the taller. */
+	min-height: calc(var(--shp-decay-figure-min) + var(--shp-decay-figure-gap) + var(--shp-decay-note-h));
+	/* Graph at its narrowest, the facts column, the browser at its narrowest,
+	   and the two gaps between them. */
+	min-width: calc(var(--shp-decay-stage-min) + var(--shp-decay-side-w) + var(--shp-decay-list-min) + 2 * var(--ctl-gap));
+}
+/* Shrinks before the table does: on a card too narrow for both, the graph
+   gives up width down to its floor and the table keeps its columns. */
+.shp-decay-top { flex: 0 1 auto; display: flex; flex-direction: column; min-width: 0; }
+/* 16/9 is the shape the graph has in the vertical layout at the card's default
+   size, so the toggle changes where the graph sits and not what it looks
+   like. `0 1 auto`: it never grows into spare width — that is the table's. */
+.shp-decay-h .shp-decay-stage {
+	flex: 0 1 auto;
+	width: calc((100cqh - var(--shp-decay-note-h) - var(--shp-decay-figure-gap)) * 16 / 9);
+}
+/* Under the graph, and the last thing in its column: no margin below it. The
+   sentence must not set the column's width — the graph does — so its own
+   inline size is contained and it takes the column's. */
+.shp-decay-h .shp-decay-note { margin-bottom: 0; contain: inline-size; min-width: 0; }
+.shp-decay-list {
+	flex: 1 1 0;
+	display: flex;
+	flex-direction: column;
+	min-width: var(--shp-decay-list-min);
+	min-height: 0;
+}
+/* The table takes the column's spare height instead of stopping at 60u: the
+   card's height is the graph's here, and the list should use it too. Fixed by
+   the column, not by how many captures are listed, so the batch bar under it
+   stays put while a listing streams in. */
+.shp-decay-h .shp-scroll { flex: 1 1 0; max-height: none; min-height: 0; }
 .shp-decay-controls {
 	flex: 0 0 auto;
 	display: flex;
