@@ -223,7 +223,7 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 	 * It is a REPORT and not a write: `cmd.accelConfig` sends P alone, which M955
 	 * documents as asking rather than setting, so reading the rate cannot change
 	 * it. It is nevertheless read AFTER the machine's own refusals, so a run that
-	 * is refused — busy, unhomed, parked outside the box — still sends nothing at
+	 * is refused — busy, unhomed, no sensor — still sends nothing at
 	 * all.
 	 */
 	let rate: SampleRate | null = null;

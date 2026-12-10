@@ -26,7 +26,7 @@ import { SHAPER_TYPES, type ShaperSpec, type ShaperType } from "./engine/shapers
 import { DECAY_FLOOR, FIT_DEFAULTS } from "./engine/fit.ts";
 import { hz, mm, mmPerS, seconds, type Hz, type Mm, type MmPerS, type MmPerS2, type Seconds } from "./engine/units.ts";
 import type { Conditions } from "./evidence/evidence.ts";
-import { inside, planarPosition, Preconditions, type Point, type Refusal, type RunPrior } from "./preconditions.ts";
+import { planarPosition, Preconditions, type Point, type Refusal, type RunPrior } from "./preconditions.ts";
 import { type AccelTarget, accelLabel, accelerometerOf } from "./accelPresence.ts";
 import { ACCEL_DIR } from "./captures.ts";
 
@@ -636,10 +636,14 @@ export class Procedure {
 		if (cfg.envelope === null) return { ok: false, refusal: { kind: "no-envelope" } };
 		if (!sameEnvelope(cfg.envelope, pre.envelope)) return { ok: false, refusal: { kind: "stale" } };
 
-		// The PLAN's own points only. The carriage's current position is not
-		// re-checked here: `Preconditions.read` refuses a head outside the box, so
-		// holding a `Preconditions` is already the proof — and a rectangle is
-		// convex, so a segment with both ends inside it never leaves it.
+		// The PLAN's own points only. A rectangle is convex, so every move
+		// BETWEEN two of them stays in the box. The moves that may not are the
+		// two with the FOUND position at one end: the first, a straight line
+		// from there to the plan's start, and a tool-change restore's return to
+		// it. Those paths are deliberately not checked, and a head parked
+		// outside the box is not refused (#256) — the position a tool-loading
+		// script leaves the head at is safe for any next move (Gabe, 2026-12-09;
+		// .claude/rules/architecture.md § Machine motion after a tool load).
 		for (const point of visitedPoints(plan)) {
 			if (!inside(point, pre.envelope)) {
 				return { ok: false, refusal: { kind: "plan-leaves-envelope", point: { x: point.x, y: point.y } } };
@@ -753,6 +757,12 @@ function measurable(plan: Plan): boolean {
 const sameEnvelope = (a: Envelope, b: Envelope): boolean =>
 	a.x[0] === b.x[0] && a.x[1] === b.x[1] && a.y[0] === b.y[0] && a.y[1] === b.y[1];
 
+/** Is this point in the box? Half-open would be a different box; inclusive is
+ *  what the operator drew. Asked of the points a PLAN visits and of nothing
+ *  else — where the head is parked is not a question this lab asks (#256). */
+const inside = (p: Point, e: Envelope): boolean =>
+	p.x >= e.x[0] && p.x <= e.x[1] && p.y >= e.y[0] && p.y <= e.y[1];
+
 /** `from`, displaced along one axis. The other coordinate is carried through
  *  unchanged, which is what keeps every commanded move axis-aligned. */
 const along = (from: Point, axis: "X" | "Y", dist: Mm): Point =>
@@ -812,9 +822,9 @@ function topSpeed(plan: Plan): MmPerS {
 }
 
 /**
- * Every point the machine will be commanded to. Moves between them are
+ * Every point the PLAN commands the machine to. Moves between them are
  * straight lines and the envelope is convex, so containing these contains the
- * whole path.
+ * whole of the plan's own path. Where the head was found is not one of them.
  */
 function visitedPoints(plan: Plan): readonly Point[] {
 	switch (plan.kind) {
@@ -1533,9 +1543,8 @@ function toolStep(change: Extract<ToolChange, { kind: "change" }>, from: Point, 
 			cmd.waitMoves(),
 		],
 		label: `select T${change.select}`,
-		// Where the head IS, which `Preconditions.read` has already refused if
-		// it were outside the envelope (#49) — a re-read of a fact that was true
-		// a moment ago rather than a new gate.
+		// Where the head IS, inside the envelope or not (#256) — a re-read of a
+		// fact that was true a moment ago rather than a new gate.
 		expectPosition: from,
 		sendBudgetMs: TOOL_CHANGE_SEND_MS,
 		settleMs: 0,
@@ -1768,11 +1777,10 @@ function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point
 		change.restore < 0 ? cmd.deselectTool() : cmd.selectTool(change.restore),
 		// And back to where the carriage was FOUND. Motion in a restore is only
 		// here because the restore's own tool change is motion: giving the tool
-		// back parks the head at the dock, which on this machine is outside the
-		// envelope, and the next run would refuse `head-outside-envelope` on a
-		// machine nobody had touched. The point is `pre.position`, which
-		// `Preconditions.read` already proved is inside the box, expressed in
-		// the frame of the tool that has just been put back.
+		// back parks the head at the dock, and the operator did not leave it
+		// there. The point is `pre.position` — wherever that was, inside the
+		// envelope or not (#256) — expressed in the frame of the tool that has
+		// just been put back.
 		cmd.absolute(),
 		cmd.moveTo(xy(back), feed),
 		cmd.waitMoves(),

@@ -129,68 +129,29 @@ test("planProcedure names the ring's own start when that is what is outside", ()
 });
 
 /**
- * A head parked outside the box is refused by `read`, not by `plan`.
+ * A head parked outside the box is NOT refused, by `read` or by `plan` (#256).
  *
- * Moved there 2026-08-23 (D3), and the move is the point: every run starts by
- * moving FROM wherever the head is parked, so a head outside the box cannot be
- * the start of ANY plan — which makes it a fact about the machine rather than
- * about a plan. Deciding it at plan time meant the screen's shared gate
- * (compose/services.ts, a bare `read`) could not see it, and the Capture card
- * offered a live Run button that refused the instant it was confirmed. Now
- * holding a `Preconditions` IS the proof the carriage is in the box, so
- * `planProcedure` does not re-check it and cannot disagree.
+ * It was, from #49 until 2026-12-09: the reading refused `head-outside-envelope`
+ * and the operator had to jog the head in before Measure would arm. Gabe ruled
+ * the run moves there by itself. The run-level half — what goes on the wire —
+ * is test/shaping-approach.test.ts; this is the reading's half.
  */
-test("a carriage parked outside the box is refused by the READING, before any plan exists", () => {
+test("a carriage parked outside the box is a reading like any other, and carries where it is", () => {
 	const r = Preconditions.read(modelWith({ axes: [axis("X", true, 20), axis("Y", true, 100)] }), config(), TOOLBOARD, NOW);
-	assert.equal(r.ok, false);
-	if (r.ok) return;
-	assert.deepEqual(r.refusal, { kind: "head-outside-envelope", point: { x: 20, y: 100 } });
+	assert.equal(r.ok, true);
+	if (!r.ok) return;
+	assert.deepEqual({ x: Number(r.pre.position.x), y: Number(r.pre.position.y) }, { x: 20, y: 100 });
 });
 
-test("a Preconditions therefore always carries a position inside its own envelope", () => {
-	// The property the check above buys: no arrangement of arguments produces a
-	// reading whose position is outside the box it carries.
-	const pre = freshPre();
-	const box = pre.envelope;
-	assert.ok(Number(pre.position.x) >= box.x[0] && Number(pre.position.x) <= box.x[1]);
-	assert.ok(Number(pre.position.y) >= box.y[0] && Number(pre.position.y) <= box.y[1]);
-});
-
-/**
- * The two envelope refusals are two different facts, and neither producer may
- * raise the other's (#49).
- *
- * They used to be one kind, `outside-envelope`, and one kind can only have one
- * sentence — so the parked head was told "test would leave the envelope",
- * which named a run that did not exist and a remedy (shorten the move) that
- * would not have moved the carriage. Gabe hit exactly that on a deployed
- * build, parked by hand at X-26.7 Y207.1.
- *
- * This asserts BOTH halves from the same box, because the halves are only
- * distinguishable by which producer raised them: the geometry test is the same
- * rectangle either way.
- */
-test("a parked head and a departing plan refuse with different kinds and different words", () => {
-	// Parked outside the box, before any plan exists. The point is the READING.
-	const parked = Preconditions.read(modelWith({ axes: [axis("X", true, 20), axis("Y", true, 100)] }), config(), TOOLBOARD, NOW);
-	assert.equal(parked.ok, false);
-	if (parked.ok) return;
-	assert.deepEqual(parked.refusal, { kind: "head-outside-envelope", point: { x: 20, y: 100 } });
-
-	// Inside the box — the reading passes — and handed a ring whose far end is
-	// not. The point is a coordinate the machine has never been to.
-	const departing = planProcedure(ringPlan({ start: { x: mm(220), y: mm(100) } }), freshPre(), config(), NOW, RATE, priorOf());
+test("the envelope refusal names the PLAN's point in the operator's words, wherever the head is parked", () => {
+	// Parked outside the box at X20, and handed a ring whose far end leaves it.
+	// The refusal is about the corner the plan would visit, never about X20.
+	const pre = freshPre({ axes: [axis("X", true, 20), axis("Y", true, 100)] });
+	const departing = planProcedure(ringPlan({ start: { x: mm(220), y: mm(100) } }), pre, config(), NOW, RATE, priorOf());
 	assert.equal(departing.ok, false);
 	if (departing.ok) return;
 	assert.deepEqual(departing.refusal, { kind: "plan-leaves-envelope", point: { x: 280, y: 100 } });
-
-	// And the operator is told two different things, with two different remedies.
-	const parkedText = refusalText(parked.refusal);
-	const departingText = refusalText(departing.refusal);
-	assert.notEqual(parkedText, departingText);
-	assert.match(parkedText, /parked at X20\.0 Y100\.0/);
-	assert.doesNotMatch(parkedText, /would leave/);
-	assert.match(departingText, /would leave the envelope at X280\.0 Y100\.0/);
+	assert.match(refusalText(departing.refusal), /would leave the envelope at X280\.0 Y100\.0/);
 });
 
 test("a negative-going ring is checked at both ends", () => {

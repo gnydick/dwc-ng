@@ -1381,7 +1381,7 @@ in the diff that drops it.
 
 **Why.** RRF creates the file and then streams the samples into it off the CAN toolboard, so the directory entry exists long before its contents do. On 2026-08-23 a sweep took the name as proof, accepted pass 1 while the board was still writing it, and pass 2's M956 queued behind that write until the run died one capture in. A name proves a file was CREATED and says nothing about whether a capture FINISHED — and a half-written file fits to a confident, wrong frequency The budget comes off the WATCH, which got it from the same `CaptureTiming` that sized the M956. A flat budget was a false failure waiting for a longer recording: at 5,700 samples the file legitimately cannot exist for 4.2 s, and "no capture appeared" would have been reported for a run that was working.
 
-`packages/ui/src/shaping/procedure.ts:2074`
+`packages/ui/src/shaping/procedure.ts:2082`
 
 ### `shaping/a-filter-finds-rows-it-does-not-choose-them` — rung 6
 
@@ -1407,7 +1407,7 @@ in the diff that drops it.
 
 **Debt — promotion.** held by this file having one sender, which is inspection plus the `sendCode(` fence (test/shaping-motion-fence.test.ts) keeping every OTHER shaping file out. Promote by handing `run` a connector wrapper that refuses once halted, so a second send site inside this file would be stopped too
 
-`packages/ui/src/shaping/procedure.ts:1859`
+`packages/ui/src/shaping/procedure.ts:1867`
 
 ### `shaping/a-reported-rate-is-parsed-or-absent` — rung 7
 
@@ -1433,7 +1433,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:442`
+`packages/ui/src/shaping/preconditions.ts:417`
 
 ### `shaping/a-save-that-does-not-know-keeps-the-comment` — rung 8
 
@@ -1619,7 +1619,7 @@ in the diff that drops it.
 
 **Why.** red on this line tells the operator the tool's tpost file sets no shaper. A new reading that fell through to red, or to normal, by default would say that, or fail to, with nobody having decided it @limit this covers the decision only. That the card puts the tone on ONE element as a class, and that the class changes colour alone, are source assertions in test/shaping-applied-configured.test.ts (rung 3)
 
-`packages/ui/src/shaping/copy.ts:962`
+`packages/ui/src/shaping/copy.ts:955`
 
 ## shaping/evidence
 
@@ -1715,7 +1715,7 @@ in the diff that drops it.
 
 **Debt — promotion.** the NUMBER is a reading of the wire format, not a measurement: RRF's source is not vendored here and its M956 docs state no bound. Promote by walking a real toolboard up until it refuses and pinning the value that came back, or by citing the firmware's own field width. Until then the claim is only that the UI refuses before the board does, which holds for any true bound at or below this one
 
-`packages/ui/src/shaping/procedure.ts:1035`
+`packages/ui/src/shaping/procedure.ts:1045`
 
 ### `shaping/no-measurement-is-said-only-by-a-read-that-answered` — rung 7
 
@@ -1739,7 +1739,7 @@ in the diff that drops it.
 
 **Why.** the constant this replaced was 1500 ms of dwell beside a free-floating `samples` setting, and on 2026-08-23 a sweep recorded 7.5 s against it — every following pass landed inside the previous pass's file. The two numbers had no way to know about each other, and neither knew about the move
 
-`packages/ui/src/shaping/procedure.ts:1079`
+`packages/ui/src/shaping/procedure.ts:1089`
 
 ### `shaping/one-motion-field-table` — rung 6
 
@@ -1755,7 +1755,7 @@ in the diff that drops it.
 
 **Why.** the checks and the move must not be separable. A card that could assemble its own guard object would be free to omit the homed test, and an unhomed axis under a 200 mm/s G1 is a crash into the frame at full current — the failure this whole feature is built around
 
-`packages/ui/src/shaping/preconditions.ts:106`
+`packages/ui/src/shaping/preconditions.ts:99`
 
 ### `shaping/reset-leaves-a-fresh-screen` — rung 6
 
@@ -1823,7 +1823,7 @@ in the diff that drops it.
 
 **Debt — promotion.** a third caller in this file could still write the form by hand. Promote: a branded string type that only this function makes, taken by the card's two value elements
 
-`packages/ui/src/shaping/copy.ts:882`
+`packages/ui/src/shaping/copy.ts:875`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
@@ -1831,7 +1831,7 @@ in the diff that drops it.
 
 **Why.** `samples / rate` is the whole recording. M955's S parameter PERSISTS on the board (reference/duet-gcode.md, M955 notes: "These configuration settings persist until they are changed"), so the rate in force is whatever somebody last set — 1375 Hz on Gabe's toolboard, but nothing in this UI put it there. A constant here would silently mis-size every capture on any machine configured differently, and the error is proportional: at half the assumed rate every recording is twice as long as planned and the dwell derived from it covers half of it
 
-`packages/ui/src/shaping/procedure.ts:907`
+`packages/ui/src/shaping/procedure.ts:917`
 
 ### `shaping/save-writes-the-line-and-its-comment-in-one-act` — rung 6
 
@@ -1901,7 +1901,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7: both field names are declared on `Move`, so a direct read still compiles and only the source scan stops it. Taking them off `Move`, as `Heat` does for the bed and chamber lists (om/bedChamberHeaters.ts), would make that read a compile error
 
-`packages/ui/src/shaping/preconditions.ts:347`
+`packages/ui/src/shaping/preconditions.ts:322`
 
 ### `shaping/verified-is-a-type` — rung 7
 
