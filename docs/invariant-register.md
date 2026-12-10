@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 220 invariants · 193 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 221 invariants · 194 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -73,7 +73,7 @@ in the diff that drops it.
 
 **Debt — promotion.** ONLY WHAT THE STYLESHEET CAN SAY. The predicate reads stylesheet text, so it does not see a height arriving from an inline style, from a `classList` addition, or from a JS-set custom property, and it does not resolve specificity — a floor declared in a rule that loses the cascade reads as present. It also cannot distinguish a flex COLUMN item, where the collapse actually happens, from a flex ROW item, where the fixed height is the cross size and the block axis was never at risk; both are required to declare the floor, which is conservative in the right direction but is the reason `.color-clash` and `.accel-status` carry a min-height equal to their own height rather than a measured one. Promote by making the guard travel with the geometry instead of beside it: ONE shared declaration that every fixed-height clipped row extends, so the floor is not something a new row can be written without, and this scan becomes structurally unnecessary rather than merely green
 
-`packages/ui/src/cards/ShapingCards.css:447`
+`packages/ui/src/cards/ShapingCards.css:374`
 
 ## charts
 
@@ -119,11 +119,11 @@ in the diff that drops it.
 
 **Mechanism.** choke-point — the three flows here that change the board or the card (`applyShaper`, `saveMeasurement`, `saveVerified`) run through `Epoch.commit` (util/epoch.ts), which is the one place the order is written: `prepare` is held on the lease, then `effect` and `record` run to the end and are handed NO lease — so there is nothing in their scope to stop them with — and only `screen` gets the lease back. A RESET during `prepare` ends the flow with nothing changed; a RESET after it cannot stop the record. test/shaping-supersede.test.ts holds the effect open across a RESET, lets the board accept it, and reads the store, the macro cache and the uploads; test/epoch.test.ts pins `commit` itself
 
-**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so Two things keep the record standing after that. What `record` stores for an apply is a board fact, which RESET's discard of unsaved work cannot reach (shaping/store.ts `a-board-fact-outlives-a-discard`). And when the change was made but writing it to the card failed, `commit` says so (`changed`) and the apply reports it to the CURRENT session rather than through its own, possibly dead, lease @note a RUN is the fourth thing that changes the board's shaper, and it is not one of these flows: it is `Procedure.run`, which has no lease at all. What it changes is NOT written down anywhere: the board reports its own shaper, and the screen's Applied row reads that and nothing else (#258, #286, shaping/shapingOff.ts)
+**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so Two things keep the record standing after that. What `record` stores for an apply is a board fact, which RESET's discard of unsaved work cannot reach (shaping/store.ts `a-board-fact-outlives-a-discard`). And when the change was made but writing it to the card failed, `commit` says so (`changed`) and the apply reports it to the CURRENT session rather than through its own, possibly dead, lease @note a RUN is the fourth thing that changes the board's shaper, and it is not one of these flows: it is `Procedure.run`, which has no lease at all. What it changes is NOT written down anywhere: the board reports its own shaper, and the screen's RUNNING line reads that and nothing else (#258, #286, shaping/shapingOff.ts)
 
 **Debt — promotion.** nothing makes a NEW board-changing flow use `commit` rather than `task` — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing the connector's write methods to this service only inside `commit`'s `effect`, so a write outside one does not compile
 
-`packages/ui/src/compose/shapingService.ts:1058`
+`packages/ui/src/compose/shapingService.ts:1055`
 
 ### `compose/a-shaped-fingerprint-cannot-become-a-baseline` — rung 8
 
@@ -135,7 +135,7 @@ in the diff that drops it.
 
 ### `compose/a-superseded-write-lands-nowhere` — rung 6
 
-**Mechanism.** choke-point — every piece of session state RESET clears (the run, abort, apply, rank and problem state, the batch and sweep phases, and since #278 the tool, the picks, the imports, the board listing, the remembered fits and the macro rows) is a `session.signal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. The flows that change the board are the one exception, and it is deliberate: see `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
+**Mechanism.** choke-point — every piece of session state RESET clears (the run, abort, apply, rank and problem state, the batch and sweep phases, and since #278 the tool, the picks, the imports, the board listing and the remembered fits) is a `session.signal`: its plain setter is never returned, so the only way to write one is with a `Lease`, and a lease taken before a RESET (or, for a run, before a newer run) writes nothing. An asynchronous flow takes ONE lease when it starts (`screen.task`) and awaits through `lease.hold`, which ends the flow at the first step that finishes after it was superseded — so it also sends and stores nothing further. The flows that change the board are the one exception, and it is deliberate: see `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or an upload open across a RESET and across a new run, lets it finish, and reads the state
 
 **Why.** the work in flight cannot be taken back — a code on the wire, a fit in the worker, an upload. Before this an apply that finished after a RESET wrote `done` over the reset screen, and an aborted run's fit could replace the batch of the run started after it
 
@@ -271,7 +271,7 @@ in the diff that drops it.
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1256`
+`packages/ui/src/compose/shapingService.ts:1241`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -343,7 +343,7 @@ in the diff that drops it.
 
 **Debt — promotion.** a NEW flow that changes the macro and is not one of those three signals is not followed by a check — a new bypass route. Promote by making the check part of `Epoch.commit`'s `screen` step
 
-`packages/ui/src/compose/shapingService.ts:1594`
+`packages/ui/src/compose/shapingService.ts:1579`
 
 ### `compose/the-tpost-reading-is-the-latest-read` — rung 7
 
@@ -1485,9 +1485,17 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/store.ts:492`
 
+### `shaping/apply-step-is-done-from-the-live-reading` — rung 7
+
+**Mechanism.** sole-constructor by signature — `WorkflowProducts.applied` is a `LiveApplied`, whose brand is a symbol this module does not export, and this function is the one place that makes one. Its one parameter is an `Applied`, the board's reading. The results file's `applied` record is a shaper spec and the tpost read is a `MacroRead`: neither is an `Applied`, so neither can be handed in, and a product built from either does not compile as `WorkflowProducts.applied`
+
+**Why.** the Apply tick came from the results file's record (#286). A shaper switched off at the console, or lost at a reset, left the step ticked on a machine that ran no shaper @limit a cast (`as LiveApplied`) defeats a brand, as it defeats every brand in TypeScript. `Applied` is a plain union, so the reading itself is only as sound as `board-shaper-has-one-reading` (rung 6) makes it
+
+`packages/ui/src/shaping/steps.ts:140`
+
 ### `shaping/board-shaper-has-one-reading` — rung 6
 
-**Mechanism.** choke-point — `boardShaper` is the one reading of the board's shaper, and `appliedTo` is its one reader: the status card's Applied row comes from it. `appliedTo` takes the tool, the machine's tool and the board's shaper: a results record cannot be handed to it. test/shaping-measure-leaves-off.test.ts holds the card's source to that call and walks the three readings; test/shaping-off-follows-the-machine.test.ts drives a real object model store from boot through off, running and off again
+**Mechanism.** choke-point — `boardShaper` is the one reading of the board's shaper, and `appliedTo` is its one reader: the status card's RUNNING line and its Apply tick come from one call of it (shaping/steps.ts `liveApplied`). `appliedTo` takes the tool, the machine's tool and the board's shaper: a results record cannot be handed to it. test/shaping-measure-leaves-off.test.ts holds the card's source to that call and walks the three readings; test/shaping-off-follows-the-machine.test.ts drives a real object model store from boot through off, running and off again
 
 **Why.** the run that switches shaping off is the screen's own, and the print that follows is not. An operator who measures, is called away and prints later prints unshaped unless something on the screen still says so — and a second source for "what is the board running" beside the board is how the screen went quiet on a machine that was plainly unshaped
 
@@ -1505,7 +1513,7 @@ in the diff that drops it.
 
 ### `shaping/configured-comes-from-the-tpost-file` — rung 7
 
-**Mechanism.** sole-constructor by signature — the one parameter is a `MacroRead`, and the service's read of `tpost<N>.g` is the only thing that makes one (compose/shapingService.ts `checkMacro`). A tool's results record is a `ShaperSpec`, which is not a `MacroRead`, so it cannot be handed in. The words (shaping/copy.ts `configuredText`, `toolProgressText`) take the `Configured` this returns. test/shaping-applied-configured.test.ts walks every arm
+**Mechanism.** sole-constructor by signature — the one parameter is a `MacroRead`, and the service's read of `tpost<N>.g` is the only thing that makes one (compose/shapingService.ts `checkMacro`). A tool's results record is a `ShaperSpec`, which is not a `MacroRead`, so it cannot be handed in. The status card's SAVED line (shaping/copy.ts `savedText`, `savedTone`) takes the `Configured` this returns. test/shaping-applied-configured.test.ts walks every arm
 
 **Why.** the screen said "applied" from the results file's record (#286). That record is this app's note of what it once did. A file edited by hand, a write the card did not keep, or a record a Measure left standing made the screen state a shaper that the macro did not hold @limit the line read is the module's one answer to "which line is the shaper": the last active `M593`. A line inside an `if` block reads as configured although the firmware may not run it
 
@@ -1583,14 +1591,6 @@ in the diff that drops it.
 
 ## shaping
 
-### `shaping/every-configured-reading-has-a-tone` — rung 7
-
-**Mechanism.** totality — `configuredTone` switches on the `Configured` discriminant with a `never` arm and no default, so a reading added to `Configured` (shaping/toolMacro.ts) stops compilation here until its colour is decided. The tone is decided from the reading's kind, not from the words `configuredText` gives it, so a change of words cannot change the colour
-
-**Why.** red on this line tells the operator the tool's tpost file sets no shaper. A new reading that fell through to red, or to normal, by default would say that, or fail to, with nobody having decided it @limit this covers the decision only. That the card puts the tone on ONE element as a class, and that the class changes colour alone, are source assertions in test/shaping-applied-configured.test.ts (rung 3)
-
-`packages/ui/src/shaping/copy.ts:933`
-
 ### `shaping/every-leg-is-gated-on-its-own-fresh-reading` — rung 7
 
 **Mechanism.** sole-constructor type, borrowed — a leg cannot be run without a `Procedure`, a `Procedure` cannot be built without a `Preconditions`, and a `Preconditions` cannot be built except by `read` over an object model taken at that moment. `runMotion` calls `read` inside the loop, once per plan, so the second ring of a measure run is gated on the machine as it is AFTER the first ring moved it — not on a reading taken before either. There is no way to express "plan both now, run both later": `planProcedure` refuses a reading older than two seconds as `stale`
@@ -1606,6 +1606,14 @@ in the diff that drops it.
 **Why.** a control disabled with no reason is worse than a control that is not there — the operator cannot tell a refusal from a bug, and the whole point of returning `Refusal` as DATA rather than a boolean was that the reason survives to the screen Nothing here decides anything. Each sentence restates a verdict the procedure already reached (shaping/preconditions.ts, shaping/procedure.ts); the UI adds no gate of its own, because the firmware and the planner are the authorities on whether the machine may move.
 
 `packages/ui/src/shaping/copy.ts:10`
+
+### `shaping/every-saved-reading-has-a-tone` — rung 7
+
+**Mechanism.** totality — `savedTone` switches on the `Configured` discriminant with a `never` arm and no default, so a reading added to `Configured` (shaping/toolMacro.ts) stops compilation here until its colour is decided. The tone is decided from the reading's kind, not from the words `savedText` gives it, so a change of words cannot change the colour
+
+**Why.** red on this line tells the operator the tool's tpost file sets no shaper. A new reading that fell through to red, or to normal, by default would say that, or fail to, with nobody having decided it @limit this covers the decision only. That the card puts the tone on ONE element as a class, and that the class changes colour alone, are source assertions in test/shaping-applied-configured.test.ts (rung 3)
+
+`packages/ui/src/shaping/copy.ts:932`
 
 ## shaping/evidence
 

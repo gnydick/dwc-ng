@@ -243,7 +243,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * @rung 6  choke-point — every piece of session state RESET clears (the
 	 *          run, abort, apply, rank and problem state, the batch and sweep
 	 *          phases, and since #278 the tool, the picks, the imports, the
-	 *          board listing, the remembered fits and the macro rows) is a
+	 *          board listing and the remembered fits) is a
 	 *          `session.signal`: its plain setter is never returned, so the
 	 *          only way to write one is with a `Lease`, and a lease taken
 	 *          before a RESET (or, for a run, before a newer run) writes
@@ -1021,9 +1021,6 @@ export function shapingService(base: ServiceBaseCtx) {
 		macroReads.forget(n);
 		setMacroWrites(writes => writes + 1);
 	};
-	/** Which tools' macro rows the operator has opened. A RESET closes them. */
-	const [opened, setOpened] = session.signal<Readonly<Record<number, true>>>({});
-	const macroOpen = (n: number): boolean => opened()[n] === true;
 
 /**
 	 * What installing a shaper is doing right now.
@@ -1082,7 +1079,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * @note a RUN is the fourth thing that changes the board's shaper, and it
 	 *       is not one of these flows: it is `Procedure.run`, which has no
 	 *       lease at all. What it changes is NOT written down anywhere: the
-	 *       board reports its own shaper, and the screen's Applied row reads that
+	 *       board reports its own shaper, and the screen's RUNNING line reads that
 	 *       and nothing else (#258, #286, shaping/shapingOff.ts)
 	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
 	 *       `task` — a new bypass route, which is what rung 6 fails to.
@@ -1196,18 +1193,6 @@ export function shapingService(base: ServiceBaseCtx) {
 	// `ctx.service("accel")` now (shaping/accelService.ts): the EAGER Settings
 	// card needs them, and reaching them through THIS service is what dragged
 	// the whole Lab onto every cold load (#126).
-
-	const toggleMacro = (n: number): void => {
-		// Open or closed is the screen's, and is all this gesture changes: the
-		// file's reading is not held by the row, so closing it forgets nothing.
-		const { [n]: wasOpen, ...rest } = opened();
-		setOpened(now(), wasOpen === true ? rest : { ...rest, [n]: true });
-		if (wasOpen === true) return;
-		// Opening a row whose file has not been read, or could not be, asks
-		// again: it is the operator's retry. A file already read costs nothing.
-		const read = macroFor(n).kind;
-		if (read === "unread" || read === "unreadable") checkMacro(n);
-	};
 
 	/**
 	 * Rank the selected tool's fingerprint through the worker.
@@ -1650,7 +1635,7 @@ export function shapingService(base: ServiceBaseCtx) {
 		runState, fitCaptures, saveMeasurement, clearRun, machineNow,
 		fits, families, fullStepFor, sweepState, sweepHeld, buildSweep, saveSweep,
 		selection, select, isSelected, specPick,
-		gate, macroFor, macroOpen, toggleMacro, rank, ranking, problem, offer, runStep,
+		gate, macroFor, rank, ranking, problem, offer, runStep,
 		applyShaper, applyState, saveVerified,
 		offers: (step: ShapingStep): boolean => offered().includes(step),
 		// Whether a step's OWNING card is on the screen at all, which is a

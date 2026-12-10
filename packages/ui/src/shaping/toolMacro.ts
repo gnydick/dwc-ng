@@ -170,8 +170,8 @@ export type Configured =
  *          and the service's read of `tpost<N>.g` is the only thing that makes
  *          one (compose/shapingService.ts `checkMacro`). A tool's results
  *          record is a `ShaperSpec`, which is not a `MacroRead`, so it cannot
- *          be handed in. The words (shaping/copy.ts `configuredText`,
- *          `toolProgressText`) take the `Configured` this returns.
+ *          be handed in. The status card's SAVED line (shaping/copy.ts
+ *          `savedText`, `savedTone`) takes the `Configured` this returns.
  *          test/shaping-applied-configured.test.ts walks every arm
  * @why the screen said "applied" from the results file's record (#286). That
  *      record is this app's note of what it once did. A file edited by hand, a

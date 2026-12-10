@@ -147,11 +147,10 @@ test("a fingerprint measured at another acceleration is superseded, and the sent
 	assert.deepEqual(products.fingerprint.value, r.measurement!.fingerprint);
 });
 
-test("an acceleration change does not un-write tpost0.g, and the applied card says so", () => {
-	// How far the supersede REACHES. `applied` is what was written into
-	// `tpost<N>.g`; raising M204 afterwards does not undo that, and a sweep
-	// reads forced response across a speed ladder rather than a ring-down. Only
-	// the measurement and the arithmetic derived from it go stale.
+test("an acceleration change supersedes the measurement, and the file's applied record is no product either way", () => {
+	// #286: `applied` is the board's live reading (shaping/steps.ts
+	// `liveApplied`), not something the results file gives. The file's
+	// record is in it and reaches no product.
 	const r: ToolResults = {
 		...resultsWith(MEASURED),
 		sweep: null,
@@ -159,14 +158,14 @@ test("an acceleration change does not un-write tpost0.g, and the applied card sa
 	};
 	const products = productsFor(r, { tool: 0, accelMmPerS2: 10000 }, () => "");
 	assert.equal(products.fingerprint.state, "superseded");
-	assert.equal(products.applied.state, "held", "a written shaper is still written");
+	assert.equal("applied" in products, false);
 });
 
-test("a TOOL change supersedes the whole file, applied included — it is another head's file", () => {
+test("a TOOL change supersedes the file's products — it is another head's file", () => {
 	const r: ToolResults = { ...resultsWith(MEASURED), applied: { type: "ei2", F: hz(52), S: 0.075 } };
 	const products = productsFor(r, { tool: 2, accelMmPerS2: 6000 }, () => "");
 	assert.equal(products.fingerprint.state, "superseded");
-	assert.equal(products.applied.state, "superseded", "tool0.json's applied is T0's tpost0.g");
+	assert.equal("applied" in products, false);
 });
 
 test("an acceleration that has not moved does not supersede — a detector that fires on everything says nothing", () => {

@@ -233,9 +233,9 @@ test("the record the screen shows and the reading the warning takes are one fact
 
 /* ------------------------------------------------------------------ the card */
 
-test("the status card's Applied row takes the board and nothing from the store", () => {
+test("the status card's RUNNING line takes the board and nothing from the store", () => {
 	const cards = readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8");
-	assert.match(cards, /const applied = \(\): Applied => appliedTo\(svc\.tool\(\), props\.ctx\.om\.om\.state\.currentTool, shaping\(\)\);/);
+	assert.match(cards, /const running = \(\): Applied => appliedTo\(svc\.tool\(\), props\.ctx\.om\.om\.state\.currentTool, shaping\(\)\);/);
 	assert.doesNotMatch(cards, /shapingOffText|shapingIsOff/, "the shaping-off warning is gone (Gabe, 2026-12-10)");
 	assert.doesNotMatch(cards, /svc\.applied\(/, "the service does not offer the record to the card");
 });

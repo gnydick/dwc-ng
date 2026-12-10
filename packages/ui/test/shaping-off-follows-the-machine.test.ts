@@ -6,10 +6,11 @@
  * screen still read the tool's results file: "the file shouldn't be the
  * source, the state of the machine should be the source". And: "applied is
  * the current setting, configured is when it is written to tpost" — so the
- * Applied row reads the APPLIED shaper, which is the board's.
+ * card's first line reads the shaper the board runs. It is captioned RUNNING
+ * (Gabe, 2026-12-10, #286).
  *
  * The shaping-off warning that first carried this is gone (Gabe, 2026-12-10:
- * "and it doesn't need SHAPING IS OFF"). The Applied row is what says the
+ * "and it doesn't need SHAPING IS OFF"). The RUNNING line is what says the
  * machine is unshaped now, and this file drives it instead.
  *
  * A real object-model store is driven the way a connector drives it, from
@@ -26,7 +27,7 @@ import { emptyModel } from "../src/om/types.ts";
 import * as copy from "../src/shaping/copy.ts";
 import * as reading from "../src/shaping/shapingOff.ts";
 
-const { appliedText } = copy;
+const { runningText } = copy;
 const { appliedTo, boardShaper } = reading;
 
 const ZVDDD = { type: "zvddd", frequency: 16, damping: 0.1, amplitudes: [0.1, 0.2, 0.3, 0.25, 0.15], delays: [0, 0.03, 0.06, 0.09, 0.12] };
@@ -37,11 +38,11 @@ test("the model boots with a shaper that is NOT REPORTED, which is not off", () 
 	assert.equal(boardShaper(emptyModel().move.shaping), "unreported");
 });
 
-test("boot -> the board reports a shaper -> off -> a shaper again: the Applied row follows each report", () => {
+test("boot -> the board reports a shaper -> off -> a shaper again: the RUNNING line follows each report", () => {
 	createRoot(dispose => {
 		const store = createOmStore({ machineStore: () => null });
 		// T0 selected, and T0 on the machine.
-		const row = (): string => appliedText(appliedTo(0, 0, store.om.move.shaping), 0);
+		const row = (): string => runningText(appliedTo(0, 0, store.om.move.shaping), 0);
 
 		assert.equal(row(), "—", "a dash before the board has reported: it does not say none on no evidence");
 
@@ -74,5 +75,5 @@ test("the shaping-off warning is gone: neither its predicate nor its words are e
 	assert.equal("shapingOffText" in copy, false, "the warning's words");
 	// The control: the same check sees an export that is there.
 	assert.equal("boardShaper" in reading, true);
-	assert.equal("appliedText" in copy, true);
+	assert.equal("runningText" in copy, true);
 });

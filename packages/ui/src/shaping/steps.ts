@@ -42,8 +42,9 @@
 import { stepNoteText } from "./copy.ts";
 import type { CardId } from "../compose/defs.ts";
 import { type Caveat, severityOf } from "./evidence/caveat.ts";
-import type { Evidence, Supersede } from "./evidence/evidence.ts";
+import { type Evidence, held, type Supersede } from "./evidence/evidence.ts";
 import type { Refusal } from "./preconditions.ts";
+import type { Applied } from "./shapingOff.ts";
 
 /**
  * The five, in the order they are done. A closed union so the step list, the
@@ -115,8 +116,49 @@ export type WorkflowProducts = {
 	readonly sweep: Evidence<unknown>;
 	readonly candidates: Evidence<unknown>;
 	readonly verified: Evidence<unknown>;
-	readonly applied: Evidence<unknown>;
+	/** Not from the file: the board's live reading, and only `liveApplied`
+	 *  makes one (`apply-step-is-done-from-the-live-reading`). */
+	readonly applied: LiveApplied;
 };
+
+declare const live: unique symbol;
+/** The applied product: evidence that only `liveApplied` makes. */
+export type LiveApplied = Evidence<unknown> & { readonly [live]: true };
+
+/**
+ * The applied product, from the board's live reading and from nothing else.
+ *
+ * Owner ruling (Gabe, 2026-12-10, #286: "apply always means it has taken
+ * effect, it is live. has nothing to do with written to config"). The Apply
+ * step is done when the board runs a shaper for the selected tool and that
+ * tool is the machine's current tool. This is the reading the status card's
+ * RUNNING line shows (shaping/shapingOff.ts `appliedTo`).
+ *
+ * The provenance is `unknown` and says why: the board reports the shaper it
+ * runs, and nothing records the conditions it was set under.
+ *
+ * @invariant apply-step-is-done-from-the-live-reading
+ * @rung 7  sole-constructor by signature — `WorkflowProducts.applied` is a
+ *          `LiveApplied`, whose brand is a symbol this module does not
+ *          export, and this function is the one place that makes one. Its
+ *          one parameter is an `Applied`, the board's reading. The results
+ *          file's `applied` record is a shaper spec and the tpost read is a
+ *          `MacroRead`: neither is an `Applied`, so neither can be handed in,
+ *          and a product built from either does not compile as
+ *          `WorkflowProducts.applied`
+ * @why the Apply tick came from the results file's record (#286). A shaper
+ *      switched off at the console, or lost at a reset, left the step ticked
+ *      on a machine that ran no shaper
+ * @limit a cast (`as LiveApplied`) defeats a brand, as it defeats every brand
+ *        in TypeScript. `Applied` is a plain union, so the reading itself is
+ *        only as sound as `board-shaper-has-one-reading` (rung 6) makes it
+ */
+export function liveApplied(running: Applied): LiveApplied {
+	const evidence: Evidence<unknown> = running.kind === "shaper"
+		? held(running.board, { kind: "unknown", why: "the board reports the shaper it runs, not the conditions it was set under" }, [])
+		: { state: "absent" };
+	return evidence as LiveApplied;
+}
 
 export interface StepInputs {
 	/** The planner's answer for the selected tool, or null when it would move. */

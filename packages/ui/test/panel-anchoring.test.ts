@@ -142,19 +142,20 @@ test("no rule touching .panel-body or .card-head declares a vertical auto margin
  *                         two shaping cards' column floors by two stored cells
  *                         between scale 0.75 and 1.5.
  *
- * The list is what stops a SECOND region being half-declared. The two members
- * below share one declaration block in app.css precisely so the four cannot
- * drift apart; this test is what notices if someone splits them.
+ * The list is what stops a SECOND region being half-declared. It held two
+ * members that shared one declaration block, until the Shaping card's tools
+ * table (and the region around it) came off the card (#286). A region added
+ * later joins the list, and that block.
  */
-const FIXED_REGIONS = [".shp-scroll", ".shp-tools-region"];
+const FIXED_REGIONS = [".shp-scroll"];
 
 for (const sel of FIXED_REGIONS) {
 	test(`${sel} declares all four fixed-region rules`, () => {
 		const body = declarationsFor(sel);
 		assert.match(body, /flex:\s*0\s+0\s+auto/, `${sel} must not shrink with the card`);
 		// EITHER bound, and exactly one of them: `.shp-scroll` holds a list of
-		// unknown length, so its bound is a ceiling; `.shp-tools-region` holds a
-		// disclosure that must not change size at all, so its bound is a height.
+		// unknown length, so its bound is a ceiling; a region that must not
+		// change size at all declares a height.
 		// Two declarations of the same number would be two places to change it.
 		const bounds = [...body.matchAll(/(?:^|[;{\s])((?:max-)?height):\s*([^;]+)/g)];
 		assert.equal(bounds.length, 1,

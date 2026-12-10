@@ -813,6 +813,15 @@ export const CARD_DEFS = {
 		// anywhere else. There is no such absorption now — content is anchored to
 		// the top at every card height, so a toggle moves what is below it and
 		// nothing above it, whatever size the card is.
+		//
+		// #286 (Gabe, 2026-12-10): the tools table and `.shp-tools-region` are
+		// GONE from the card, and a second reading row (SAVED) is added. By the
+		// sheet's declared lengths that is 28u out and 7u in (a 5u row and its
+		// 2u margin): about 21 rows of the 116 are now free. That figure is
+		// computed, NOT measured. The size below is deliberately left at 116
+		// so no other card moves; the floor is owed a Card Lab re-measure
+		// before the number is lowered. Everything above that names the table
+		// is history.
 		size: { colSpan: 156, rowSpan: 116 },
 	}),
 	/** The test motion: the box it may move in, the sensor, the moves it will

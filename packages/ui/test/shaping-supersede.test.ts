@@ -255,15 +255,14 @@ test("an apply the board REFUSED after a RESET records nothing: there is no effe
 	});
 });
 
-test("a macro apply: RESET after the tpost upload is accepted — the store matches the file, and the row holds a read made after the upload", async () => {
+test("a macro apply: RESET after the tpost upload is accepted — the store matches the file, and the screen holds a read made after the upload", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		// Connected: the file is read on load, and again whenever it may have
 		// changed (#286). A machine that is not connected holds no reading.
 		const svc = shapingService(connected(base));
 		await settle();
-		// The operator has the tool's macro row open, showing the OLD line.
-		svc.toggleMacro(0);
+		// The screen shows the OLD line, from the read made on load.
 		held[0]!.release('M593 P"none"\n');
 		await settle();
 		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"none"' }, "the fixture must show the old line first");
@@ -279,10 +278,9 @@ test("a macro apply: RESET after the tpost upload is accepted — the store matc
 		held[2]!.release();
 		await settle();
 
-		// #278: RESET closed the row, as a fresh load has it. #286: what the
-		// row holds is a read of the file, and only one begun after the upload
-		// ended. Not the old line, not RESET's read, not the line the app sent.
-		assert.equal(svc.macroOpen(0), false);
+		// #286: what the screen holds is a read of the file, and only one
+		// begun after the upload ended. Not the old line, not RESET's read, not
+		// the line the app sent.
 		assert.equal(svc.macroFor(0).kind, "reading", "the old line is gone and nothing has been read since the write");
 		assert.match(held[4]!.what, /^download .*tpost0\.g/, "a read of the file follows the upload");
 		held[3]!.release('; tpost0\nM593 P"none"\n');
@@ -302,12 +300,11 @@ test("a macro apply: RESET after the tpost upload is accepted — the store matc
 	});
 });
 
-test("positive control: a macro apply nobody reset does correct the open macro row", async () => {
+test("positive control: a macro apply nobody reset does correct the tpost reading", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(connected(base));
 		await settle();
-		svc.toggleMacro(0);
 		held[0]!.release('M593 P"none"\n');
 		await settle();
 		const applying = svc.applyShaper(0, ZVD, "macro");
@@ -328,15 +325,14 @@ test("positive control: a macro apply nobody reset does correct the open macro r
 	});
 });
 
-test("positive control: with no apply, RESET closes the row and nothing is recorded", async () => {
+test("positive control: with no apply, a RESET records nothing", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
-		const svc = shapingService(base);
-		svc.toggleMacro(0);
+		const svc = shapingService(connected(base));
+		await settle();
 		held[0]!.release('M593 P"none"\n');
 		await settle();
 		svc.reset();
-		assert.equal(svc.macroOpen(0), false);
 		assert.equal(svc.resultsFor(0).applied, null);
 		dispose();
 	});

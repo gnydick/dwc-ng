@@ -4,7 +4,7 @@
  * A Measure and a Sweep leave shaping OFF (#258). This module is the reading
  * of the board that says so, and nothing else: no signal, no storage, no
  * G-code. Its input is the board's own `move.shaping`, which the screen
- * already holds, so the Applied row has no state of its own to fall out of
+ * already holds, so the RUNNING line has no state of its own to fall out of
  * step with the machine.
  *
  * The machine is the only source (Gabe, 2026-12-09: "the file shouldn't be the
@@ -20,18 +20,19 @@
  * The screen once carried a constant shaping-off warning beside the Applied
  * row, from a second reader of this module. The owner removed it (Gabe,
  * 2026-12-10: "and it doesn't need SHAPING IS OFF"), and its predicate and
- * words went with it. The Applied row's "none" is what says the machine is
+ * words went with it. The RUNNING line's "none" is what says the machine is
  * unshaped.
  *
  * Three readings, not two. A model that has not reported its shaper yet
  * (`emptyModel`, om/types.ts, boots `move.shaping.type` as "") is UNREPORTED:
- * neither off nor running. The Applied row shows a dash for it, so a page that
+ * neither off nor running. The RUNNING line shows a dash for it, so a page that
  * has only just loaded does not say "none" until the board has spoken.
  *
  * @invariant board-shaper-has-one-reading
  * @rung 6  choke-point — `boardShaper` is the one reading of the board's
  *          shaper, and `appliedTo` is its one reader: the status card's
- *          Applied row comes from it. `appliedTo` takes the tool, the
+ *          RUNNING line and its Apply tick come from one call of it
+ *          (shaping/steps.ts `liveApplied`). `appliedTo` takes the tool, the
  *          machine's tool and the board's shaper: a results record cannot be
  *          handed to it. test/shaping-measure-leaves-off.test.ts holds the
  *          card's source to that call and walks the three readings;

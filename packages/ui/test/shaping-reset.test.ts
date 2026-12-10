@@ -208,34 +208,37 @@ test("positive control: a listing nobody reset does arrive", async () => {
 	});
 });
 
-test("RESET closes an opened macro row, and a macro read that answers afterwards does not reopen it", async () => {
+test("a macro read that answers after RESET still fills what the file says", async () => {
 	await createRoot(async dispose => {
 		const { svc, held } = await loadedService();
-		svc.toggleMacro(0);
-		assert.equal(svc.macroOpen(0), true, "positive control: the row was open");
 		assert.equal(svc.macroFor(0).kind, "reading");
 
 		svc.reset();
-		assert.equal(svc.macroOpen(0), false);
 		for (const h of held.filter(h => h.what.startsWith("download "))) h.release('M593 P"ei2" F52 S0.075\n');
 		await settle();
 
-		// #286: open or closed is the screen's, and the read is the card's. The
-		// answer fills what the file says and opens nothing.
-		assert.equal(svc.macroOpen(0), false);
+		// #286: the read is the card's, and a RESET does not lose it.
 		assert.equal(svc.macroFor(0).kind, "line");
 		dispose();
 	});
 });
 
-test("positive control: a macro read nobody reset does fill the row", async () => {
+test("positive control: a macro read nobody reset does fill the reading", async () => {
 	await createRoot(async dispose => {
 		const { svc, held } = await loadedService();
-		svc.toggleMacro(0);
 		for (const h of held.filter(h => h.what.startsWith("download "))) h.release('M593 P"ei2" F52 S0.075\n');
 		await settle();
 		assert.equal(svc.macroFor(0).kind, "line");
-		assert.equal(svc.macroOpen(0), true);
+		dispose();
+	});
+});
+
+test("the service holds no open-or-closed state for a macro row: the row is gone (#286)", () => {
+	createRoot(dispose => {
+		const svc = shapingService(stubShapingBase());
+		assert.equal("macroOpen" in svc, false);
+		assert.equal("toggleMacro" in svc, false);
+		assert.equal("macroFor" in svc, true, "the control: the same check sees what the service does offer");
 		dispose();
 	});
 });

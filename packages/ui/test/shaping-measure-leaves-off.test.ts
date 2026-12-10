@@ -17,7 +17,7 @@
  *      not a boolean, so "left off on purpose" is not "failed to put back";
  *   3. the record — a run does NOT touch the tool's results record. The
  *      shaper applied on the machine now is the board's to report;
- *   4. the screen — the Applied row reads the board alone: "none" while the
+ *   4. the screen — the RUNNING row reads the board alone: "none" while the
  *      board reports shaping off, whatever the tool's results file says
  *      (Gabe, 2026-12-09: "the file shouldn't be the source, the state of
  *      the machine should be the source"), and not before it has reported.
@@ -32,7 +32,7 @@ import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 import { planProcedure, type ProcEvent, type SweepPlan, type VerifyPlan } from "../src/shaping/procedure.ts";
 import { runMotion } from "../src/shaping/runner.ts";
 import { motionBad, type MotionState, stoppedShort } from "../src/shaping/motionRun.ts";
-import { appliedText, armedRunText, motionStateText } from "../src/shaping/copy.ts";
+import { runningText, armedRunText, motionStateText } from "../src/shaping/copy.ts";
 import { appliedTo, boardShaper } from "../src/shaping/shapingOff.ts";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { SendStop } from "../src/control/machineAbort.ts";
@@ -207,9 +207,9 @@ test("the Measure and Sweep confirms say shaping is left off, where a Verify's s
 
 /* ---------------------------------------------------------------- 4. the screen */
 
-test("the Applied row reads the board alone: off -> none, a shaper -> that shaper", () => {
-	assert.equal(appliedText(appliedTo(0, 0, NO_SHAPER), 0), "none");
-	assert.equal(appliedText(appliedTo(0, 0, EI2_PRIOR), 0), "EI2 · F52.0 · S0.075", "the board reporting a shaper is what the row shows, whoever set it");
+test("the RUNNING row reads the board alone: off -> none, a shaper -> that shaper", () => {
+	assert.equal(runningText(appliedTo(0, 0, NO_SHAPER), 0), "none");
+	assert.equal(runningText(appliedTo(0, 0, EI2_PRIOR), 0), "EI2 · F52.0 · S0.075", "the board reporting a shaper is what the row shows, whoever set it");
 	assert.equal(appliedTo.length, 3, "the tool, the machine's tool and the board: there is no input for a results record to arrive in");
 });
 
@@ -217,7 +217,7 @@ test("three readings of the board: not reported is neither off nor running", () 
 	assert.equal(boardShaper({ type: "" }), "unreported");
 	assert.equal(boardShaper({ type: "none" }), "off");
 	assert.equal(boardShaper({ type: "ei2" }), "running");
-	// #286: the Applied row reads the same three, through the same reading.
+	// #286: the RUNNING row reads the same three, through the same reading.
 	const on = (type: string): string => appliedTo(0, 0, { type, frequency: 52, damping: 0.075, amplitudes: [], delays: [] }).kind;
 	assert.equal(on(""), "unreported");
 	assert.equal(on("none"), "none");
@@ -240,7 +240,7 @@ function liveService() {
 	return { calls, base: { ...base, connector, om } };
 }
 
-test("the board reports none and the tool's record says a shaper is applied -> the Applied row says none", async () => {
+test("the board reports none and the tool's record says a shaper is applied -> the RUNNING row says none", async () => {
 	await createRoot(async dispose => {
 		const { base } = liveService();
 		const svc = shapingService(base);
@@ -248,8 +248,8 @@ test("the board reports none and the tool's record says a shaper is applied -> t
 		assert.deepEqual(svc.store.applied(0), { kind: "known", applied: SPEC }, "the fixture: the record says a shaper is applied");
 		// The operator sends M593 P"none" from the console. The record does not
 		// know, and is not asked.
-		assert.equal(appliedText(appliedTo(0, 0, NO_SHAPER), 0), "none");
-		assert.notEqual(appliedText(appliedTo(0, 0, EI2_PRIOR), 0), "none", "the control: the same record, a shaped board");
+		assert.equal(runningText(appliedTo(0, 0, NO_SHAPER), 0), "none");
+		assert.notEqual(runningText(appliedTo(0, 0, EI2_PRIOR), 0), "none", "the control: the same record, a shaped board");
 		dispose();
 	});
 });
@@ -273,45 +273,45 @@ test("a run does not touch the applied record, and has no route to: the slot has
 
 const cards = readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8");
 
-/** The Applied row of a status body: from its `<p>` to the first `</p>`. */
-function appliedRow(body: string): string {
-	const row = /<p class="shp-active">\s*<span class="shp-cap">Applied<\/span>(?:(?!<\/p>)[\s\S])*<\/p>/.exec(body);
-	assert.notEqual(row, null, "the Applied row must still open the status card");
+/** The RUNNING row of a status body: from its `<p>` to the first `</p>`. */
+function runningRow(body: string): string {
+	const row = /<p class="shp-active shp-reading">\s*<span class="shp-cap shp-reading-cap">RUNNING<\/span>(?:(?!<\/p>)[\s\S])*<\/p>/.exec(body);
+	assert.notEqual(row, null, "the RUNNING row must still open the status card");
 	return row![0];
 }
 
 /** Why a status body still carries the shaping-off warning, or "" when it does not. */
 function whyWarns(body: string): string {
-	if (/class="shp-said"/.test(appliedRow(body))) return "the Applied row holds a reserved slot";
+	if (/class="shp-said"/.test(runningRow(body))) return "the RUNNING row holds a reserved slot";
 	if (/shapingOffText|shapingIsOff/.test(body)) return "the card calls the warning's predicate or its words";
 	if (/SHAPING IS OFF/i.test(body)) return "the card spells the warning out";
 	return "";
 }
 
-test("the status card has no shaping-off warning: the Applied row is the caption and the reading", () => {
+test("the status card has no shaping-off warning: the RUNNING row is the caption and the reading", () => {
 	// Gabe, 2026-12-10: "and it doesn't need SHAPING IS OFF."
 	const body = statusBodySource(cards);
 	assert.equal(whyWarns(body), "");
 	assert.doesNotMatch(cards, /shapingOffText|shapingIsOff/, "nor does any other card in the file");
-	assert.match(appliedRow(body), /<span class="shp-applied"/, "the reading is still in the row");
+	assert.match(runningRow(body), /<span class="shp-running"/, "the reading is still in the row");
 });
 
 test("red check: the same predicate sees the warning the card used to carry", () => {
 	const wrap = (row: string, decl = ""): string => `export function ShapingStatusBody() {\n${decl}\treturn (\n\t\t<>\n${row}\n\t\t</>\n\t);\n}\n`;
-	const plain = '<p class="shp-active"><span class="shp-cap">Applied</span><span class="shp-applied">x</span></p>';
-	const slotted = '<p class="shp-active"><span class="shp-cap">Applied</span><span class="shp-said" role="status" title={off()}>{off()}</span></p>';
+	const plain = '<p class="shp-active shp-reading"><span class="shp-cap shp-reading-cap">RUNNING</span><span class="shp-running">x</span></p>';
+	const slotted = '<p class="shp-active shp-reading"><span class="shp-cap shp-reading-cap">RUNNING</span><span class="shp-said" role="status" title={off()}>{off()}</span></p>';
 	assert.equal(whyWarns(wrap(plain)), "", "the control: a row with no warning passes");
 	assert.match(whyWarns(wrap(slotted)), /reserved slot/);
 	assert.match(whyWarns(wrap(plain, "\tconst off = (): string => shapingOffText(shapingIsOff(shaping()));\n")), /predicate or its words/);
 	assert.match(whyWarns(wrap(`${plain}<p>Shaping is off</p>`)), /spells the warning out/);
 });
 
-test("the ABORT sentence keeps its slot: the status card has exactly one reserved slot, and it is not the Applied row's", () => {
+test("the ABORT sentence keeps its slot: the status card has exactly one reserved slot, and it is not the RUNNING row's", () => {
 	const body = statusBodySource(cards);
 	assert.deepEqual(body.match(/<span class="shp-said"[^>]*>\{(\w+)\(\)\}<\/span>/g), ['<span class="shp-said" role="status" title={said()}>{said()}</span>']);
 });
 
-test("the Applied row reads the board through the one reading, and the card never compares the board's type itself", () => {
+test("the RUNNING row reads the board through the one reading, and the card never compares the board's type itself", () => {
 	const body = statusBodySource(cards);
 	assert.match(body, /appliedTo\(svc\.tool\(\), props\.ctx\.om\.om\.state\.currentTool, shaping\(\)\)/);
 	assert.doesNotMatch(body, /shaping\(\)\.type\s*[!=]==/, "and nothing in the card compares the board's type for itself");

@@ -9,7 +9,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SHAPING_STEPS, type ShapingStep, stepReadiness, type StepInputs, type WorkflowProducts } from "../src/shaping/steps.ts";
+import { liveApplied, SHAPING_STEPS, type ShapingStep, stepReadiness, type StepInputs, type WorkflowProducts } from "../src/shaping/steps.ts";
 import { held, type Provenance } from "../src/shaping/evidence/evidence.ts";
 import type { Caveat } from "../src/shaping/evidence/caveat.ts";
 import { hz } from "../src/shaping/engine/units.ts";
@@ -24,7 +24,7 @@ const EMPTY: WorkflowProducts = {
 	sweep: { state: "absent" },
 	candidates: { state: "absent" },
 	verified: { state: "absent" },
-	applied: { state: "absent" },
+	applied: liveApplied({ kind: "none" }),
 };
 
 const inputs = (products: WorkflowProducts): StepInputs => ({

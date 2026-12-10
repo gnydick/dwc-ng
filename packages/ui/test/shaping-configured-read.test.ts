@@ -74,7 +74,6 @@ test("on load the selected tool's tpost is read once, and no other tool's", asyn
 		assert.equal(macroReads(m.calls, 1), 0, "a tool nobody selected costs the board no request");
 		assert.deepEqual(svc.macroFor(0), { kind: "line", line: EI2_LINE });
 		assert.deepEqual(configuredOf(svc.macroFor(0)), { kind: "shaper", type: "ei2", F: 52 });
-		assert.equal(svc.macroOpen(0), false, "reading the file does not open the row");
 		dispose();
 	});
 });
@@ -192,23 +191,6 @@ test("Reload and RESET each read the file again", async () => {
 		assert.equal(macroReads(m.calls, 0), 1);
 		assert.deepEqual(svc.macroFor(0), { kind: "absent" });
 		assert.deepEqual(m.calls.filter(c => !c.startsWith("download ")), [], "RESET still sends and writes nothing");
-		dispose();
-	});
-});
-
-test("opening the row costs no second read once the file has been read", async () => {
-	await createRoot(async dispose => {
-		const m = machine({ [toolMacroPath(0)]: `${EI2_LINE}\n` });
-		const svc = shapingService(m.base);
-		await settle();
-		m.calls.length = 0;
-		svc.toggleMacro(0);
-		await settle();
-		assert.equal(svc.macroOpen(0), true);
-		assert.deepEqual(m.calls, []);
-		svc.toggleMacro(0);
-		assert.equal(svc.macroOpen(0), false);
-		assert.deepEqual(svc.macroFor(0), { kind: "line", line: EI2_LINE }, "closing the row does not forget the file");
 		dispose();
 	});
 });
