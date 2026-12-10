@@ -1,5 +1,5 @@
 import {
-	type Connector, type ConnectorEvents, type ConnectionStatus, type FileListEntry,
+	type SessionOwner, type ConnectorEvents, type ConnectionStatus, type FileListEntry,
 	type GcodeFileInfo, type SendCodeOptions, type ThumbnailInfo,
 	InvalidPasswordError, NoFreeSessionError, FileNotFoundError,
 	OperationFailedError, DisconnectedError,
@@ -84,7 +84,7 @@ const NON_MODEL_SEQS = new Set(["reply", "volChanges"]);
  */
 const REPLY_GRACE_MS = 250;
 
-export class PollConnector implements Connector {
+export class PollConnector implements SessionOwner {
 	status: ConnectionStatus = "disconnected";
 
 	// readonly since switchEndpoint was removed — a connector's target is now

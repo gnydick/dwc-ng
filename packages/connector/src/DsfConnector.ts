@@ -1,5 +1,5 @@
 import {
-	type Connector, type ConnectorEvents, type ConnectionStatus, type FileListEntry,
+	type SessionOwner, type ConnectorEvents, type ConnectionStatus, type FileListEntry,
 	type GcodeFileInfo, type SendCodeOptions, type ThumbnailInfo,
 	InvalidPasswordError, FileNotFoundError, OperationFailedError, DisconnectedError,
 } from "./types.ts";
@@ -7,6 +7,7 @@ import { createDsfModel, type DsfModel, type DsfDigest } from "./dsfModel.ts";
 import { isEmergencyStop } from "./emergency.ts";
 import { isPlainObject } from "./safeObject.ts";
 import { realClock, type Clock, type TimerHandle } from "./clock.ts";
+import { PingWatch, type UnansweredPing } from "./liveness.ts";
 import { SessionSlot, sessionRefusal, assertGoodbyeDelivered, GOODBYE_TIMEOUT_MS, type SessionRefusal } from "./session.ts";
 
 // --- platform-timer shadow (invariant connector/clock-seam) -----------------
@@ -73,7 +74,7 @@ export interface DsfConnectorOptions {
  */
 const UPLOAD_TIMEOUT_FACTOR = 60;
 
-export class DsfConnector implements Connector {
+export class DsfConnector implements SessionOwner {
 	status: ConnectionStatus = "disconnected";
 
 	private readonly base: string;
@@ -263,7 +264,8 @@ export class DsfConnector implements Connector {
 			// ladder with it (no timer, no next attempt, no Connect button).
 			// lastSeen is stamped at construction, so the first frame is
 			// covered by the same clock as every later one.
-			this.startLiveness(ws, () => lastSeen, die);
+			this.startLiveness(ws, () => lastSeen,
+				proof => die(`no frame for ${proof.deadlineMs} ms (liveness deadline)`));
 
 			// ONE persistent handler, installed before any ack ever goes out:
 			// pushes can arrive coalesced back-to-back, and a listener that is
@@ -329,53 +331,22 @@ export class DsfConnector implements Connector {
 	 * stream while PONGs masked it — the two are one invariant, fixed
 	 * together.)
 	 *
-	 * Silence alone is not the verdict (GIT_232). This timer is the only thing
-	 * that ASKS the socket to speak, and a tab in the background has its
-	 * timers held back by the browser — to a second, later to a minute. A gap
-	 * since the last frame can therefore be this timer's own lateness: the
-	 * board answered the last PING at once and was not asked again. So expiry
-	 * also needs a PING that has gone unanswered for a full interval. With
-	 * timers on time that changes nothing — the tick past the deadline always
-	 * has such a PING behind it, because the deadline is longer than two
-	 * intervals — and with timers late it is the difference between dropping
-	 * a healthy socket once a minute, losing whatever the printer said before
-	 * the next one was up, and not.
-	 *
-	 * @invariant dsf-liveness-needs-unanswered-ping
-	 * @rung 3  tests. test/background-console.test.ts stalls this timer for a
-	 *          minute on a healthy socket (it stays up, the reply arrives) and
-	 *          on a firewalled one (it is still replaced); the on-time deadline
-	 *          instants stay asserted in test/dsf-connector.test.ts. Nothing
-	 *          structural stops a later edit from judging on silence alone
-	 *          again: the verdict is two comparisons in this one closure.
-	 * @why a liveness check that reads its own late timer as the board's
-	 *      silence tears down the one channel DSF replies arrive on, and DSF
-	 *      keeps no history for the socket that replaces it.
-	 * @debt The promotion owed is making expiry take a value only an unanswered
-	 *       PING can produce, so "dead" cannot be said without one (rung 7).
-	 *       Not built: `die` has three other legitimate callers that carry no
-	 *       PING, so it needs a second, liveness-only route first.
+	 * Silence alone is not the verdict (GIT_232): a hidden tab runs this timer
+	 * late, and a healthy socket must survive that. WHEN the socket may be
+	 * called dead is decided in liveness.ts, not here — this timer is handed
+	 * `expire`, which takes an `UnansweredPing`, and has no other way to end
+	 * the socket (invariant connector/dsf-liveness-needs-unanswered-ping).
 	 */
-	private startLiveness(ws: WebSocket, lastSeenOf: () => number, die: (reason: string) => void): void {
+	private startLiveness(ws: WebSocket, lastSeenOf: () => number, expire: (proof: UnansweredPing) => void): void {
 		this.stopLiveness(); // defensive: one timer, ever
-		const deadlineMs = 2 * this.pingIntervalMs + 1000;
-		/** The tick at which the oldest still-unanswered PING was due. */
-		let unansweredSince: number | null = null;
+		const watch = new PingWatch(this.pingIntervalMs);
 		this.pingTimer = this.clock.setInterval(() => {
-			const now = this.clock.now();
-			// Any frame at or after the PING answers it: DCS speaks from one loop.
-			if (unansweredSince !== null && lastSeenOf() >= unansweredSince) unansweredSince = null;
-			if (unansweredSince !== null
-				&& now - unansweredSince >= this.pingIntervalMs
-				&& now - lastSeenOf() > deadlineMs) {
-				die(`no frame for ${deadlineMs} ms (liveness deadline)`);
+			const proof = watch.tick(this.clock.now(), lastSeenOf());
+			if (proof !== null) {
+				expire(proof);
 				return;
 			}
 			if (ws.readyState === WebSocket.OPEN) ws.send("PING\n");
-			// Stamped even when the socket was not open to be asked: a
-			// handshake that never completes is unanswered too, and must
-			// still run out the deadline.
-			unansweredSince ??= now;
 		}, this.pingIntervalMs);
 	}
 

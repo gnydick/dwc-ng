@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SessionSlot, sessionRefusal, assertGoodbyeDelivered } from "../src/session.ts";
 import { releaseSessionWhileHidden, type PageLifecycleHost } from "../src/pageSession.ts";
-import type { Connector, ConnectionStatus } from "../src/types.ts";
+import type { SessionOwner, ConnectionStatus } from "../src/types.ts";
 
 /**
  * The session slot and the page-lifecycle handler, at the seam rather than
@@ -190,7 +190,7 @@ function createFakeHost(): FakeHost {
 	};
 }
 
-function createFakeConnector(): Connector & { calls: string[] } {
+function createFakeConnector(): SessionOwner & { calls: string[] } {
 	const calls: string[] = [];
 	let status: ConnectionStatus = "connected";
 	return {
@@ -198,7 +198,7 @@ function createFakeConnector(): Connector & { calls: string[] } {
 		get status() { return status; },
 		async connect() { calls.push("connect"); status = "connected"; },
 		async disconnect() { calls.push("disconnect"); status = "disconnected"; },
-	} as unknown as Connector & { calls: string[] };
+	} as unknown as SessionOwner & { calls: string[] };
 }
 
 /** The handlers run their work on an internal chain; let it drain. */

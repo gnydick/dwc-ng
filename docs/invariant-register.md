@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 190 invariants · 161 at rung 6 or above · 29 below rung 6 (ceiling 27).
+**Totals:** 190 invariants · 163 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -561,15 +561,13 @@ in the diff that drops it.
 
 `packages/connector/src/clock.ts:21`
 
-### `connector/dsf-liveness-needs-unanswered-ping` — rung 3
+### `connector/dsf-liveness-needs-unanswered-ping` — rung 7
 
-**Mechanism.** tests. test/background-console.test.ts stalls this timer for a minute on a healthy socket (it stays up, the reply arrives) and on a firewalled one (it is still replaced); the on-time deadline instants stay asserted in test/dsf-connector.test.ts. Nothing structural stops a later edit from judging on silence alone again: the verdict is two comparisons in this one closure.
+**Mechanism.** sole-constructor type. The liveness timer in DsfConnector is handed one way to end its socket, and that way takes an `UnansweredPing`. The brand is declared in this module and not exported, and `PingWatch.tick` is the only thing that mints one — after checking that a PING has waited a full interval for an answer and that nothing has been heard for longer than the deadline. So "dead, on silence alone" is not an expression the timer can write: there is no value to pass. test/liveness.test.ts holds a hand-built object under a ts-expect-error directive, so dropping the brand fails the typecheck — which runs at push to main (tools/tier-merge.mjs), not at commit. What the type does not cover, by design: a socket that closes, errors or sends an unparseable frame still dies through the general route, with no PING — those are not verdicts about silence.
 
 **Why.** a liveness check that reads its own late timer as the board's silence tears down the one channel DSF replies arrive on, and DSF keeps no history for the socket that replaces it.
 
-**Debt — promotion.** The promotion owed is making expiry take a value only an unanswered PING can produce, so "dead" cannot be said without one (rung 7). Not built: `die` has three other legitimate callers that carry no PING, so it needs a second, liveness-only route first.
-
-`packages/connector/src/DsfConnector.ts:344`
+`packages/connector/src/liveness.ts:19`
 
 ### `connector/estop-is-never-queued` — rung 6
 
@@ -599,15 +597,15 @@ in the diff that drops it.
 
 `packages/connector/src/types.ts:105`
 
-### `connector/hidden-tab-stays-connected` — rung 3
+### `connector/hidden-tab-stays-connected` — rung 6
 
-**Mechanism.** tests. `test/background-console.test.ts` drives both transports against mock-duet through this handler with the tab not visible, and `test/session.test.ts` asserts that a visibility change calls nothing. The structure adds less than the claim: `PageLifecycleHost` has no `document`, so THIS module cannot observe visibility — but any other module can still subscribe to `visibilitychange` and call `disconnect()`, and no lint looks for that.
+**Mechanism.** choke-point the types hold. Ending a session is an operation on `SessionOwner`, not on `Connector`. The app shares its connector with every card, service and store as a plain `Connector` (`AppServices` in ui/src/shell/context.ts), so a hang-up written anywhere in them does not compile. One place holds the handle that can: the composition root, ui/src/App.tsx, which uses it for its own teardown and hands it to this function — and this function's host subscribes only to a `PageLifecycleEvent`, a closed set with no visibility event in it. Two scans stand behind the types. test/session-owner.test.ts fails if any app module other than App.tsx and its dev write guard names `SessionOwner`, which is what a cast needs; it also holds the compile error under a ts-expect-error directive. test/visibility-fence.test.ts fails on any code in connector/src or ui/src that subscribes to the page's visibility event or reads its visibility state, App.tsx included. Behaviour stays driven end to end by test/background-console.test.ts (both transports, tab not visible) and test/session.test.ts (a visibility change calls nothing).
 
 **Why.** a console that drops what the printer said while the operator looked at another tab reads as "nothing happened" — and a fault or a job-end message is exactly what gets missed.
 
-**Debt — promotion.** The promotion owed is a source fence, in the shape of test/clock-fence.test.ts, failing on any `visibilitychange` or `visibilityState` reference in a module that can reach a Connector (rung 4). It does not exist. Separately, the name of the function below still says "WhileHidden" from the trade this replaced. Neither half is fire-and-forget in the wrong direction: the connector's own goodbye is best-effort (see session.ts), and the resume only runs if THIS handler is what released the session, so a page that was already disconnected — or one the operator disconnected deliberately — is not silently reconnected behind them.
+**Debt — promotion.** Not rung 7, and why. The split is in the types only: the object the context shares is the same object App.tsx holds, so a cast through `any`, or a type spelled `ReturnType<typeof createConnector>`, still reaches `disconnect` and neither scan sees it. The promotion is to share a view that has no such method at run time. The compile error is raised by the typecheck, which runs at push to main (tools/tier-merge.mjs) and in the ui build, not at commit. The visibility fence is a line scan: it does not see a read through an alias or an event name built from pieces, and it does not cover blur, focus, freeze or resume. Accepted limit, not debt to close (Gabe, 2026-12-07, #232 "Console stops collecting printer replies while the tab is in the background"): on rr_ a tab whose poll gap passes the board's 8 s session timeout loses unread replies. Measured on desktop: headed Edge, tab hidden 752 s, 753 requests, max gap 1484 ms, no session cull. It stays reachable where a browser freezes the page outright. Separately, the name of the function below still says "WhileHidden" from the trade this replaced.
 
-`packages/connector/src/pageSession.ts:27`
+`packages/connector/src/pageSession.ts:32`
 
 ### `connector/raw-transport-fence` — rung 4
 

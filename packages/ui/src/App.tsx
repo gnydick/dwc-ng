@@ -5,7 +5,7 @@ import { createConfigStore } from "./config/store.ts";
 import { createMachineSession } from "./config/machineSession.ts";
 import { DEFAULT_THERMAL_COLORS } from "./config/types.ts";
 import { createTemperatureHistory } from "./om/temperature.ts";
-import { createConnector, releaseSessionWhileHidden } from "@dwc-ng/connector";
+import { createConnector, releaseSessionWhileHidden, type SessionOwner } from "@dwc-ng/connector";
 import { writesArmed, type Backend } from "./dev/backend.ts";
 import { guardWrites } from "./dev/writeGuard.ts";
 import { startPinSender } from "./control/pinSender.ts";
@@ -62,7 +62,11 @@ export default function App(props: { backend: Backend }) {
 	// Dev-only: mutations fail closed while a REAL backend is selected unless
 	// writes are armed (see writeGuard.ts). Reads are untouched. In production
 	// there is one same-origin backend and this whole branch tree-shakes away.
-	const connector = import.meta.env.DEV
+	//
+	// This is the ONLY place the app holds a handle that can end the session
+	// (GIT_232): the context below shares it as a plain Connector, which has
+	// no disconnect, so nothing else in the app can hang up on the board.
+	const connector: SessionOwner = import.meta.env.DEV
 		? guardWrites(transport, { isReal: () => props.backend.real, isArmed: () => writesArmed() })
 		: transport;
 

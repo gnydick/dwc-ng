@@ -4,7 +4,7 @@ import { createMockServer, type MockServer } from "../../mock-duet/src/server.ts
 import { PollConnector } from "../src/PollConnector.ts";
 import { DsfConnector } from "../src/DsfConnector.ts";
 import { releaseSessionWhileHidden, type PageLifecycleHost } from "../src/pageSession.ts";
-import type { Connector } from "../src/types.ts";
+import type { SessionOwner } from "../src/types.ts";
 import { createVirtualClock } from "./virtualClock.ts";
 
 /**
@@ -69,7 +69,7 @@ async function until(cond: () => boolean, label: string, ms = 5000): Promise<voi
  * exists for, which completed in well under this bound when it was present —
  * and otherwise waits the bound out: "it did nothing" has no event to wait on.
  */
-async function handlerHadItsChance(connector: Connector): Promise<void> {
+async function handlerHadItsChance(connector: SessionOwner): Promise<void> {
 	const start = Date.now();
 	while (connector.status !== "disconnected" && Date.now() - start < 250) {
 		await new Promise(resolve => setTimeout(resolve, 10));
@@ -78,7 +78,7 @@ async function handlerHadItsChance(connector: Connector): Promise<void> {
 
 interface Subject {
 	mock: MockServer;
-	connector: Connector;
+	connector: SessionOwner;
 	/** Every onReply text, in order — what the console store is fed. */
 	replies: string[];
 	/** Let the transport pick up whatever the board has for it right now. */
@@ -208,12 +208,16 @@ test("rr_ (PollConnector): control — a reply waits for a poll that is late but
 	assert.deepEqual(await consoleAfterALatePoll(SESSION_TIMEOUT_MS / 4), [WHILE_AWAY]);
 });
 
-// RED, and left red on purpose (GIT_232): the board culls the session and the
-// reply with it, so the only cures are ways of reaching the board more often
-// than a hidden tab's timers allow, and each one is a trade the owner has not
-// ruled on. `todo` keeps it running and reported without failing the suite;
-// whoever lands the ruling removes the flag.
-test("rr_ (PollConnector): a reply is still in the console when the hidden tab's poll runs later than the board's session timeout", { ...T, todo: "GIT_232: needs an owner ruling on how a hidden rr_ tab keeps its session alive" }, async () => {
+// RED, and accepted as a known limit (Gabe, 2026-12-07, #232 "Console stops
+// collecting printer replies while the tab is in the background"). The board
+// culls the session and the reply with it, and every cure is a way of reaching
+// the board more often than a hidden tab's timers allow. The ruling was to
+// measure first and accept the case if no gap passed the 8 s session timeout.
+// Measured: headed Edge, tab hidden 752 s, 753 rr_ requests, max gap 1484 ms,
+// no session cull. So it does not happen on desktop; it stays reachable where
+// a browser freezes the page outright (some phones). `todo` keeps the case
+// running and reported without failing the suite, as the record of the limit.
+test("rr_ (PollConnector): a reply is still in the console when the hidden tab's poll runs later than the board's session timeout", { ...T, todo: "#232 accepted limit (Gabe, 2026-12-07): a poll gap past the board's 8 s session timeout loses unread replies; measured max gap 1484 ms over 752 s hidden in desktop Edge, so not reachable there" }, async () => {
 	assert.deepEqual(await consoleAfterALatePoll(SESSION_TIMEOUT_MS * 3), [WHILE_AWAY]);
 });
 

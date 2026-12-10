@@ -17,7 +17,6 @@ export function createStubConnector(onSend: (code: string) => void): Connector {
 	return {
 		status: "connected",
 		async connect() {},
-		async disconnect() {},
 		async sendCode(code: string): Promise<string> {
 			onSend(code);
 			return "";

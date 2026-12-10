@@ -233,12 +233,26 @@ export interface Connector extends ConnectorReads, ConnectorWrites {
 	readonly status: ConnectionStatus;
 	/** Open a session and emit the full model via onModelKey, key by key. */
 	connect(): Promise<void>;
-	disconnect(): Promise<void>;
+	// There is deliberately NO disconnect here. Ending the session is an
+	// operation on SessionOwner, below, and the app shares only a Connector —
+	// so a card or a service that tries to hang up does not compile
+	// (invariant connector/hidden-tab-stays-connected, GIT_232).
+	//
 	// There is deliberately NO switchEndpoint: backends now differ by
 	// TRANSPORT as well as address, and a transport change means a different
 	// connector class — which an in-place re-point cannot express. The dev
 	// toggle persists the choice and reloads, so a half-switched connector has
 	// no representation (design D9/C14).
+}
+
+/**
+ * The handle that can end the session. Every transport is one, and
+ * createConnector returns one; the composition root keeps it and shares the
+ * plain Connector with everything else.
+ */
+export interface SessionOwner extends Connector {
+	/** Hand the session back to the board and stop. */
+	disconnect(): Promise<void>;
 }
 
 /** Wrong password at connect. */
