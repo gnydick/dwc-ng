@@ -34,7 +34,7 @@ import type { Caveat } from "./evidence/caveat.ts";
 import type { Refusal } from "./preconditions.ts";
 import type { Provenance, Supersede } from "./evidence/evidence.ts";
 import type { StepBlock, StepNeed, StepStatus } from "./steps.ts";
-import type { MotionOutcome, MotionState } from "./motionRun.ts";
+import type { MotionOutcome, MotionState, ShaperLeft } from "./motionRun.ts";
 import type { StoppedBy } from "../control/machineAbort.ts";
 import type { RunKind, RunRequest } from "./runPlan.ts";
 import type { BatchPurpose } from "../compose/shapingService.ts";
@@ -561,18 +561,47 @@ const captureTally = (captured: number, expected: number): string =>
 	`${captured} of ${expected} ${expected === 1 ? "capture" : "captures"}`;
 
 /**
- * What a finished run left behind, in one clause.
+ * What a finished run left the shaper as, in one clause.
  *
- * The restore clause is not decoration and is not conditional on the run having
- * gone well: `Procedure.run` sends the restore from a `finally`, so it happens
- * on a cancel and on a failure too, and whether it LANDED is a fact about the
- * machine the operator prints with next. A "done" that did not mention it is a
- * report that hides the one thing the operator cannot see for themselves.
+ * The clause is not decoration and is not conditional on the run having gone
+ * well: `Procedure.run` sends the restore from a `finally`, so it happens on a
+ * cancel and on a failure too, and what the board was LEFT with is a fact about
+ * the machine the operator prints with next. A "done" that did not mention it
+ * is a report that hides the one thing the operator cannot see for themselves.
+ *
+ * Three sentences for three machines, with a `never` arm (#258). The middle
+ * one is a Measure or a Sweep doing what it is for, so it is said in ordinary
+ * type: the capitals stay reserved for a restore that did not happen (ABORT,
+ * RESET, a dropped run — Gabe, 2026-12-09: "keep the warning"). It says what
+ * the run DID, not what the board now has: a tool given back runs its own
+ * macro, which may set a shaper, and the status card's warning reads the board.
  */
-const restoreClause = (restored: boolean): string =>
-	restored
-		? " The machine's shaper is back as it was found."
-		: " THE SHAPER WAS NOT PUT BACK — check M593 before printing.";
+function restoreClause(shaper: ShaperLeft): string {
+	switch (shaper) {
+		case "put-back":
+			return " The machine's shaper is back as it was found.";
+		case "left-off":
+			return " The run put no shaper back — apply one before printing.";
+		case "not-put-back":
+			return " THE SHAPER WAS NOT PUT BACK — check M593 before printing.";
+		default: {
+			const unhandled: never = shaper;
+			throw new Error(`unknown shaper state: ${String(unhandled)}`);
+		}
+	}
+}
+
+/**
+ * The status card's constant warning (#258), or "" while there is none.
+ *
+ * Takes the verdict of `shapingOffUnfinished` (shaping/shapingOff.ts) and
+ * nothing else, so the words cannot be shown for a condition that predicate
+ * did not decide. "" and not a dash: the slot it is shown in is always in the
+ * tree and declares its own box, so an empty string changes nothing's size.
+ */
+export function shapingOffText(warn: boolean): string {
+	return warn ? "SHAPING IS OFF — apply a shaper before printing." : "";
+}
 
 function abortedLead(by: StoppedBy): string {
 	switch (by) {
@@ -595,7 +624,7 @@ function outcomeText(outcome: MotionOutcome, captured: number, expected: number)
 			return `Cancelled after ${captureTally(captured, expected)}.`;
 		case "aborted":
 			// A stopped run's restore goes nowhere (control/machineAbort.ts),
-			// and a restore is two things: the tool and the shaper. The tool is
+			// and a restore is two things: the tool and (a verify's) the shaper. The tool is
 			// said here; the shaper is `restoreClause`'s sentence, which follows
 			// this one whenever the run had touched the machine. The two
 			// openings differ because the two buttons do: ABORT sent the machine
@@ -642,7 +671,9 @@ export function motionStateText(state: MotionState): string {
 		case "running":
 			return `${runKindText(state.run)} step ${state.step} of ${state.steps}: ${state.label} · ${captureTally(state.captured, state.expected)} recorded`;
 		case "restoring":
-			return `Putting the machine's shaper back — ${captureTally(state.captured, state.expected)} recorded.`;
+			// Not "putting the shaper back": only a verify does that now (#258),
+			// and this state is every run's.
+			return `Finishing the run — ${captureTally(state.captured, state.expected)} recorded.`;
 		case "fitting":
 			return `Fitting ${state.done + 1} of ${state.total} — one ring-down per capture.`;
 		case "ended":
@@ -650,7 +681,7 @@ export function motionStateText(state: MotionState): string {
 			// refusal reaches the machine with nothing, and a report discussing
 			// the machine's shaper after one would describe a run that never
 			// happened.
-			return `${runKindText(state.run)}: ${outcomeText(state.outcome, state.captured, state.expected)}${state.touched ? restoreClause(state.restored) : ""}`;
+			return `${runKindText(state.run)}: ${outcomeText(state.outcome, state.captured, state.expected)}${state.touched ? restoreClause(state.shaper) : ""}`;
 		default: {
 			const unhandled: never = state;
 			throw new Error(`unknown motion state: ${String((unhandled as { kind: unknown }).kind)}`);
@@ -676,9 +707,12 @@ export function armedRunText(req: RunRequest, captures: number, distMm: number, 
 	// identical to a baseline — same distance, same speed, same repeats — so a
 	// sentence without the shaper describes a run the operator cannot tell
 	// apart from the one they already did.
+	// And each says what it leaves the shaper as, because that is a change to
+	// the machine the operator is consenting to: a verify puts it back, a
+	// Measure and a Sweep leave shaping off (#258).
 	return req.kind === "verify"
 		? `Confirm verify: install ${cmd.inputShaping(req.spec)} and re-measure — ${what}. The shaper is put back afterwards. Escape cancels.`
-		: `Confirm ${runKindText(req.kind).toLowerCase()}: ${what}. Escape cancels.`;
+		: `Confirm ${runKindText(req.kind).toLowerCase()}: ${what}. Shaping is left off afterwards. Escape cancels.`;
 }
 
 /**

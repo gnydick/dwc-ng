@@ -14,7 +14,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRoot } from "solid-js";
-import type { Connector } from "@dwc-ng/connector";
+import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { motionBusy, type MotionState, stoppedShort } from "../src/shaping/motionRun.ts";
 import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
@@ -36,7 +36,11 @@ function heldService() {
 	const connector = {
 		sendCode: (code: string) => hold(String(code)),
 		upload: (path: string) => hold(`upload ${path}`).then(() => undefined),
-		download: (path: string) => hold(`download ${path}`),
+		// A results file is read before it is written (shaping/store.ts
+		// `a-write-follows-a-read`). On this card there is none, and the card
+		// says so at once: these tests are about the sends and uploads a
+		// RESET arrives during, and a tool with no file is what they model.
+		download: (path: string) => (path.includes("/dwc-ng/shaping/") ? Promise.reject(new FileNotFoundError(path)) : hold(`download ${path}`)),
 		mkdir: async () => undefined,
 	} as unknown as Connector;
 	const om = { om: { boards: [{ firmwareVersion: "3.7.1" }] } } as unknown as typeof base.om;
@@ -62,7 +66,7 @@ const EVERY_STATE: readonly MotionState[] = [
 	RUNNING,
 	{ kind: "restoring", run: "measure", captured: 4, expected: 4 },
 	FITTING,
-	{ kind: "ended", run: "measure", outcome: { kind: "done" }, captured: 4, expected: 4, touched: true, restored: true },
+	{ kind: "ended", run: "measure", outcome: { kind: "done" }, captured: 4, expected: 4, touched: true, shaper: "left-off" },
 ];
 
 test("a stopped run is never still busy, whatever state it was stopped in", () => {
@@ -143,7 +147,7 @@ test("an aborted run's fit is discarded once a newer run has begun", async () =>
 		newer.report(RUNNING);
 
 		old.fitted([], { kind: "baseline" }, null);
-		old.report({ kind: "ended", run: "measure", outcome: { kind: "aborted", by: "abort" }, captured: 1, expected: 4, touched: true, restored: false });
+		old.report({ kind: "ended", run: "measure", outcome: { kind: "aborted", by: "abort" }, captured: 1, expected: 4, touched: true, shaper: "not-put-back" });
 
 		assert.equal(svc.runState().kind, "idle", "a superseded run must not write the batch the newer run will fill");
 		assert.deepEqual(svc.motion(), RUNNING, "nor the newer run's progress");

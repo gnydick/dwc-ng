@@ -4,9 +4,10 @@
  * A `Plan` is what the operator asked for: a ring, a speed sweep, or a verify
  * pass with a candidate shaper applied. A `Procedure` is what the machine will
  * actually be sent — a fixed list of steps, each carrying the position the
- * carriage must already be at, plus the restore that puts the machine's shaper
- * back the way it was found. Turning the first into the second is the one
- * place every refusal is decided.
+ * carriage must already be at, plus the restore: the tool the run found on the
+ * carriage, and — for a verify only — the shaper it found. A ring and a sweep
+ * leave shaping OFF (#258). Turning the first into the second is the one place
+ * every refusal is decided.
  *
  * No position-set command appears here or anywhere under `src/shaping/`: the
  * carriage's whereabouts are read from the object model and the plan is
@@ -197,6 +198,13 @@ type Step = {
 	 * that records nothing" is not a shape this type can hold.
 	 */
 	readonly capture?: CaptureExpectation;
+	/**
+	 * The shaper this step states, when stating one is what it does — `null`
+	 * is `M593 P"none"`. Set by `shaperStep` and by nothing else, from the
+	 * same `measuredThrough` value its G-code is built from, so what the run
+	 * tells its watcher and what it sends cannot be two answers.
+	 */
+	readonly states?: { readonly through: ShaperSpec | null };
 	readonly label: string;
 	readonly expectPosition: Point;
 	/**
@@ -275,20 +283,40 @@ export type StepView = {
 };
 
 /**
+ * What a run that reached its end did about the shaper.
+ *
+ * Two words and not a boolean, because they are two different machines to
+ * print with (#258). `put-back` is a verify: the shaper the run found is on
+ * the board again. `left-off` is a ring or a sweep: the run stated
+ * `M593 P"none"` to measure the bare machine and sent no shaper after it, on
+ * purpose — the operator applies a contender next (Gabe, 2026-12-09: "Stay
+ * off, with a warning").
+ */
+export type ShaperAfterRun = "put-back" | "left-off";
+
+/**
  * What a run tells its watcher.
  *
- * `restored` is the last thing a run that was followed to the end emits. A run
- * the consumer abandons stops wherever it was and the restore still goes out —
- * it just has nobody left to tell.
+ * `restored` is the last thing a run that was followed to the end emits, and
+ * it says what the restore did about the shaper. A run the consumer abandons
+ * stops wherever it was and the restore still goes out — it just has nobody
+ * left to tell.
+ *
+ * `step` carries `shaper` on the one step that states a shaper, BEFORE its
+ * code goes out. Before, because the watcher records it (the tool's applied
+ * shaper is cleared when the disable is stated) and the two mistakes are not
+ * the same size: a record cleared for a code the board never took costs one
+ * word in a table, while a record kept for a code the board did take hides
+ * the screen's warning on a machine with shaping off.
  *
  * `done` and `failed` are not exclusive: a run can finish every step and THEN
- * fail to put the shaper back. Those are two separate facts about the machine
+ * fail to put the machine back. Those are two separate facts about the machine
  * and are reported as two events rather than collapsed into one verdict.
  */
 export type ProcEvent =
-	| { readonly kind: "step"; readonly index: number; readonly label: string }
+	| { readonly kind: "step"; readonly index: number; readonly label: string; readonly shaper?: { readonly through: ShaperSpec | null } }
 	| { readonly kind: "capture"; readonly file: string; readonly csv: string }
-	| { readonly kind: "restored" }
+	| { readonly kind: "restored"; readonly shaper: ShaperAfterRun }
 	| { readonly kind: "done" }
 	| { readonly kind: "failed"; readonly error: string };
 
@@ -369,22 +397,30 @@ export class Procedure {
 	readonly #steps: readonly Step[];
 
 	/**
-	 * The commands that put the shaper back as it was found.
+	 * The commands that put the machine back, and what they do about the
+	 * shaper: a verify's prior shaper goes back; a ring and a sweep leave
+	 * shaping off and say so (#258, `shaperAfter`). The tool goes back for
+	 * all three.
 	 *
 	 * @invariant restore-is-structural
 	 * @rung 7  sole-constructor type — this is a `#`-private field of a class
 	 *          whose only constructor is private and whose only producer is
-	 *          `plan`, which always computes it from the `runPrior` its caller
- *          had to supply. There
+	 *          `plan`, which always computes it from the plan and the
+	 *          `runPrior` its caller had to supply. There
 	 *          is no setter, no optional argument and no code path that yields
-	 *          a Procedure with an empty or absent restore, so "was a restore
+	 *          a Procedure with an absent restore, so "was a restore
 	 *          computed?" is not a question a run can be in the wrong answer
-	 *          to. What the field holds is fixed at plan time: recomputing it
+	 *          to. Whether it holds a shaper is not a choice either:
+	 *          `shaperAfter` is total over the plan kinds with a `never`
+	 *          arm, and the word the run reports (`ShaperAfterRun`) comes out
+	 *          of the same arm as the codes, so a run cannot say "put back"
+	 *          over a restore that holds no shaper. What the field holds is
+	 *          fixed at plan time: recomputing it
 	 *          later is not a thing the type offers. `run` sends it from a
 	 *          `finally`, and sends it BEFORE yielding `restored`, so the
 	 *          three ways a run can end early — a thrown send, a refused
 	 *          position check, and a consumer that abandons the generator with
-	 *          `break` or `.return()` — all put the shaper back; the last of
+	 *          `break` or `.return()` — all send it; the last of
 	 *          those works because the awaits complete before execution
 	 *          suspends at that yield, whether or not anyone is still reading.
 	 *          Nothing outside this file can reach these commands to send them
@@ -396,8 +432,8 @@ export class Procedure {
 	 *          control/machineAbort.ts can trip
 	 *          (`only-an-operator-stop-skips-a-restore`), and such a run yields
 	 *          no `restored`, so the screen reports the machine as not put back
-	 * @why the machine's prior shaper is knowable only BEFORE the run changes
-	 *      it. A restore derived from live state after a verify pass would
+	 * @why the machine's prior shaper and tool are knowable only BEFORE the
+	 *      run changes them. A restore derived from live state after a verify pass would
 	 *      faithfully re-apply the candidate under test and leave the operator
 	 *      believing the machine was back to baseline — a wrong belief about a
 	 *      setting that changes every subsequent print
@@ -408,15 +444,16 @@ export class Procedure {
 	 *      the shaper off the POLLED object model, which the run's own codes
 	 *      have been changing. Leg 1 states its shaper, the poll catches up
 	 *      during leg 1's several seconds of captures, and leg 2 reads that
-	 *      statement back as the thing to restore to: `none` after a baseline,
-	 *      so the operator's shaper is silently gone; the CANDIDATE after a
-	 *      verify leg, so an unproven shaper is left installed. Both end on
+	 *      statement back as the thing to restore to: the CANDIDATE after a
+	 *      verify leg, so an unproven shaper is left installed under
 	 *      "the machine's shaper is back as it was found" (copy.ts), because
 	 *      the restore was sent and sending it is all the screen can see.
+	 *      (A baseline had the same bug with `none` until #258 stopped it
+	 *      restoring a shaper at all.)
 	 *      Making it an argument forces the caller to say WHICH reading it
 	 *      means, and a run has exactly one to give: the one from before it
 	 *      touched anything.
-	 * @note the SHAPER is the whole of what this puts back, and the other thing
+	 * @note the SHAPER and the TOOL are the whole of what this puts back, and the other thing
 	 *      a run touches — the accelerometer — is deliberately absent rather
 	 *      than forgotten (#43). RRF has no command that cancels an armed M956
 	 *      (reference/duet-gcode.md, M956), so there is nothing this array could
@@ -482,7 +519,7 @@ export class Procedure {
 	}
 
 	/**
-	 * Send the steps, retrieve each capture, and put the shaper back.
+	 * Send the steps, retrieve each capture, and send the restore.
 	 *
 	 * Three things this deliberately does NOT do. It does not correct a
 	 * position: a carriage that is not where the plan expects ends the run,
@@ -528,7 +565,9 @@ export class Procedure {
 					return;
 				}
 
-				yield { kind: "step", index, label: step.label };
+				yield step.states === undefined
+					? { kind: "step", index, label: step.label }
+					: { kind: "step", index, label: step.label, shaper: step.states };
 
 				// Before the codes go out, so a board that cannot prove a capture
 				// is refused while the carriage is still standing still.
@@ -585,7 +624,7 @@ export class Procedure {
 			// screen say the machine was not put back.
 			const problem = await sendAll(conn, this.#restore.codes, halted, this.#restore.sendBudgetMs);
 			if (!halted()) {
-				if (problem === null) yield { kind: "restored" };
+				if (problem === null) yield { kind: "restored", shaper: this.#restore.shaper };
 				else yield { kind: "failed", error: `restore failed: ${describeSend(problem)}` };
 			}
 		}
@@ -627,7 +666,7 @@ export class Procedure {
 		// machine's acceleration and the board's sampling rate rather than the
 		// geometry. A pass whose capture cannot be expressed as an M956 is refused
 		// here rather than sent and rejected mid-run, which would leave the
-		// carriage parked halfway through a plan with a shaper still applied.
+		// carriage parked halfway through a plan.
 		// WHAT THE RUN DOES ABOUT THE TOOL, decided here and used three times:
 		// by the step that picks it up, by the origin every later step chains
 		// from, and by the restore that gives it back. One decision, because a
@@ -657,7 +696,7 @@ export class Procedure {
 			proc: new Procedure(
 				now,
 				stepsFor(plan, pre, timed.passes, change, origin),
-				restoreFor(runPrior, change, pre.position, feedOf(topSpeed(plan))),
+				restoreFor(plan, runPrior, change, pre.position, feedOf(topSpeed(plan))),
 				pre,
 			),
 		};
@@ -1550,15 +1589,15 @@ function toolStep(change: Extract<ToolChange, { kind: "change" }>, from: Point, 
  *  - `verify` — the CANDIDATE. Verify's whole question is "what is left with
  *    this shaper live", so it is the one run that must not be measured clean.
  *
- * `restoreFor` puts the operator's own shaper back on every exit path
- * (failure, cancel, abandonment) and needs no change: it already restores from
- * `pre.priorShaping`, read before any of this went out.
+ * What happens to the shaper AFTER the captures is `shaperAfter`'s answer,
+ * and it is not the same for the three: a verify's prior shaper goes back, a
+ * ring and a sweep leave shaping off (#258).
  */
 function shaperStep(plan: Plan, at: Point, settleMs: number): Step {
 	const spec = measuredThrough(plan);
 	// The connector's own flat budget: one `M593` is one short code, and there
 	// is nothing about this step for a number of its own to describe.
-	const common = { expectPosition: at, sendBudgetMs: undefined, settleMs };
+	const common = { expectPosition: at, sendBudgetMs: undefined, settleMs, states: { through: spec } };
 	return spec === null
 		? { codes: [cmd.shapingOff()], label: "shaper none", ...common }
 		: { codes: [cmd.inputShaping(spec)], label: `shaper ${spec.type}`, ...common };
@@ -1684,36 +1723,64 @@ function toolChangeFor(prior: RunPrior): ToolChange {
 // --- restore ----------------------------------------------------------------
 
 /**
- * The commands that put the shaper back to what the object model reported
- * before the run.
- *
- * Three cases, in order of fidelity. A shaper this build knows by name is
- * restored by name, so the board's own F/S round-trip exactly. Anything else —
- * `custom`, or a name from a firmware newer than this UI — is restored from
- * the impulse train the board itself reported, which reproduces it whatever it
- * was called. Only a shaper that reports no usable train falls back to
- * switching shaping off, because there is nothing to put back and leaving the
- * lab's own shaper in place would be worse than a clean disable.
+ * The restore, the deadline it must be sent with, and what it does about the
+ * shaper — one value. The deadline is here because the thing that makes the
+ * restore slow is the same thing that makes it long: a restore that gives a
+ * tool back is a dock cycle; one that only puts a shaper back is a single
+ * `M593`, and a three-minute deadline on that would hang a broken link for
+ * three minutes at the end of every run. `shaper` is here because the word the
+ * run reports and the codes it sends are one decision (`shaperAfter`).
  */
-/**
- * The restore, and the deadline it must be sent with — one value, because the
- * thing that makes the restore slow is the same thing that makes it long. A
- * restore that gives a tool back is a dock cycle; one that only puts a shaper
- * back is a single `M593`, and a three-minute deadline on that would hang a
- * broken link for three minutes at the end of every run.
- */
-type Restore = { readonly codes: readonly GcodeCommand[]; readonly sendBudgetMs: number | undefined };
+type Restore = {
+	readonly codes: readonly GcodeCommand[];
+	readonly sendBudgetMs: number | undefined;
+	readonly shaper: ShaperAfterRun;
+};
 
-function restoreFor(prior: RunPrior, change: ToolChange, back: Point, feed: number): Restore {
-	const shaper = shaperRestore(prior.shaping);
-	if (change.kind === "none") return { codes: shaper, sendBudgetMs: undefined };
-	return { sendBudgetMs: TOOL_CHANGE_SEND_MS, codes: [
-		// The TOOL first, and the shaper after it — the mirror of the order the
-		// steps go out in, and the same firmware fact: putting a tool back runs
-		// its `tpost<N>.g`, which is where this app writes `M593` lines. Restore
-		// the shaper first and the tool change overwrites it, leaving the
-		// machine on the head's own installed shaper under a screen that says
-		// the operator's was put back.
+/**
+ * What a plan does about the shaper once its captures are in: the codes, and
+ * the word for them.
+ *
+ * The mirror of `measuredThrough`, and total for the same reason — a plan kind
+ * added without an answer to "what does this leave the shaper as" does not
+ * compile.
+ *
+ *  - `ring`, `sweep` — NOTHING is sent, so shaping stays off. Owner ruling
+ *    (Gabe, 2026-12-09, #258): the workflow's next act is applying a contender
+ *    and verifying it, so putting the old shaper back is not wanted; the
+ *    screen warns for as long as shaping is off with nothing applied
+ *    (shaping/shapingOff.ts). The codes and the word are one arm, so a restore
+ *    that reports "left off" cannot also carry an `M593`.
+ *  - `verify` — the PRIOR shaper goes back. A verify installs an unproven
+ *    candidate, and leaving that on the machine is the #53 follow-on.
+ */
+function shaperAfter(plan: Plan, prior: RunPrior): { readonly codes: readonly GcodeCommand[]; readonly shaper: ShaperAfterRun } {
+	switch (plan.kind) {
+		case "ring":
+		case "sweep":
+			return { codes: [], shaper: "left-off" };
+		case "verify":
+			return { codes: shaperRestore(prior.shaping), shaper: "put-back" };
+		default: {
+			const unhandled: never = plan;
+			throw new Error(`plan kind does not say what it leaves the shaper as: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point, feed: number): Restore {
+	const after = shaperAfter(plan, prior);
+	const shaper = after.codes;
+	if (change.kind === "none") return { codes: shaper, sendBudgetMs: undefined, shaper: after.shaper };
+	return { sendBudgetMs: TOOL_CHANGE_SEND_MS, shaper: after.shaper, codes: [
+		// The TOOL first, and the shaper (a verify's) after it — the mirror of
+		// the order the steps go out in, and the same firmware fact: putting a
+		// tool back runs its `tpost<N>.g`, which is where this app writes
+		// `M593` lines. Restore the shaper first and the tool change overwrites
+		// it, leaving the machine on the head's own installed shaper under a
+		// screen that says the operator's was put back. For a ring or a sweep
+		// that same `tpost` line is the one thing that can turn shaping back on
+		// here, and the screen's warning reads the board, so it clears itself.
 		change.restore < 0 ? cmd.deselectTool() : cmd.selectTool(change.restore),
 		// And back to where the carriage was FOUND. Motion in a restore is only
 		// here because the restore's own tool change is motion: giving the tool
@@ -1729,7 +1796,18 @@ function restoreFor(prior: RunPrior, change: ToolChange, back: Point, feed: numb
 	] };
 }
 
-/** The shaper half, unchanged: three cases in order of fidelity. */
+/**
+ * The commands that put the shaper back to what the object model reported
+ * before the run — a VERIFY's restore, and nothing else's (`shaperAfter`).
+ *
+ * Three cases, in order of fidelity. A shaper this build knows by name is
+ * restored by name, so the board's own F/S round-trip exactly. Anything else —
+ * `custom`, or a name from a firmware newer than this UI — is restored from
+ * the impulse train the board itself reported, which reproduces it whatever it
+ * was called. Only a shaper that reports no usable train falls back to
+ * switching shaping off, because there is nothing to put back and leaving the
+ * candidate under test in place would be worse than a clean disable.
+ */
 function shaperRestore(prior: Shaping): readonly GcodeCommand[] {
 	if (prior.type === "none") return [cmd.shapingOff()];
 	if (isNamedShaper(prior.type) && Number.isFinite(prior.frequency) && prior.frequency > 0 && Number.isFinite(prior.damping)) {

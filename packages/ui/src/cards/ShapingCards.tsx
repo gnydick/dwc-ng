@@ -52,7 +52,7 @@ import { For, type JSX, Match, Show, Switch, children, createEffect, createMemo,
 import { cmd } from "../control/commands.ts";
 import { copyText } from "../shell/copyText.ts";
 import { createArmed } from "../control/armed.ts";
-import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
+import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, shapingOffText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
 import type { CardCtx } from "../compose/ctx.ts";
 import type { MacroRead } from "../compose/shapingService.ts";
 /**
@@ -97,6 +97,7 @@ import { longestCapture, plannedSegments, type CaptureWindow, type Plan, type Pl
 import { captureNameRange, defaultPrefix, envelopeText, plannedCaptureCount, RUN_KINDS, runOrigin, runPlans, safePrefix, type RunKind, type RunRequest } from "../shaping/runPlan.ts";
 import { commitMotionField, MOTION_FIELDS } from "../shaping/motionFields.ts";
 import { motionBad, motionBusy, motionProgress } from "../shaping/motionRun.ts";
+import { shaperLive, shapingOffUnfinished } from "../shaping/shapingOff.ts";
 import { fitCapturesOf, runMotion } from "../shaping/runner.ts";
 import { planarPosition, travelAcceleration } from "../shaping/preconditions.ts";
 import { MAP_STAGE_STYLE, mapPoint, mapSummary, mapView, type MapView } from "../charts/mapData.ts";
@@ -367,6 +368,11 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	/** What ABORT did, for the reserved slot in the Steps caption row. "" while
 	 *  there is nothing to say, which is also what RESET returns it to. */
 	const said = (): string => abortStateText(svc.abortState());
+	/** The constant warning (#258): shaping is off and this tool has no shaper
+	 *  applied. "" while there is nothing to warn about, and while the tool's
+	 *  file is still unread. One predicate decides it (shaping/shapingOff.ts)
+	 *  from the board and the store's reading of what is applied. */
+	const off = (): string => shapingOffText(shapingOffUnfinished(shaping(), svc.applied()));
 
 	const inputsFor = (spec: StepSpec): StepInputs => ({
 		refusal: svc.gate(),
@@ -406,13 +412,22 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 			<p class="shp-active">
 				<span class="shp-cap">Running</span>
 				<Show
-					when={shaping().type !== "none" && shaping().type !== ""}
+					when={shaperLive(shaping())}
 					fallback={<span class="shp-nil">no shaper configured</span>}
 				>
 					<span class="shp-mono">
 						{shaping().type.toUpperCase()} · F{shaping().frequency.toFixed(1)} · S{shaping().damping.toFixed(3)}
 					</span>
 				</Show>
+				{/* The shaping-off warning (#258), in a slot that is ALWAYS here:
+				    no `<Show>` around it, empty while there is nothing to warn
+				    about. It is `.shp-said`, the construction #272 measured for
+				    the ABORT sentence two rows down — width from the row's free
+				    space, height declared — so the warning arriving or clearing
+				    changes the box of nothing. In THIS row because the row says
+				    what the board is running, and its right-hand side is empty in
+				    every state. One line, ellipsised, the whole sentence on hover. */}
+				<span class="shp-said" role="status" title={off()}>{off()}</span>
 			</p>
 			{/* THE tool picker: the ONLY control on the whole screen that calls
 			    `svc.setTool` (GitHub #90; verified by grep — see the fix-round-1
@@ -627,8 +642,9 @@ type CaptureArm =
  *
  * No G-code is assembled here and none can be. A `Procedure` keeps its commands
  * in `#`-private fields, so this file cannot obtain one to send; the only route
- * to the machine is `Procedure.run`, and its `finally` puts the shaper back
- * whichever way the run ends — finished, failed, or cancelled by the operator.
+ * to the machine is `Procedure.run`, and its `finally` sends the restore — the
+ * tool, and a verify's shaper — whichever way the run ends: finished, failed,
+ * or cancelled by the operator. A Measure and a Sweep leave shaping off (#258).
  *
  * Positional stability governs the layout. Every block declares its height: the
  * two editor rows, the map's stage, the run bar, the progress track and the
@@ -816,6 +832,7 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 		// a verify of one shaper as a verify of another.
 		const req = request();
 		const baseline = fingerprintOf(svc.results());
+		const runTool = svc.tool();
 		void (async () => {
 			const result = await runMotion(req, {
 				conn: props.ctx.connector,
@@ -826,9 +843,12 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 				// and the capture prefix was spelled from. Read here rather than
 				// inside the run, so the head that gets picked up and the head the
 				// captures are named for cannot come from two reads a minute apart.
-				tool: svc.tool(),
+				tool: runTool,
 				prefix: safeName(),
 				report: slot.report,
+				// What the run does to the machine's shaper is written against
+				// the tool it was started for — the same read as `tool` above.
+				shaperStated: through => slot.shaperStated(runTool, through),
 				signal: slot.signal,
 				// The operator's ABORT and RESET reach the run through this and
 				// nothing else (control/machineAbort.ts).
@@ -858,7 +878,7 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 				captured: result.captures.length,
 				expected: result.captures.length,
 				touched: result.touched,
-				restored: result.restored,
+				shaper: result.shaper,
 			});
 			// What these captures ARE, decided from the request that produced
 			// them rather than from anything read afterwards. A verify run

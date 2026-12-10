@@ -440,7 +440,6 @@ const ringWire = (p: string): string[] => [
 	"G90", "G1 X160 Y100 F12000", "M400", "G4 P500",
 	`M956 P${p} S1508 A2 F"ring_Xm0.csv"\nG1 X100 Y100 F12000`,
 	"M400", "G4 P731",
-	'M593 P"none"',
 ];
 
 for (const [firmware, p] of [["3.6.3", "20.0"], ["3.7.1", "0"]] as const) {

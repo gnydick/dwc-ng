@@ -43,12 +43,13 @@ const EVERY_STATE: readonly MotionState[] = [
 	{ kind: "running", run: RUN, step: 3, steps: 12, label: "X+ 200 mm/s (2/3)", captured: 2, expected: 12 },
 	{ kind: "restoring", run: RUN, captured: 12, expected: 12 },
 	{ kind: "fitting", run: RUN, done: 4, total: 12 },
-	{ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, restored: true },
-	{ kind: "ended", run: RUN, outcome: { kind: "cancelled" }, captured: 5, expected: 12, touched: true, restored: true },
-	{ kind: "ended", run: RUN, outcome: { kind: "aborted", by: "abort" }, captured: 5, expected: 12, touched: true, restored: false },
-	{ kind: "ended", run: RUN, outcome: { kind: "aborted", by: "reset" }, captured: 5, expected: 12, touched: true, restored: false },
-	{ kind: "ended", run: RUN, outcome: { kind: "failed", why: "no capture appeared" }, captured: 8, expected: 12, touched: true, restored: true },
-	{ kind: "ended", run: RUN, outcome: { kind: "refused", refusal: { kind: "no-envelope" } }, captured: 0, expected: 12, touched: false, restored: false },
+	{ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, shaper: "left-off" },
+	{ kind: "ended", run: "verify", outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, shaper: "put-back" },
+	{ kind: "ended", run: RUN, outcome: { kind: "cancelled" }, captured: 5, expected: 12, touched: true, shaper: "left-off" },
+	{ kind: "ended", run: RUN, outcome: { kind: "aborted", by: "abort" }, captured: 5, expected: 12, touched: true, shaper: "not-put-back" },
+	{ kind: "ended", run: RUN, outcome: { kind: "aborted", by: "reset" }, captured: 5, expected: 12, touched: true, shaper: "not-put-back" },
+	{ kind: "ended", run: RUN, outcome: { kind: "failed", why: "no capture appeared" }, captured: 8, expected: 12, touched: true, shaper: "left-off" },
+	{ kind: "ended", run: RUN, outcome: { kind: "refused", refusal: { kind: "no-envelope" } }, captured: 0, expected: 12, touched: false, shaper: "not-put-back" },
 ];
 
 test("every motion state has a sentence, and none of them is empty", () => {
@@ -76,22 +77,28 @@ test("a run that ended badly shows the progress it MADE, not a full or an empty 
 	assert.equal(motionProgress(stopped).step, 8);
 });
 
-test("a report of a finished run still says whether the shaper went back", () => {
-	const ok = motionStateText({ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, restored: true });
+test("a report of a finished run still says what the shaper was left as", () => {
+	// A verify puts the operator's shaper back; a Measure leaves shaping off (#258).
+	const ok = motionStateText({ kind: "ended", run: "verify", outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, shaper: "put-back" });
 	assert.match(ok, /Ran 12 of 12 captures/);
 	assert.match(ok, /shaper is back as it was found/);
 
-	const lost = motionStateText({ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, restored: false });
+	const off = motionStateText({ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, shaper: "left-off" });
+	assert.match(off, /Ran 12 of 12 captures/);
+	assert.match(off, /put no shaper back/);
+	assert.doesNotMatch(off, /NOT PUT BACK/);
+
+	const lost = motionStateText({ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, shaper: "not-put-back" });
 	assert.match(lost, /NOT PUT BACK/);
 	// And it is flagged as something to act on, even though every capture landed.
-	assert.equal(motionBad({ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, restored: false }), true);
+	assert.equal(motionBad({ kind: "ended", run: RUN, outcome: { kind: "done" }, captured: 12, expected: 12, touched: true, shaper: "not-put-back" }), true);
 });
 
 test("a refusal never discusses the machine's shaper — nothing was sent", () => {
 	const text = motionStateText({
 		kind: "ended", run: RUN,
 		outcome: { kind: "refused", refusal: { kind: "not-homed", axes: "XY" } },
-		captured: 0, expected: 12, touched: false, restored: false,
+		captured: 0, expected: 12, touched: false, shaper: "not-put-back",
 	});
 	assert.match(text, /home X and Y first/);
 	assert.doesNotMatch(text, /NOT PUT BACK/);
@@ -105,14 +112,14 @@ test("the failure sentence is passed through whole, so the two capture diagnoses
 	const wrote = "the board finished a capture but t0_ring_Xp0.csv never appeared in 0:/sys/accelerometer";
 	const never = "no capture named t0_ring_Xp0.csv appeared in 0:/sys/accelerometer within 10 s";
 	for (const why of [wrote, never]) {
-		assert.ok(motionStateText({ kind: "ended", run: RUN, outcome: { kind: "failed", why }, captured: 0, expected: 12, touched: true, restored: true }).includes(why));
+		assert.ok(motionStateText({ kind: "ended", run: RUN, outcome: { kind: "failed", why }, captured: 0, expected: 12, touched: true, shaper: "left-off" }).includes(why));
 	}
 });
 
 test("cancelling is not a failure", () => {
-	const text = motionStateText({ kind: "ended", run: RUN, outcome: { kind: "cancelled" }, captured: 5, expected: 12, touched: true, restored: true });
+	const text = motionStateText({ kind: "ended", run: RUN, outcome: { kind: "cancelled" }, captured: 5, expected: 12, touched: true, shaper: "left-off" });
 	assert.match(text, /Cancelled after 5 of 12 captures/);
-	assert.equal(motionBad({ kind: "ended", run: RUN, outcome: { kind: "cancelled" }, captured: 5, expected: 12, touched: true, restored: true }), false);
+	assert.equal(motionBad({ kind: "ended", run: RUN, outcome: { kind: "cancelled" }, captured: 5, expected: 12, touched: true, shaper: "left-off" }), false);
 });
 
 test("the armed confirm names the count, the move and the files it will write", () => {
@@ -184,6 +191,9 @@ function harness(over: {
 			accel: ADDR,
 			prefix: "t0_ring",
 			report: (s) => { states.push(s); },
+			// What a run tells the screen about the shaper is
+			// test/shaping-measure-leaves-off.test.ts's subject, not this file's.
+			shaperStated: () => undefined,
 			signal: abort.signal,
 			// Never tripped in this file: these runs are about everything
 			// EXCEPT the operator's stop, which test/machine-abort.test.ts owns.
@@ -209,31 +219,31 @@ test("a measure run drives both axes and comes back with every capture", async (
 	assert.deepEqual(result.captures.map(c => c.file), [
 		"t0_ring_Xp0.csv", "t0_ring_Xm0.csv", "t0_ring_Yp0.csv", "t0_ring_Ym0.csv",
 	]);
-	assert.equal(result.restored, true);
+	assert.equal(result.shaper, "left-off");
 	assert.equal(result.touched, true);
 });
 
-test("each leg states the shaper it measures through and puts the operator's own back — a measure run is two legs", async () => {
-	// The machine's own shaper is a NAMED one, which is what makes the two
-	// M593s of a leg tell each other apart: since #53 a baseline leg opens with
-	// `M593 P"none"` and closes by restoring what was found. Measured on an
-	// unshaped machine the two are spelled identically, and dropping either
-	// would still count.
+test("each leg states the shaper it measures through and sends none after it — a measure run is two legs", async () => {
+	// The machine's own shaper is a NAMED one, so a restore of it would be
+	// spelled differently from the disable and could not hide in this list.
+	// Since #53 a baseline leg opens with `M593 P"none"`; since #258 nothing
+	// puts the operator's shaper back after it.
 	const h = harness({ cfg: ONE_REP, model: modelWith({ shaping: EI2_PRIOR }) });
 	await runMotion({ kind: "measure" }, h.deps);
-	assert.deepEqual(h.sent.filter(c => c.startsWith("M593")), [OFF, EI2_LINE, OFF, EI2_LINE]);
+	assert.deepEqual(h.sent.filter(c => c.startsWith("M593")), [OFF, OFF]);
 });
 
 /* ---------------------------------------- the shaper across a multi-leg run */
 //
-// The bug these four are here to keep dead (#53 follow-on): every leg of a run
+// The bug these are here to keep dead (#53 follow-on): every leg of a run
 // re-reads the machine to be authorised, and `Preconditions.read` takes the
 // prior shaper off the POLLED object model — which the run's own G-code has
-// been changing. Leg 1 states `M593 P"none"`, the poll catches up, and leg 2's
-// fresh reading hands back `none` as "the shaper this machine had". Restoring
-// to that leaves a measure run with the operator's shaper silently switched
-// off, and a verify run with the unproven candidate still installed, under a
-// screen that reports the run as successful and the shaper as put back.
+// been changing. Leg 1 states its shaper, the poll catches up, and leg 2's
+// fresh reading hands that back as "the shaper this machine had". Restoring
+// to that leaves a verify run with the unproven candidate still installed,
+// under a screen that reports the run as successful and the shaper as put
+// back. They run a VERIFY because it is the run that still restores a shaper:
+// a measure leaves shaping off (#258) and has no restore to get wrong.
 //
 // None of it was visible until the fake board started holding the shaper its
 // M593s set AND letting the object model lag behind it, the way a polled mirror
@@ -249,12 +259,12 @@ test("each leg states the shaper it measures through and puts the operator's own
 const MZV_SPEC: ShaperSpec = { type: "mzv", F: hz(40), S: 0.1 };
 const MZV_LINE = 'M593 P"mzv" F40 S0.1';
 
-test("the object model LAGS the board it mirrors — the fixture the three tests below rest on", async () => {
+test("the object model LAGS the board it mirrors — the fixture the two tests below rest on", async () => {
 	// Not the wire: what `move.shaping` reads as at the moment each M593 goes
 	// out, which is the value `Preconditions.read` would take a prior shaper
 	// from. Row three is the whole bug in one cell — leg 2 opens on a model that
-	// still reports leg 1's `none`, because a leg's restore is the last thing it
-	// sends and nothing polls the machine after it.
+	// still reports leg 1's CANDIDATE, because a leg's restore is the last thing
+	// it sends and nothing polls the machine after it.
 	const model = modelWith({ shaping: EI2_PRIOR });
 	const mirror: Array<[string, string]> = [];
 	const h = harness({
@@ -262,33 +272,15 @@ test("the object model LAGS the board it mirrors — the fixture the three tests
 		model,
 		onSend: (code) => { if (code.startsWith("M593")) mirror.push([code, model.move.shaping.type]); },
 	});
-	await runMotion({ kind: "measure" }, h.deps);
+	await runMotion({ kind: "verify", spec: MZV_SPEC }, { ...h.deps, prefix: "t0_ver" });
 	assert.deepEqual(mirror, [
-		[OFF, "ei2"],       // leg 1 opens on the machine as the operator left it
-		[EI2_LINE, "none"], // and restores from a model the captures polled to `none`
-		[OFF, "none"],      // leg 2 opens on a model that has NOT seen leg 1's restore
-		[EI2_LINE, "none"], // and its restore is issued off that same stale reading
+		[MZV_LINE, "ei2"], // leg 1 opens on the machine as the operator left it
+		[EI2_LINE, "mzv"], // and restores from a model the captures polled to the candidate
+		[MZV_LINE, "mzv"], // leg 2 opens on a model that has NOT seen leg 1's restore
+		[EI2_LINE, "mzv"], // and its restore is issued off that same stale reading
 	]);
 	// And the board itself was never confused: it has the operator's shaper.
 	assert.deepEqual(h.shaping(), EI2_PRIOR);
-});
-
-test("leg 2 of a measure run restores the OPERATOR's shaper, not the one leg 1 left on the board", async () => {
-	const h = harness({ cfg: ONE_REP, model: modelWith({ shaping: EI2_PRIOR }) });
-	const result = await runMotion({ kind: "measure" }, h.deps);
-	assert.equal(result.outcome.kind, "done", JSON.stringify(result.outcome));
-
-	const m593 = h.sent.filter(c => c.startsWith("M593"));
-	assert.deepEqual(m593, [OFF, EI2_LINE, OFF, EI2_LINE]);
-	// Named on its own, because it is the ONE line the bug got wrong: with the
-	// restore taken from each leg's own reading this was `M593 P"none"` and the
-	// run still reported "the shaper is back as it was found".
-	assert.equal(m593[3], EI2_LINE, "leg 2's restore is the operator's shaper");
-	assert.notEqual(m593[3], OFF, "and emphatically not the `none` leg 1 stated");
-
-	// The end state, not just the traffic: the machine is left holding it.
-	assert.deepEqual(h.shaping(), EI2_PRIOR);
-	assert.equal(result.restored, true);
 });
 
 test("leg 2 of a VERIFY run restores the operator's shaper, never the candidate under test", async () => {
@@ -303,10 +295,10 @@ test("leg 2 of a VERIFY run restores the operator's shaper, never the candidate 
 	assert.equal(m593[3], EI2_LINE, "leg 2's restore is the operator's shaper");
 	assert.notEqual(m593[3], MZV_LINE, "and not the candidate leg 2 was measuring through");
 	assert.deepEqual(h.shaping(), EI2_PRIOR);
-	assert.equal(result.restored, true);
+	assert.equal(result.shaper, "put-back");
 });
 
-test("a run that fails in leg 2 still hands back the shaper the RUN began with", async () => {
+test("a verify that fails in leg 2 still hands back the shaper the RUN began with", async () => {
 	// The restore is what the `finally` sends, so the failure path is a separate
 	// route to the same line — and it reads the same stale `move.shaping`.
 	const h = harness({
@@ -315,16 +307,16 @@ test("a run that fails in leg 2 still hands back the shaper the RUN began with",
 		// Leg 2's first capture, named rather than counted: the Y ring is the
 		// second leg by construction, so this cannot drift onto leg 1 the way an
 		// index into the wire would.
-		onSend: (code) => { if (code.includes("t0_ring_Yp0.csv")) throw new Error("503 firmware busy"); },
+		onSend: (code) => { if (code.includes("t0_ver_Yp0.csv")) throw new Error("503 firmware busy"); },
 	});
-	const result = await runMotion({ kind: "measure" }, h.deps);
+	const result = await runMotion({ kind: "verify", spec: MZV_SPEC }, { ...h.deps, prefix: "t0_ver" });
 	assert.equal(result.outcome.kind, "failed", JSON.stringify(result.outcome));
-	assert.equal(result.restored, true);
+	assert.equal(result.shaper, "put-back");
 	// It really did get past leg 1: both of leg 1's captures are in hand, so the
 	// reading the failed leg restored from is one taken AFTER leg 1 ran.
 	assert.equal(result.captures.length, 2, result.captures.map(c => c.file).join());
 	const m593 = h.sent.filter(c => c.startsWith("M593"));
-	assert.deepEqual(m593, [OFF, EI2_LINE, OFF, EI2_LINE]);
+	assert.deepEqual(m593, [MZV_LINE, EI2_LINE, MZV_LINE, EI2_LINE]);
 	assert.equal(m593[m593.length - 1], EI2_LINE, "the last thing the board hears is the operator's shaper");
 	assert.deepEqual(h.shaping(), EI2_PRIOR);
 });
@@ -394,7 +386,7 @@ test("a machine that is not idle refuses, and the sentence is the planner's own"
 	assert.deepEqual(h.sent, []);
 });
 
-test("a carriage that is not where the step expects ENDS the run — and the shaper still goes back", async () => {
+test("a carriage that is not where the step expects ENDS the run — and it is reported as leaving shaping off", async () => {
 	// Never corrected: moving it there would be this UI deciding where the
 	// machine ought to be.
 	const h = harness({ cfg: ONE_REP, driftOnMove: 1 });
@@ -402,11 +394,11 @@ test("a carriage that is not where the step expects ENDS the run — and the sha
 	assert.equal(result.outcome.kind, "failed");
 	if (result.outcome.kind !== "failed") return;
 	assert.match(result.outcome.why, /the carriage is at/);
-	assert.equal(result.restored, true);
+	assert.equal(result.shaper, "left-off");
 	assert.ok(h.sent.includes('M593 P"none"'));
 });
 
-test("a send that is rejected mid-run stops it and still restores", async () => {
+test("a send that is rejected mid-run stops it, and the run still ends through its restore", async () => {
 	const h = harness({
 		cfg: ONE_REP,
 		// The M956 of the second capture step.
@@ -414,16 +406,16 @@ test("a send that is rejected mid-run stops it and still restores", async () => 
 	});
 	const result = await runMotion({ kind: "measure" }, h.deps);
 	assert.equal(result.outcome.kind, "failed");
-	assert.equal(result.restored, true);
+	assert.equal(result.shaper, "left-off");
 	// The first capture is kept: eight good captures are eight good captures.
 	assert.equal(result.captures.length, 1);
 });
 
-test("cancelling stops the run and the shaper still goes back", async () => {
+test("cancelling stops the run, which still ends through its restore", async () => {
 	const h = harness({ cfg: ONE_REP, onSend: (_code, nth) => { if (nth === 6) h.abort.abort(); } });
 	const result = await runMotion({ kind: "measure" }, h.deps);
 	assert.equal(result.outcome.kind, "cancelled");
-	assert.equal(result.restored, true);
+	assert.equal(result.shaper, "left-off");
 	assert.ok(h.sent.includes('M593 P"none"'));
 });
 
@@ -455,7 +447,7 @@ test("a capture that never appears is reported with the evidence that DID arrive
 	assert.equal(result.outcome.kind, "failed");
 	if (result.outcome.kind !== "failed") return;
 	assert.match(result.outcome.why, /no capture named t0_ring_Xp0\.csv appeared/);
-	assert.equal(result.restored, true);
+	assert.equal(result.shaper, "left-off");
 });
 
 /* --------------------------------------------------------------- the fitting */

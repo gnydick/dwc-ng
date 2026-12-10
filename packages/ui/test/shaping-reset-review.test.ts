@@ -9,7 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRoot, createSignal } from "solid-js";
-import type { Connector } from "@dwc-ng/connector";
+import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 import { createAccelService } from "../src/compose/accelService.ts";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { boardRef } from "../src/shaping/captures.ts";
@@ -202,6 +202,8 @@ function applyOn() {
 	const connector = {
 		sendCode: async (code: string): Promise<string> => { calls.push(String(code)); return ""; },
 		mkdir: async (): Promise<void> => undefined,
+		// The card answers, and has no results file: a write may follow that.
+		download: async (path: string): Promise<string> => { throw new FileNotFoundError(path); },
 		upload: (path: string): Promise<void> => {
 			calls.push(`upload ${path}`);
 			return new Promise((_resolve, reject) => { fail.push(why => { reject(new Error(why)); }); });
