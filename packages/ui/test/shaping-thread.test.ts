@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { screenThread } from "../src/shaping/evidence/findings.ts";
 import { held, type Provenance } from "../src/shaping/evidence/evidence.ts";
 import type { Caveat } from "../src/shaping/evidence/caveat.ts";
-import type { WorkflowProducts } from "../src/shaping/steps.ts";
+import { liveApplied, type WorkflowProducts } from "../src/shaping/steps.ts";
 import { hz } from "../src/shaping/engine/units.ts";
 import { measuredUnder } from "./helpers/shaping.ts";
 
@@ -24,7 +24,7 @@ const EMPTY: WorkflowProducts = {
 	sweep: { state: "absent" },
 	candidates: { state: "absent" },
 	verified: { state: "absent" },
-	applied: { state: "absent" },
+	applied: liveApplied({ kind: "none" }),
 };
 
 test("nothing measured means no thread", () => {

@@ -197,59 +197,45 @@ test("commit tells the screen part whether the change was made", async () => {
 
 function applyOn() {
 	const calls: string[] = [];
-	const fail: Array<(why: string) => void> = [];
 	const base = stubShapingBase();
 	const connector = {
 		sendCode: async (code: string): Promise<string> => { calls.push(String(code)); return ""; },
 		mkdir: async (): Promise<void> => undefined,
-		// The card answers, and has no results file: a write may follow that.
 		download: async (path: string): Promise<string> => { throw new FileNotFoundError(path); },
-		upload: (path: string): Promise<void> => {
-			calls.push(`upload ${path}`);
-			return new Promise((_resolve, reject) => { fail.push(why => { reject(new Error(why)); }); });
-		},
+		upload: async (path: string): Promise<void> => { calls.push(`upload ${path}`); },
 	} as unknown as Connector;
 	const om = { om: { boards: [{ firmwareVersion: "3.7.1" }] } } as unknown as typeof base.om;
-	return { calls, fail, base: { ...base, connector, om } };
+	return { calls, base: { ...base, connector, om } };
 }
 
-test("RESET while a sent shaper is being recorded, and the card then refuses it: the shaper stays recorded and the screen says so", async () => {
+// These two tests used to hold the results upload open across a RESET: a sent
+// shaper was recorded in the results file, and the record had to outlive the
+// RESET. The record is gone (Gabe, 2026-12-10, #286: "remove it, the machine
+// is the source."), so there is no upload to hold and nothing to outlive.
+test("a sent shaper is recorded nowhere on this page: one M593, no results upload, nothing unsaved", async () => {
 	await createRoot(async dispose => {
-		const { calls, fail, base } = applyOn();
+		const { calls, base } = applyOn();
 		const svc = shapingService(base);
-		const applying = svc.applyShaper(0, EI2, "send");
+		await svc.applyShaper(0, EI2, "send");
 		await settle();
-		assert.equal(calls.length, 2, "the fixture must be past the send and waiting on the results upload");
-		assert.match(calls[0]!, /^M593/);
-		assert.equal(calls[1], `upload ${RESULTS_PATH(0)}`);
-
-		svc.reset();
-		fail[0]!("HTTP 503");
-		await applying;
-		await settle();
-
-		assert.deepEqual(svc.results().applied, EI2, "the board took it, so it is not forgotten");
-		assert.equal(svc.store.unsaved(0), true, "and it is still owed to the card");
-		const state = svc.applyState();
-		assert.equal(state.kind, "failed", "the screen that is there now is told");
-		assert.match(state.kind === "failed" ? state.why : "", /M593[\s\S]*tool0\.json/);
+		assert.equal(calls.filter(c => c.startsWith("M593")).length, 1, "the control: the shaper did reach the board");
+		assert.equal(calls.includes(`upload ${RESULTS_PATH(0)}`), false);
+		assert.equal(svc.store.unsaved(0), false, "nothing is owed to the card");
+		assert.equal("applied" in svc.results(), false);
 		dispose();
 	});
 });
 
-test("a later RESET does not drop a shaper the card has not taken yet", async () => {
+test("RESET after a sent shaper sends nothing to undo it and has nothing to drop", async () => {
 	await createRoot(async dispose => {
-		const { fail, base } = applyOn();
+		const { calls, base } = applyOn();
 		const svc = shapingService(base);
-		const applying = svc.applyShaper(0, EI2, "send");
+		await svc.applyShaper(0, EI2, "send");
 		await settle();
-		fail[0]!("HTTP 503");
-		await applying;
-		assert.deepEqual(svc.results().applied, EI2, "positive control: it was recorded in memory");
-
+		calls.length = 0;
 		svc.reset();
-
-		assert.deepEqual(svc.results().applied, EI2, "it is a fact about the machine, not this session's unsaved work");
+		await settle();
+		assert.deepEqual(calls.filter(c => c.startsWith("M593") || c.startsWith("upload")), [], "the board keeps the shaper: RESET sends nothing and writes nothing");
 		dispose();
 	});
 });

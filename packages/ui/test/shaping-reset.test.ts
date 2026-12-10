@@ -24,7 +24,7 @@ import type { SweepMatrix } from "../src/shaping/engine/sweep.ts";
 import { emptyResults, RESULTS_PATH, type ToolResults } from "../src/shaping/results.ts";
 import { serializeResults } from "../src/shaping/resultsCodec.ts";
 import { createShapingStore } from "../src/shaping/store.ts";
-import { prototypeFingerprint, stubShapingBase } from "./helpers/shaping.ts";
+import { measuredUnder, prototypeFingerprint, stubShapingBase } from "./helpers/shaping.ts";
 
 const src = (rel: string): string => readFileSync(new URL(`../src/${rel}`, import.meta.url), "utf8");
 
@@ -44,10 +44,15 @@ function sweepFixture(): SweepMatrix {
 	};
 }
 
-/** What the card holds for T0: an applied shaper, saved. */
+/** What the card holds for T0: a measurement, saved. */
 function savedResults(): ToolResults {
-	return { ...emptyResults(0), applied: EI2 };
+	return { ...emptyResults(0), measurement: { fingerprint: prototypeFingerprint(), captures: [], provenance: measuredUnder() } };
 }
+
+/** #286: a RESET is followed by one read of the selected tool's macro, so the
+ *  screen says what the file holds. It is a read of the card; the machine is
+ *  still sent nothing and the card is still written nothing. */
+const TPOST_CHECK = "download 0:/sys/tpost0.g";
 
 type Held = { readonly what: string; readonly release: (reply: string) => void };
 
@@ -86,7 +91,7 @@ async function loadedService() {
 	const m = machine();
 	const svc = shapingService(m.base);
 	await settle();
-	assert.notEqual(svc.results().applied, null, "the fixture must have read the card before any assertion means anything");
+	assert.notEqual(svc.results().measurement, null, "the fixture must have read the card before any assertion means anything");
 	return { ...m, svc };
 }
 
@@ -119,8 +124,8 @@ test("RESET drops a built sweep and a ranking nobody saved, keeps what the card'
 		assert.equal(svc.store.unsaved(0), false);
 		assert.equal(svc.sweepHeld(), null, "the sweep was never on the card");
 		assert.equal(svc.results().candidates.length, 0, "nor was the ranking");
-		assert.deepEqual(svc.results().applied, EI2, "the card's applied shaper is what a fresh load shows: that step's checkmark comes from the file");
-		assert.deepEqual(calls, [], "no re-read, no write: RESET talks to the screen only");
+		assert.deepEqual(svc.results().measurement, savedResults().measurement, "the card's saved measurement is what a fresh load shows");
+		assert.deepEqual(calls, [TPOST_CHECK], "no send, no write: the one request is the check of the tool's macro (#286)");
 		dispose();
 	});
 });
@@ -141,7 +146,7 @@ test("the store drops unsaved work for every tool and leaves the card's copy alo
 
 	assert.deepEqual([store.unsaved(0), store.unsaved(1)], [false, false]);
 	assert.equal(store.resultsFor(0).sweep, null);
-	assert.deepEqual(store.resultsFor(1).applied, EI2);
+	assert.deepEqual(store.resultsFor(1).measurement, savedResults().measurement);
 	assert.deepEqual(downloads, []);
 });
 
@@ -181,10 +186,10 @@ test("RESET forgets the board listing, and a listing that answers afterwards lan
 
 		assert.equal(svc.boardState(), "unread", "the answer belongs to the screen before the reset");
 		assert.equal(svc.board().length, 0);
-		assert.deepEqual(calls, []);
+		assert.deepEqual(calls, [TPOST_CHECK], "no listing was asked for again");
 		// And the next gesture really asks again, rather than believing a flag.
 		svc.wantBoard();
-		assert.deepEqual(calls.length, 1);
+		assert.deepEqual(calls.filter(c => c.startsWith("list ")).length, 1);
 		dispose();
 	});
 });
@@ -203,29 +208,37 @@ test("positive control: a listing nobody reset does arrive", async () => {
 	});
 });
 
-test("RESET closes an opened macro row, and a macro read that answers afterwards does not reopen it", async () => {
+test("a macro read that answers after RESET still fills what the file says", async () => {
 	await createRoot(async dispose => {
 		const { svc, held } = await loadedService();
-		svc.toggleMacro(0);
-		assert.equal(svc.macroFor(0).kind, "reading", "positive control: the row was open");
+		assert.equal(svc.macroFor(0).kind, "reading");
 
 		svc.reset();
-		assert.equal(svc.macroFor(0).kind, "closed");
-		held.find(h => h.what.startsWith("download "))!.release('M593 P"ei2" F52 S0.075\n');
+		for (const h of held.filter(h => h.what.startsWith("download "))) h.release('M593 P"ei2" F52 S0.075\n');
 		await settle();
 
-		assert.equal(svc.macroFor(0).kind, "closed");
+		// #286: the read is the card's, and a RESET does not lose it.
+		assert.equal(svc.macroFor(0).kind, "line");
 		dispose();
 	});
 });
 
-test("positive control: a macro read nobody reset does fill the row", async () => {
+test("positive control: a macro read nobody reset does fill the reading", async () => {
 	await createRoot(async dispose => {
 		const { svc, held } = await loadedService();
-		svc.toggleMacro(0);
-		held.find(h => h.what.startsWith("download "))!.release('M593 P"ei2" F52 S0.075\n');
+		for (const h of held.filter(h => h.what.startsWith("download "))) h.release('M593 P"ei2" F52 S0.075\n');
 		await settle();
 		assert.equal(svc.macroFor(0).kind, "line");
+		dispose();
+	});
+});
+
+test("the service holds no open-or-closed state for a macro row: the row is gone (#286)", () => {
+	createRoot(dispose => {
+		const svc = shapingService(stubShapingBase());
+		assert.equal("macroOpen" in svc, false);
+		assert.equal("toggleMacro" in svc, false);
+		assert.equal("macroFor" in svc, true, "the control: the same check sees what the service does offer");
 		dispose();
 	});
 });

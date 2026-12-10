@@ -38,12 +38,12 @@
  *
  * Nothing about WHAT the service does changed when it moved.
  */
-import { createEffect, createMemo, onCleanup } from "solid-js";
+import { createEffect, createMemo, onCleanup, untrack } from "solid-js";
 import { createShapingStore, verifyAnalysis } from "../shaping/store.ts";
 import { type CaptureRecord, fingerprintOf, RESULTS_PATH, type ToolResults } from "../shaping/results.ts";
 import { Preconditions, type Refusal, travelAcceleration } from "../shaping/preconditions.ts";
 import type { Conditions, MachineNow, Provenance } from "../shaping/evidence/evidence.ts";
-import { findShapingLine, replaceShapingLine, toolMacroPath } from "../shaping/toolMacro.ts";
+import { type MacroRead, macroReadOf, type ShapingNoteWrite, shapingNoteWrite, toolMacroPath, writeShaping } from "../shaping/toolMacro.ts";
 import type { ShapingStep } from "../shaping/steps.ts";
 import { candidateFor, shortlist } from "../shaping/engine/rank.ts";
 import { type Selection, selectionOf, specKey, type SpecKey } from "../shaping/selection.ts";
@@ -64,26 +64,11 @@ import { cmd } from "../control/commands.ts";
 import { sweepSentence, type SweepPhase, type SweepState } from "../shaping/sweepRun.ts";
 import { motionBusy, type MotionState, stoppedShort } from "../shaping/motionRun.ts";
 import { resetScreen } from "../shaping/screenReset.ts";
+import { latestRead } from "../util/latestRead.ts";
 import { type Lease, Session } from "../util/epoch.ts";
 import { createFitCache } from "../shaping/fitCache.ts";
 import type { ServiceBaseCtx } from "./services.ts";
 
-/**
- * What a tool's `tpost<N>.g` had to say about shaping — including the two
- * states that exist before anyone has asked.
- *
- * `absent` and `unreadable` are separate on purpose: a tool with no post-select
- * macro is an ordinary machine, and a download that failed is a transfer to
- * retry. Collapsing them would tell an operator to create a file that already
- * exists.
- */
-export type MacroRead =
-	| { kind: "closed" }
-	| { kind: "reading" }
-	| { kind: "line"; line: string }
-	| { kind: "no-line" }
-	| { kind: "absent" }
-	| { kind: "unreadable" };
 
 /**
  * Whether a fitted batch may be written against a tool — carrying the records
@@ -258,7 +243,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * @rung 6  choke-point — every piece of session state RESET clears (the
 	 *          run, abort, apply, rank and problem state, the batch and sweep
 	 *          phases, and since #278 the tool, the picks, the imports, the
-	 *          board listing, the remembered fits and the macro rows) is a
+	 *          board listing and the remembered fits) is a
 	 *          `session.signal`: its plain setter is never returned, so the
 	 *          only way to write one is with a `Lease`, and a lease taken
 	 *          before a RESET (or, for a run, before a newer run) writes
@@ -950,17 +935,98 @@ export function shapingService(base: ServiceBaseCtx) {
 	});
 
 	/**
-	 * What `tpost<N>.g` has to say about shaping, read ONLY when the operator
-	 * opens that tool's row.
+	 * What `tpost<N>.g` has to say about shaping: the screen's copy of a file on
+	 * the card, one entry per tool.
 	 *
-	 * Lazily, and that is the whole design: a four-tool machine would otherwise
-	 * cost four downloads on mount, on a board whose HTTP server tolerates very
-	 * few requests, to fill a column most sessions never look at.
+	 * Every tool's file is read on load, on a connection and on Reload, for the
+	 * status card's table (`every-tools-tpost-is-read-into-the-one-copy`,
+	 * below). After an action, only the selected tool's file and a file this
+	 * app wrote are read again: a four-tool machine would otherwise cost four
+	 * downloads at every check, on a board whose HTTP server tolerates very few
+	 * requests.
+	 *
+	 * `kept`, not a session signal: this is what the card says, and a RESET does
+	 * not change the card. It is read again after one (the check effect below),
+	 * and the last reading stands until that answer arrives.
+	 *
+	 * @invariant the-tpost-reading-is-the-latest-read
+	 * @rung 7  sole-constructor — the copy lives in `macroReads`
+	 *          (util/latestRead.ts), which is handed the signal and returns no
+	 *          setter. A reading is stored only by the function `begin` hands
+	 *          a read that is going out, and that function is dead once a later
+	 *          read of the tool begins or the copy is forgotten. So a slow read
+	 *          cannot land over a later one, and a read from a connection that
+	 *          has gone cannot land at all: the disconnect's `forgetAll`
+	 *          empties the copy and retires the reads in one call.
+	 *          test/shaping-configured-read.test.ts answers two reads in the
+	 *          wrong order, and answers one after a disconnect
+	 * @why every action that can change the file is followed by a read (#286),
+	 *      so two reads are often out at once. The older one landing last
+	 *      would put back a file the card no longer holds. And a disconnect
+	 *      emptied the copy while the old connection's read was still out,
+	 *      which then showed the old machine's line on the new connection
+	 * @limit this is about the one copy. Nothing stops a new flow downloading
+	 *        `toolMacroPath` for itself and holding a second one; a type for
+	 *        the macro's text that only `checkMacro` can make would
 	 */
-	const [macros, setMacrosNow] = session.signal<Readonly<Record<number, MacroRead>>>({});
-	const macroFor = (n: number): MacroRead => macros()[n] ?? { kind: "closed" };
-	const setMacros = (lease: Lease, n: number, read: MacroRead): void => {
-		setMacrosNow(lease, { ...macros(), [n]: read });
+	const macroReads = latestRead<MacroRead>(session.kept<Readonly<Record<number, MacroRead>>>({}));
+	const macroFor = (n: number): MacroRead => macroReads.get(n) ?? { kind: "unread" };
+	/**
+	 * Read a tool's macro from the card and hold what it says.
+	 *
+	 * The reading on screen stays until the answer is in: only a tool nobody
+	 * has read shows `reading`, so a check after an action that did not write
+	 * the file does not blank a line that is most often still true.
+	 */
+	const checkMacro = async (n: number): Promise<void> => {
+		const land = macroReads.begin(n);
+		if (macroFor(n).kind === "unread") land({ kind: "reading" });
+		try {
+			// The line and its comment, from one text (shaping/toolMacro.ts
+			// `macroReadOf`).
+			land(macroReadOf(await base.connector.download(toolMacroPath(n))));
+		} catch (err) {
+			// A tool with no post-select macro is ordinary, and is not the same
+			// news as a transfer that failed — the operator can create the one
+			// and can only retry the other.
+			land(err instanceof FileNotFoundError ? { kind: "absent" } : { kind: "unreadable" });
+		}
+	};
+	/**
+	 * This app's write of a tool's macro has just ended, whichever way.
+	 *
+	 * What the screen held was read before the write, and so was every read
+	 * still out: both go. Nothing is put in their place — the line this app
+	 * sent is what it MEANT the file to hold, not what the file holds. The
+	 * count is an input of the check effect (below), which reads the file
+	 * again: at once if nothing is under way, else when that ends.
+	 *
+	 * @invariant configured-after-a-write-is-a-read-made-after-it
+	 * @rung 6  choke-point — `applyShaper` is the one flow that uploads
+	 *          `toolMacroPath`, and it calls this in the `finally` of that
+	 *          upload. `forget` (util/latestRead.ts) empties the tool's copy
+	 *          and retires the reads out for it in one call, so the next value
+	 *          the copy can hold comes from a read begun after this.
+	 *          test/shaping-configured-read.test.ts resets the screen while
+	 *          the upload is on the wire, on a card that does not keep the
+	 *          write
+	 * @why a RESET during the upload read the old file and ended the apply's
+	 *      hold on the screen, so no check followed the write. The apply then
+	 *      stored the line it had sent as the file's reading (#286)
+	 * @debt a NEW flow that uploads the macro must call this itself. Promote
+	 *       with `the-tpost-file-is-checked-after-every-action`'s promotion:
+	 *       hand the connector's write methods out only inside
+	 *       `Epoch.commit`'s `effect`, and make this part of that step
+	 */
+	const [macroWrites, setMacroWrites] = session.kept(0);
+	/** The tools whose file this app wrote and has not read since. The check
+	 *  effect reads each of them, whichever tool is selected: the table shows
+	 *  every tool's row, and SAVE may be for any of them. */
+	const writtenUnread = new Set<number>();
+	const macroWritten = (n: number): void => {
+		macroReads.forget(n);
+		writtenUnread.add(n);
+		setMacroWrites(writes => writes + 1);
 	};
 
 /**
@@ -1010,18 +1076,19 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *      being superseded left an M593 on the machine, or a rewritten
 	 *      tpost<N>.g on the card, with no record of it anywhere and nothing
 	 *      on the reset screen to say so
-	 *          Two things keep the record standing after that. What `record`
-	 *          stores for an apply is a board fact, which RESET's discard of
-	 *          unsaved work cannot reach (shaping/store.ts
-	 *          `a-board-fact-outlives-a-discard`). And when the change was
-	 *          made but writing it to the card failed, `commit` says so
-	 *          (`changed`) and the apply reports it to the CURRENT session
-	 *          rather than through its own, possibly dead, lease
+	 * @note `applyShaper` has an effect and NO record step. What it changes
+	 *       is the board's shaper or the tool's tpost file, and each of those
+	 *       is its own record: the screen reads RUNNING from the board and
+	 *       SAVED from the file. The results file is not written by an apply
+	 *       (Gabe, 2026-12-10, #286: "remove it, the machine is the source.";
+	 *       shaping/results.ts `the-results-file-holds-no-applied-record`).
+	 *       It still runs through `commit`, for `prepare`'s rule: a RESET
+	 *       before the change ends the apply with nothing done
 	 * @note a RUN is the fourth thing that changes the board's shaper, and it
 	 *       is not one of these flows: it is `Procedure.run`, which has no
 	 *       lease at all. What it changes is NOT written down anywhere: the
-	 *       board reports its own shaper, and the screen's warning reads that
-	 *       and nothing else (#258, shaping/shapingOff.ts)
+	 *       board reports its own shaper, and the screen's RUNNING line reads that
+	 *       and nothing else (#258, #286, shaping/shapingOff.ts)
 	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
 	 *       `task` — a new bypass route, which is what rung 6 fails to.
 	 *       Promote to 7 by handing the connector's write methods to this
@@ -1057,37 +1124,47 @@ export function shapingService(base: ServiceBaseCtx) {
 			// The machine, or the card, changes here.
 			effect: async (text): Promise<void> => {
 				if (text === null) await base.connector.sendCode(line);
-				else await base.connector.upload(path, replaceShapingLine(text, line));
+				else {
+					// The line, and beside it the comment the tools table reads
+					// this tool's measured X and Y from: the tool's measurement
+					// as this page holds it now, with its own date. A tool the
+					// card says has no measurement gets no comment, and a stale
+					// one is removed. A tool whose results file this page has
+					// not read, could not read or cannot parse keeps the
+					// comment its file has (shaping/toolMacro.ts
+					// `ShapingNoteWrite`, shaping/store.ts `MeasurementHeld`).
+					const held = store.measurementOf(n);
+					let note: ShapingNoteWrite;
+					switch (held.kind) {
+						case "measured":
+							note = shapingNoteWrite(held.measurement.fingerprint, held.measurement.provenance.kind === "measured" ? held.measurement.provenance.at : null);
+							break;
+						case "none":
+							note = { kind: "remove" };
+							break;
+						case "unknown":
+							note = { kind: "keep" };
+							break;
+					}
+					// Accepted or not, the file may no longer be what was read.
+					try {
+						await base.connector.upload(path, writeShaping(text, line, note));
+					} finally {
+						macroWritten(n);
+					}
+				}
 			},
-			// And is written down, whatever the screen was reset to meanwhile.
-			record: async (_done, text): Promise<void> => {
-				// The card's own reading of the file is now stale by definition.
-				// A row the operator has open is corrected, in whatever session is
-				// on screen now: the file changed, so its old line is wrong there.
-				if (text !== null && macroFor(n).kind !== "closed") setMacros(now(), n, { kind: "line", line });
-				store.setApplied(n, spec);
-				await store.save(n);
-			},
+			// No `record`: nothing is written down, because the machine is the
+			// record (Gabe, 2026-12-10, #286: "remove it, the machine is the
+			// source."). RUNNING reads the board and SAVED reads the tpost
+			// file, which a SAVE has just asked for again (`macroWritten`). The
+			// results file is not written here at all (shaping/results.ts
+			// `the-results-file-holds-no-applied-record`), so there is no
+			// "changed but not recorded" outcome to report.
 			screen: (lease, outcome) => {
-				if (outcome.ok) {
-					setApplyState(lease, { kind: "done", how, line });
-					return;
-				}
-				if (!outcome.changed) {
-					setApplyState(lease, { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
-					return;
-				}
-				// The machine HAS the shaper and the results file does not say
-				// so. That is news about the machine, not about the session the
-				// apply began in, so it is told to whichever screen is there
-				// now — the one exception to "a superseded write lands
-				// nowhere", and only for this outcome. The store still holds
-				// it (shaping/store.ts `a-board-fact-outlives-a-discard`), so
-				// the next save writes it.
-				setApplyState(now(), {
-					kind: "failed",
-					why: `${line} is ${how === "send" ? "on the machine" : `in ${path}`}, but ${RESULTS_PATH(n)} could not be written: ${whyOf(outcome.error)}`,
-				});
+				setApplyState(lease, outcome.ok
+					? { kind: "done", how, line }
+					: { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
 			},
 		});
 	};
@@ -1131,29 +1208,6 @@ export function shapingService(base: ServiceBaseCtx) {
 	// `ctx.service("accel")` now (shaping/accelService.ts): the EAGER Settings
 	// card needs them, and reaching them through THIS service is what dragged
 	// the whole Lab onto every cold load (#126).
-
-	const toggleMacro = (n: number): void => {
-		// One lease for the gesture: a read that answers after a RESET does not
-		// reopen a row the reset closed.
-		const lease = now();
-		if (macroFor(n).kind !== "closed") {
-			setMacros(lease, n, { kind: "closed" });
-			return;
-		}
-		setMacros(lease, n, { kind: "reading" });
-		const path = toolMacroPath(n);
-		void (async () => {
-			try {
-				const line = findShapingLine(await base.connector.download(path));
-				setMacros(lease, n, line === null ? { kind: "no-line" } : { kind: "line", line });
-			} catch (err) {
-				// A tool with no post-select macro is ordinary, and is not the same
-				// news as a transfer that failed — the operator can create the one
-				// and can only retry the other.
-				setMacros(lease, n, err instanceof FileNotFoundError ? { kind: "absent" } : { kind: "unreadable" });
-			}
-		})();
-	};
 
 	/**
 	 * Rank the selected tool's fingerprint through the worker.
@@ -1516,6 +1570,127 @@ export function shapingService(base: ServiceBaseCtx) {
 	// special case for the one step that is always available.
 	offer("rank", () => void rank());
 
+	/**
+	 * CHECK THE FILE: read the selected tool's `tpost<N>.g` again at every
+	 * moment it may have changed, or the screen's copy of it may be old.
+	 *
+	 * Gabe, 2026-12-09 (#286): "the truth needs to be represented, so on screen
+	 * load we check, after a send, we check, any action that should change the
+	 * setting on the tool or the file, should check both the tool and the file".
+	 * The TOOL's half is `move.shaping`, which the object model streams, so it
+	 * needs no read. This is the file's half.
+	 *
+	 * The moments are this effect's inputs, and there is no list of call sites
+	 * beside it: a connection, the selected tool, Reload (`revision`), RESET
+	 * (`session.generation`), this app's write of the file ending
+	 * (`macroWrites`), and `acting` going false — which is a Measure,
+	 * Sweep or Verify ending or being stopped, an Apply by either act
+	 * finishing, and an ABORT's answer arriving. Nothing is read WHILE one of
+	 * those is under way: the board is busy, and the answer would be old at
+	 * once.
+	 *
+	 * One download per check, of one small file, and never on a timer.
+	 *
+	 * @invariant the-tpost-file-is-checked-after-every-action
+	 * @rung 6  choke-point — the flows that change the board's shaper or the
+	 *          macro all show themselves in `motion`, `applyState` or
+	 *          `abortState`, and this effect reads all three through `acting`.
+	 *          test/shaping-configured-read.test.ts drives load, tool select,
+	 *          both applies, a run's end, Reload and RESET
+	 * @why the screen showed a shaper from this app's own note of what it once
+	 *      did (#286). A file edited by hand, a write the card did not keep, or
+	 *      a run that changed the board left the screen stating something the
+	 *      machine did not hold, with nothing to correct it until a reload
+	 * @debt a NEW flow that changes the macro and is not one of those three
+	 *       signals is not followed by a check — a new bypass route. Promote
+	 *       by making the check part of `Epoch.commit`'s `screen` step
+	 */
+	const acting = createMemo((): boolean =>
+		motionBusy(motion()) || applyState().kind === "working" || abortState().kind === "sending");
+	createEffect(() => {
+		// Tracked, never compared: each is a reason to read again.
+		revision();
+		session.generation();
+		macroWrites();
+		if (!base.connected()) {
+			// A new connection may be a different machine. Its files are not
+			// these, and neither is the answer to a read still out.
+			macroReads.forgetAll();
+			writtenUnread.clear();
+			return;
+		}
+		const n = tool();
+		if (acting()) return;
+		// The selected tool, and any tool whose file this app has written
+		// since it was last read: SAVE may be for a tool that is not selected.
+		const due = [n, ...[...writtenUnread].filter(written => written !== n)];
+		writtenUnread.clear();
+		untrack(() => { for (const each of due) void checkMacro(each); });
+	});
+
+	/**
+	 * THE OTHER TOOLS' FILES: the status card's table has a row for every
+	 * tool, and each row is that tool's `tpost<N>.g` (Gabe, 2026-12-10, #286:
+	 * "back in the table should be values written to the tpost file").
+	 *
+	 * The effect above reads the SELECTED tool's file at every moment it may
+	 * have changed. This one reads every other tool's, at the three moments
+	 * the owner approved for them: screen load, a connection, and Reload
+	 * (`revision`). A tool that appears in the object model later is read
+	 * when it appears. One at a time, in tool order, and never on a timer:
+	 * the board's HTTP server tolerates very few requests.
+	 *
+	 * Both effects store through `checkMacro`, into the one copy
+	 * (`macroReads`). There is no second cache.
+	 *
+	 * @invariant every-tools-tpost-is-read-into-the-one-copy
+	 * @rung 6  choke-point — `checkMacro` is the one function that downloads
+	 *          `toolMacroPath` for the screen and the one writer of
+	 *          `macroReads`; this effect and the one above are its two
+	 *          callers. test/shaping-tpost-table-reads.test.ts drives load,
+	 *          Reload, a reconnect, tool select and a SAVE for a tool that is
+	 *          not selected, and counts the downloads
+	 * @why the copy held the selected tool's file alone, so a table with a
+	 *      row per tool had nothing to show for the others
+	 * @debt the selected tool's read and this walk are two readers, so two
+	 *       tpost downloads can be out at once. Promote by one queue for
+	 *       every read of the card that this service makes
+	 */
+	const otherTools = createMemo((): readonly number[] => {
+		const selected = tool();
+		return (base.om.om.tools ?? []).flatMap(t => (t === null || t.number === selected ? [] : [t.number]));
+	}, [], { equals: (a, b) => a.length === b.length && a.every((n, i) => n === b[i]) });
+	const walked = new Set<number>();
+	let walkedRevision = -1;
+	let walk = 0;
+	createEffect(() => {
+		const rev = revision();
+		if (!base.connected()) {
+			walked.clear();
+			walkedRevision = -1;
+			walk += 1;
+			return;
+		}
+		// A new revision reads every other tool again. A re-run caused by the
+		// tool list or the selection reads only a file not read on this
+		// connection: the newly selected tool is the effect above's.
+		if (rev !== walkedRevision) walked.clear();
+		walkedRevision = rev;
+		const selected = untrack(tool);
+		walked.add(selected);
+		const due = otherTools().filter(n => !walked.has(n));
+		if (due.length === 0) return;
+		for (const n of due) walked.add(n);
+		const mine = ++walk;
+		void (async () => {
+			for (const n of due) {
+				// A disconnect, or a later walk, ends this one.
+				if (mine !== walk || !untrack(base.connected)) return;
+				await checkMacro(n);
+			}
+		})();
+	});
+
 	/** Re-read every tool's file from the card. The results live in files the
 	 *  operator can also edit or copy in, exactly like the height map.
 	 *
@@ -1543,7 +1718,7 @@ export function shapingService(base: ServiceBaseCtx) {
 		runState, fitCaptures, saveMeasurement, clearRun, machineNow,
 		fits, families, fullStepFor, sweepState, sweepHeld, buildSweep, saveSweep,
 		selection, select, isSelected, specPick,
-		gate, macroFor, toggleMacro, rank, ranking, problem, offer, runStep,
+		gate, macroFor, rank, ranking, problem, offer, runStep,
 		applyShaper, applyState, saveVerified,
 		offers: (step: ShapingStep): boolean => offered().includes(step),
 		// Whether a step's OWNING card is on the screen at all, which is a

@@ -813,7 +813,55 @@ export const CARD_DEFS = {
 		// anywhere else. There is no such absorption now — content is anchored to
 		// the top at every card height, so a toggle moves what is below it and
 		// nothing above it, whatever size the card is.
-		size: { colSpan: 156, rowSpan: 116 },
+		//
+		// #286 (Gabe, 2026-12-10): the tools table and `.shp-tools-region` are
+		// GONE from the card, and a second reading row (SAVED) is added. By the
+		// sheet's declared lengths that is 28u out and 7u in (a 5u row and its
+		// 2u margin): about 21 rows of the 116 are now free. That figure is
+		// computed, NOT measured. The size below is deliberately left at 116
+		// so no other card moves; the floor is owed a Card Lab re-measure
+		// before the number is lowered. Everything above that names the table
+		// is history.
+		//
+		// #286, later the same day: asked whether the card should shrink, the
+		// owner said "no put the table back, but don't populate it we need to
+		// chat about it". `.shp-tools-region` is back at its declared 28u, with
+		// an EMPTY table in it (header row only), and the size stays 116. The
+		// SAVED row (7u) is still there, so by the sheet's declared lengths the
+		// content is now about 7 rows MORE than the 116 measured in #128. That
+		// figure was computed, NOT measured, and the measurement below replaces
+		// it: the real shortfall was 5 rows.
+		//
+		// #286, a third ruling that day: "back in the table should be values
+		// written to the tpost file". The table has one declared 5.5u row per
+		// tool, inside the same 28u region, and its tracks still sum to 115u,
+		// so neither figure above moves with it.
+		//
+		// 116 -> 121 for #286 (Gabe, 2026-12-10, asked whether the card should
+		// grow when the table does not fit: "yes grow the card"). Width
+		// unchanged.
+		//
+		// The sheet's declared lengths, in u: body padding 1.5 + 2; head 9 + 2;
+		// RUNNING 5 + 2; SAVED 5 + 2; tool picker 6 + 2; tools region 28; Steps
+		// caption 2 + 5 + 2; five step rows of 7.5 + 1.5; bottom gutter 1. That
+		// is 3.5 + 11 + 7 + 7 + 8 + 28 + 9 + 45 + 1 = 119.5u, so 120 rows.
+		// test/shaping-status-fits.test.ts takes that sum from the sheet and
+		// fails a size under it.
+		//
+		// MEASURED 2026-12-10, headless Edge at scale 1 (u = 4px), the Shaping
+		// screen on the mock with four tools, summed as contentRowSpan sums:
+		// 481.19px, which is 120.30u, so row stop 121. The card at 116 was 460px
+		// with 477px of content in it: the last step row was cut by 17px. Every
+		// block measured its declared height but one. The Steps caption row
+		// declares a 5u MINIMUM and rendered 5.80u (23.19px): its monospace tool
+		// name sets the line box. That 0.80u is the row between the declared 120
+		// and the measured 121.
+		//
+		// Not re-taken here: the Card Lab audit at the 720 / 400 / 200 px probes
+		// and the 0.75 / 1.5 scale sweep. The message row (`.shp-msg`, 8u) is
+		// outside the floor, as it has been since #98: it is in the tree only
+		// while there is an error, and the body scrolls while it is.
+		size: { colSpan: 156, rowSpan: 121 },
 	}),
 	/** The test motion: the box it may move in, the sensor, the moves it will
 	 *  make, and the armed control that makes them. */

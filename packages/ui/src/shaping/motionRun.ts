@@ -240,7 +240,7 @@ export function motionProgress(state: MotionState): { readonly fraction: number;
  * every capture but did not finish its restore counts: the machine is not as
  * it was found, whatever the captures did. A Measure that left shaping off
  * does NOT: that is the run doing what it is for (#258), and the status card's
- * own warning carries it for as long as it stays true.
+ * own Applied row reads "none" for as long as it stays true.
  */
 export function motionBad(state: MotionState): boolean {
 	if (state.kind !== "ended") return false;

@@ -1,8 +1,8 @@
 /**
  * Is a reserved slot on the Shaping status card rendered in EVERY state?
  *
- * Shared by the two slots that card has (#272's ABORT sentence, #258's
- * shaping-off warning), so "always in the tree" is one predicate rather than
+ * Written for the two slots that card had (#272's ABORT sentence, and #258's
+ * shaping-off warning until #286 removed it), so "always in the tree" is one predicate rather than
  * one per slot. `ShapingCards.tsx` is JSX and node:test cannot mount it, so
  * this reads the source text.
  */

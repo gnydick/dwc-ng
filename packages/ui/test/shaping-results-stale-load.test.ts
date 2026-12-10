@@ -40,15 +40,14 @@ const sweepFixture = (): SweepMatrix => ({
 	maxHz: 2,
 });
 
-/** What the card holds for T0: a measurement, its ranking and an applied
- *  shaper, all saved. No sweep. */
+/** What the card holds for T0: a measurement and its ranking, both saved.
+ *  No sweep. */
 const saved = (): ToolResults => {
 	const fingerprint = prototypeFingerprint();
 	return {
 		...emptyResults(0),
 		measurement: { fingerprint, captures: [], provenance: measuredUnder() },
 		candidates: [candidateFor(SPEC, fingerprint)],
-		applied: SPEC,
 	};
 };
 
@@ -98,17 +97,20 @@ test("positive control: a held download answers with the file as it was when ask
 	const c = slowCard();
 	c.hold();
 	const answer = c.connector.download(PATH);
-	c.files.set(PATH, serializeResults({ ...saved(), applied: null }));
+	c.files.set(PATH, serializeResults({ ...saved(), candidates: [] }));
 	c.release();
-	assert.deepEqual(parseResults(await answer)!.applied, SPEC, "this fixture can deliver a stale read");
+	assert.equal(parseResults(await answer)!.candidates.length, 1, "this fixture can deliver a stale read");
 });
 
-test("a reload overtaken by the write that switched shaping off: the old shaper is not believed, and the next save does not put it back", async () => {
+// The write in these tests was the store's fact-only write of the `applied`
+// record until the record came off the file (#286). A save of one field is the
+// same shape of write: one change, laid over the card's copy.
+test("a reload overtaken by the save that emptied the ranking: the old ranking is not believed, and the next save does not put it back", async () => {
 	await createRoot(async dispose => {
 		const c = slowCard();
 		const store = createShapingStore(c.connector);
 		await store.load(0);
-		assert.deepEqual(store.applied(0), { kind: "known", applied: SPEC });
+		assert.equal(store.resultsFor(0).candidates.length, 1);
 
 		c.hold();
 		const before = c.downloadsAsked();
@@ -116,21 +118,20 @@ test("a reload overtaken by the write that switched shaping off: the old shaper 
 		await turns();
 		assert.equal(c.downloadsAsked(), before + 1, "the reload's download is out, holding the old file");
 
-		// A Measure switches shaping off and says so on the card.
-		store.setApplied(0, null);
-		const fact = store.saveApplied(0);
+		store.setCandidates(0, []);
+		const emptied = store.save(0);
 		await turns();
 		c.release();
-		await Promise.all([reload, fact]);
+		await Promise.all([reload, emptied]);
 		await turns();
 
-		assert.equal(c.on().applied, null, "the card says shaping is off");
-		assert.deepEqual(store.applied(0), { kind: "known", applied: null }, "and so does this page, whatever the overtaken read carried");
+		assert.equal(c.on().candidates.length, 0, "the card says the ranking is empty");
+		assert.equal(store.resultsFor(0).candidates.length, 0, "and so does this page, whatever the overtaken read carried");
 
 		// Any later save: it must be built over what the card holds NOW.
 		store.setSweep(0, sweepFixture());
 		await store.save(0);
-		assert.equal(c.on().applied, null, "a save does not put back the shaper the Measure switched off");
+		assert.equal(c.on().candidates.length, 0, "a save does not put back the ranking the earlier one emptied");
 		assert.notEqual(c.on().sweep, null);
 		assert.notEqual(c.on().measurement, null, "and what was on the card is still there");
 		dispose();
@@ -155,11 +156,11 @@ test("a reload overtaken by a save: the next write does not drop what that save 
 		assert.notEqual(c.on().sweep, null, "the save wrote the sweep");
 		assert.notEqual(store.resultsFor(0).sweep, null, "and this page still shows it");
 
-		// The write nobody asks for: one field, laid over the card's copy.
-		store.setApplied(0, null);
-		await store.saveApplied(0);
+		// A second write of one other field, laid over the card's copy.
+		store.setCandidates(0, []);
+		await store.save(0);
 		assert.notEqual(c.on().sweep, null, "the sweep is still in the file");
-		assert.equal(c.on().applied, null);
+		assert.equal(c.on().candidates.length, 0);
 		dispose();
 	});
 });
@@ -173,12 +174,12 @@ test("a write waits for a read of the same card that was asked for first", async
 		c.hold();
 		const reload = store.load(0);
 		await turns();
-		store.setApplied(0, null);
-		const fact = store.saveApplied(0);
+		store.setCandidates(0, []);
+		const write = store.save(0);
 		await turns();
 		assert.deepEqual(c.uploads, [], "no upload while a read of the card is still out");
 		c.release();
-		await Promise.all([reload, fact]);
+		await Promise.all([reload, write]);
 		assert.deepEqual(c.uploads, [PATH], "and it goes out once the read is in");
 		dispose();
 	});

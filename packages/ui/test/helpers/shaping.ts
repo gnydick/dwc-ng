@@ -4,7 +4,7 @@
 import { fitDecay, isMode, type Mode, type Fingerprint } from "../../src/shaping/engine/fit.ts";
 import { hz, seconds } from "../../src/shaping/engine/units.ts";
 import { type Conditions, type Evidence, held, type Provenance } from "../../src/shaping/evidence/evidence.ts";
-import type { WorkflowProducts } from "../../src/shaping/steps.ts";
+import { liveApplied, type WorkflowProducts } from "../../src/shaping/steps.ts";
 import type { ServiceBaseCtx } from "../../src/compose/services.ts";
 import type { Connector } from "@dwc-ng/connector";
 
@@ -69,7 +69,10 @@ export const productsOf = (have: Have = {}): WorkflowProducts => {
 		sweep: one(have.sweep),
 		candidates: one(have.candidates),
 		verified: one(have.verified),
-		applied: one(have.applied),
+		// The applied product is the board's live reading and has one maker.
+		applied: liveApplied(have.applied === true
+			? { kind: "shaper", board: { type: "zvd", frequency: 40, damping: 0.1, amplitudes: [], delays: [] } }
+			: { kind: "none" }),
 	};
 };
 

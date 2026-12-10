@@ -26,7 +26,7 @@
  * @invariant results-persist-through-one-writer
  * @rung 6  choke-point — RESULTS_PATH is imported by this module alone, so the
  *          card file has exactly one reader (`loadFromCard`) and one writer
- *          (`writeFile`, which `save` and `saveApplied` both end in), and
+ *          (`writeFile`, which `save` ends in), and
  *          both go through parseResults/serializeResults. `writeFile` also
  *          creates the directory chain the path needs, so "wrote the file" and
  *          "the place it goes exists" are one act rather than a precondition
@@ -82,7 +82,6 @@ import { type ConnectorReads, type ConnectorWrites, FileNotFoundError } from "@d
 import { newPeaks, type Artefact } from "./engine/artefact.ts";
 import type { Fingerprint } from "./engine/fit.ts";
 import type { Candidate } from "./engine/rank.ts";
-import type { ShaperSpec } from "./engine/shapers.ts";
 import type { SweepMatrix } from "./engine/sweep.ts";
 import { emptyResults, type Measurement, parentDirs, RESULTS_PATH, type ToolResults } from "./results.ts";
 
@@ -165,27 +164,6 @@ export function verifyAnalysis(baseline: Fingerprint, candidate: Candidate, meas
 	return analysed as VerifiedCandidate;
 }
 
-/**
- * What is applied to a tool, as far as this page can know.
- *
- * This is the results file's RECORD, not the machine. The shaper the board is
- * running now is the board's own `move.shaping`, and the shaping-off warning
- * reads that alone (shaping/shapingOff.ts; Gabe, 2026-12-09: "the file
- * shouldn't be the source, the state of the machine should be the source").
- *
- * `unread` is NOT `known` with nothing in it, and the two are separate arms
- * so that no reader can take one for the other: until the card's file has been
- * read for a tool, "no applied shaper" is a statement about this page's
- * memory and says nothing about the record. A fact recorded here
- * (`setApplied`) is `known` whatever the card has or has not said: this page
- * watched it happen.
- */
-export type AppliedReading =
-	| { readonly kind: "unread" }
-	| { readonly kind: "known"; readonly applied: ShaperSpec | null };
-
-const UNREAD: AppliedReading = { kind: "unread" };
-
 export type ShapingStore = {
 	/**
 	 * A tool's results as this session knows them: its unsaved work if it has
@@ -199,14 +177,12 @@ export type ShapingStore = {
 	 */
 	resultsFor(tool: number): ToolResults;
 	/**
-	 * What is applied to a tool, or that the card has not been read for it
-	 * yet. The ONE reading of that fact: `resultsFor(tool).applied` is derived
-	 * from it, so two cards showing the record cannot come to different
-	 * conclusions.
+	 * What this page knows of a tool's measurement: it, that there is none, or
+	 * that the card has not said. For a reader that must not take "not read"
+	 * for "never measured" — `resultsFor` gives the same empty record for both.
 	 */
-	applied(tool: number): AppliedReading;
-	/** True while this tool holds anything the results file does not have yet:
-	 *  unsaved work, or a change to the machine not yet written down. */
+	measurementOf(tool: number): MeasurementHeld;
+	/** True while this tool holds work the results file does not have yet. */
 	unsaved(tool: number): boolean;
 	readonly loading: Accessor<boolean>;
 	/**
@@ -232,10 +208,6 @@ export type ShapingStore = {
 	 * For the screen's RESET (Gabe, 2026-12-09, #278: "unsaved results all
 	 * cleared. Saved files on the SD card are kept"). A save already in flight
 	 * is not undone by it: `save` took what it writes before its first await.
-	 *
-	 * NOT dropped: what `setApplied` recorded. That is not work this session
-	 * produced, it is a change the machine already took, and it stays until a
-	 * save has put it on the card.
 	 */
 	discardUnsaved(): void;
 	/**
@@ -259,27 +231,6 @@ export type ShapingStore = {
 	setSweep(tool: number, sweep: SweepMatrix | null): void;
 	setCandidates(tool: number, candidates: readonly Candidate[]): void;
 	addVerified(tool: number, verified: VerifiedCandidate): void;
-	/**
-	 * Record what is on the MACHINE for this tool. Unlike every setter above,
-	 * this survives `discardUnsaved`: it is retired only by a save that wrote
-	 * it (`a-board-fact-outlives-a-discard`, below).
-	 */
-	setApplied(tool: number, applied: ShaperSpec | null): void;
-	/**
-	 * Put what `setApplied` recorded onto the card, and nothing else: the
-	 * card's own file with its `applied` replaced. Unsaved work is not
-	 * written and stays unsaved.
-	 *
-	 * For a fact whose own save did not land: `load` calls this when it
-	 * finds one still recorded. No run calls it — a Measure or a Sweep that
-	 * switches shaping off writes nothing here, because the warning for that
-	 * reads the board (#258).
-	 * Rejects with `ResultsWriteRefused`, having written nothing, when the
-	 * file could not be read first, and rejects when the upload did. Either
-	 * way the fact stays recorded here, and the next `load` or `save` writes
-	 * it.
-	 */
-	saveApplied(tool: number): Promise<void>;
 };
 
 /** The connector surface this store needs: reads, plus the two writes that put
@@ -311,6 +262,56 @@ type Readable = Extract<CardRead, { kind: "file" | "absent" }>;
 const readable = (read: CardRead | undefined): read is Readable =>
 	read !== undefined && (read.kind === "file" || read.kind === "absent");
 
+/**
+ * What this page knows of one tool's measurement.
+ *
+ * @invariant no-measurement-is-said-only-by-a-read-that-answered
+ * @rung 7  sole-constructor type — the type carries a brand whose key this
+ *          module declares and never exports, and `heldFrom` below is the one
+ *          function that mints it. `heldFrom` says `none` only for a
+ *          `Readable`: the card's read came back as a file with no
+ *          measurement, or as no file. A tool never read, a read that failed
+ *          and a file this build cannot parse are not assignable to that
+ *          parameter and come out `unknown`. It is DERIVED from the card
+ *          mirror and the session's work on every call, so there is no second
+ *          record of the read to disagree with the first
+ * @limit the brand is defeated by `as MeasurementHeld`, as every TypeScript
+ *        brand is. test/shaping-tpost-table-reads.test.ts backstops it with
+ *        one SAVE per way a read can end
+ * @why `resultsFor` gives the empty record for all four of "no file", "not
+ *      read", "read failed" and "not a file this build understands". SAVE
+ *      read `measurement === null` off it as "this tool has none" and took
+ *      the tool's comment out of `tpost<N>.g` (#286 review)
+ * @note this covers a reader that asks `measurementOf`. `resultsFor(n)
+ *       .measurement === null` is still there for any reader to test, and it
+ *       still cannot tell the four apart: a reader that acts on "no
+ *       measurement" asks here
+ */
+export type MeasurementHeld = (
+	/** There is one: made in this session, or read off the card. */
+	| { readonly kind: "measured"; readonly measurement: Measurement }
+	/** The card answered, and the tool has none. */
+	| { readonly kind: "none" }
+	/** The card has not said: not read, a read that failed, or a file this
+	 *  build cannot parse. Not evidence that the tool has no measurement. */
+	| { readonly kind: "unknown" }
+) & { readonly [__heldByTheStore]: true };
+
+// Declared, never exported, no runtime value: see `__verified` above.
+declare const __heldByTheStore: unique symbol;
+
+/**
+ * The sole producer of a `MeasurementHeld`.
+ *
+ * `answered` is the card's read when it said what is on the card, and null
+ * when it did not. "There is none" is built only from the first.
+ */
+function heldFrom(measurement: Measurement | null, answered: Readable | null): MeasurementHeld {
+	// The session's own measurement is known whatever the card said.
+	if (measurement !== null) return { kind: "measured", measurement } as MeasurementHeld;
+	return (answered === null ? { kind: "unknown" } : { kind: "none" }) as MeasurementHeld;
+}
+
 /** What the session has built and not written: the fields it set, and no
  *  others. NOT a whole record — see `a-write-follows-a-read`. */
 type SessionWork = Partial<Pick<ToolResults, "measurement" | "sweep" | "candidates" | "verified">>;
@@ -326,14 +327,14 @@ type Written = ToolResults & { readonly [__overARead]: true };
 
 /**
  * The sole producer of what may be uploaded: the card's own contents, with the
- * session's fields and the machine's fact laid over them.
+ * session's fields laid over them.
  *
  * It takes a `Readable`, so there is no call that builds a file's contents
  * over a read that failed — the argument does not have the type.
  */
-function over(tool: number, read: Readable, work: SessionWork | undefined, fact: { readonly applied: ShaperSpec | null } | undefined): Written {
+function over(tool: number, read: Readable, work: SessionWork | undefined): Written {
 	const onCard = read.kind === "file" ? read.results : emptyResults(tool);
-	const next: ToolResults = { ...onCard, ...work, applied: fact === undefined ? onCard.applied : fact.applied };
+	const next: ToolResults = { ...onCard, ...work };
 	return next as Written;
 }
 
@@ -443,32 +444,10 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 		const read = cards[tool];
 		return read !== undefined && read.kind === "file" ? read.results : emptyResults(tool);
 	};
-	/**
-	 * A THIRD container: what is on the machine and not yet on the card.
-	 *
-	 * @invariant a-board-fact-outlives-a-discard
-	 * @rung 6  choke-point — `setApplied` is the one writer of a board fact and
-	 *          it writes HERE, not to `staged`. `discardUnsaved` names `staged`
-	 *          alone, so the screen's RESET has no statement that reaches this.
-	 *          The one thing that retires an entry is `save`, after its upload
-	 *          was accepted, and only when the entry is still the one it
-	 *          wrote. `resultsFor` lays the fact over whatever else the tool
-	 *          holds, so every reader sees it and the next save writes it.
-	 *          test/shaping-reset-review.test.ts holds the results upload open
-	 *          across a RESET, fails it, and reads the store
-	 * @why `applied` was staged like a ranking. RESET drops unsaved work
-	 *      (#278), so a RESET between "the board took M593" and "the results
-	 *      file was written" dropped it; when that upload then failed, a
-	 *      shaper that was on the machine was recorded nowhere. Found in
-	 *      review of #278
-	 * @debt one field today. A second board fact would need its own member
-	 *       here and its own line in `resultsFor`, and nothing makes whoever
-	 *       adds it choose this container over `staged` — a new bypass route,
-	 *       which is what rung 6 fails to. Promote to 7 by splitting
-	 *       `ToolResults` into a session part and a machine part, so a board
-	 *       fact has no setter that addresses `staged` at all
-	 */
-	const [owed, setOwed] = createStore<Record<number, { readonly applied: ShaperSpec | null } | undefined>>({});
+	// There is no third container. One held "what is on the machine and not
+	// yet on the card" (the `applied` record) until the record came off the
+	// file: the machine is the source of that fact, and this store holds no
+	// copy of it (shaping/results.ts `the-results-file-holds-no-applied-record`).
 	const [loading, setLoading] = createSignal(false);
 	const error = (): string => {
 		for (const key of Object.keys(cards)) {
@@ -478,41 +457,15 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 		return "";
 	};
 
-	const applied = (tool: number): AppliedReading => {
-		const fact = owed[tool];
-		if (fact !== undefined) return { kind: "known", applied: fact.applied };
-		const read = cards[tool];
-		// A read that failed, or a file this build cannot parse, is no more
-		// knowledge of what is applied than no read at all.
-		if (!readable(read)) return UNREAD;
-		return { kind: "known", applied: read.kind === "file" ? read.results.applied : null };
-	};
-
-	/**
-	 * @invariant applied-is-read-from-one-place
-	 * @rung 6  choke-point — `applied` above is the one reading of a tool's
-	 *          record: the board-fact container, else the card
-	 *          mirror, else UNREAD. `resultsFor` takes its `applied` field from
-	 *          that reading, and `staged` has no such field to answer with
-	 *          (`SessionWork`). So unsaved work cannot answer for the
-	 *          record.
-	 *          test/shaping-applied-fact-write.test.ts walks card, unsaved
-	 *          work and board fact and compares the two readings at each step
-	 * @why a results entry is written whole (`patch`), so unsaved work carries
-	 *      a copy of `applied`. Once a board fact could be written to the card
-	 *      on its own (`saveApplied`) and retired, that copy was the next thing
-	 *      `resultsFor` returned — a record the fact had just replaced, back
-	 *      on the screen
-	 * @debt the session part is now a type with no `applied` field, which is
-	 *       the split `a-board-fact-outlives-a-discard` owed. What is left is
-	 *       that `applied` and `resultsFor` are two functions that must agree;
-	 *       promote to 7 by returning the reading itself in place of the field
-	 */
 	const resultsFor = (tool: number): ToolResults => {
 		const work = staged[tool];
-		if (work === undefined && owed[tool] === undefined) return shown(tool);
-		const now = applied(tool);
-		return { ...shown(tool), ...work, applied: now.kind === "known" ? now.applied : null };
+		return work === undefined ? shown(tool) : { ...shown(tool), ...work };
+	};
+
+	// See `no-measurement-is-said-only-by-a-read-that-answered`.
+	const measurementOf = (tool: number): MeasurementHeld => {
+		const read = cards[tool];
+		return heldFrom(resultsFor(tool).measurement, readable(read) ? read : null);
 	};
 
 	// The session's part is written field by field, and only the fields the
@@ -568,10 +521,10 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	 *          mirror every earlier write has already updated, and that no
 	 *          read asked for before it can still change
 	 *          (`the-card-mirror-changes-only-in-a-turn`)
-	 * @why the file is one document and there are two writers of it: a save,
-	 *      which writes the session's work, and a board fact, which writes one
-	 *      field. Run side by side, the second to land would put back the file
-	 *      the first had just replaced
+	 * @why the file is one document and a save writes all of it. Two saves
+	 *      run side by side, each built over the card as it was when asked
+	 *      for, and the second to land would put back the file the first had
+	 *      just replaced
 	 * @debt nothing stops a third writer calling `conn.upload` beside these.
 	 *       Promote with `results-persist-through-one-writer`'s own debt: a
 	 *       branded path only `writeFile` can address
@@ -631,9 +584,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	 * @note a file this build cannot PARSE is refused too. It may be a newer
 	 *       build's. Until this change a save wrote over it
 	 */
-	const write = (tool: number, part: () => { work: SessionWork | undefined; fact: { readonly applied: ShaperSpec | null } | undefined } | null, done: (written: Written) => void): Promise<void> => inTurn(async turn => {
-		const asked = part();
-		if (asked === null) return;
+	const write = (tool: number, work: SessionWork | undefined, done: (written: Written) => void): Promise<void> => inTurn(async turn => {
 		// Not read, or the last read failed: read it now, once. A save is
 		// then its own retry, and a tool nobody loaded is read before it is
 		// written.
@@ -644,32 +595,20 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 				? `it could not be read first (${read.why})`
 				: "the file there is not one this build understands, and it is not written over");
 		}
-		const written = over(tool, read, asked.work, asked.fact);
+		const written = over(tool, read, work);
 		await writeFile(tool, written);
 		batch(() => {
 			// Only now, past the upload: this is the one moment the card and
 			// memory are known to hold the same thing.
 			setCards(turn, tool, { kind: "file", results: written });
-			if (asked.fact !== undefined && unwrap(owed)[tool] === asked.fact) setOwed(tool, undefined);
 			done(written);
 		});
 	});
 
-	const saveApplied = (tool: number): Promise<void> => write(
-		tool,
-		// Read when the turn comes, not when it was asked for: an earlier
-		// save in the queue may already have written it.
-		() => {
-			const fact = unwrap(owed)[tool];
-			return fact === undefined ? null : { work: undefined, fact };
-		},
-		() => undefined,
-	);
-
 	return {
 		resultsFor,
-		applied,
-		unsaved: (tool: number): boolean => staged[tool] !== undefined || owed[tool] !== undefined,
+		measurementOf,
+		unsaved: (tool: number): boolean => staged[tool] !== undefined,
 		loading,
 		error,
 
@@ -682,10 +621,6 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			} finally {
 				setLoading(false);
 			}
-			// A board fact recorded before the card was read, or whose write
-			// failed, goes onto the file now that this page has seen it. A
-			// failure leaves it owed, exactly as before this attempt.
-			if (unwrap(owed)[tool] !== undefined) void saveApplied(tool).catch(() => undefined);
 		},
 
 		save: (tool: number): Promise<void> => {
@@ -694,19 +629,13 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			// A copy, because the store keeps writing the object it holds.
 			const held = unwrap(staged)[tool];
 			const work: SessionWork | undefined = held === undefined ? undefined : { ...held };
-			// The board fact this save carries, if any — so that only THIS one
-			// is retired, and one recorded while the upload was in flight
-			// stays owed.
-			const fact = unwrap(owed)[tool];
-			return write(tool, () => ({ work, fact }), () => {
+			return write(tool, work, () => {
 				// The one place staged work may be retired. A refused or failed
 				// write rejects before this and the work is still there to try
 				// again with.
 				setStaged(tool, undefined);
 			});
 		},
-
-		saveApplied,
 
 		discardUnsaved: (): void => {
 			// The staged container alone: the card mirror is not named here.
@@ -721,8 +650,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 			// against a fingerprint and a VerifiedCandidate is a comparison
 			// AGAINST one; carrying either across a new measurement would
 			// silently re-interpret it against a baseline it was never measured
-			// with. `applied` stays: it records what is on the machine, which a
-			// new measurement does not change.
+			// with.
 			patch(tool, () => ({ measurement, candidates: [], verified: [] }));
 		},
 		setSweep: (tool, sweep): void => {
@@ -733,15 +661,6 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 		},
 		addVerified: (tool, verified): void => {
 			patch(tool, (c) => ({ verified: [...c.verified, verified] }));
-		},
-		setApplied: (tool, applied): void => {
-			// A NEW object each time, never a merge into the last one: a
-			// write retires the fact it carried by identity, and one recorded
-			// while that write was in flight has to be a different object.
-			batch(() => {
-				setOwed(tool, undefined);
-				setOwed(tool, { applied });
-			});
 		},
 	};
 }

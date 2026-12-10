@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { appStyles } from "./helpers/styles.ts";
+import { appCss, cssRules, decl, uMultiple } from "./helpers/declaredLengths.ts";
 
 /**
  * Cards are sized from their content: panelCanvas.contentColSpan() measures the
@@ -28,11 +28,6 @@ import { appStyles } from "./helpers/styles.ts";
  * silently. The value is that the next person to reach for `min-width: 0` in
  * one of these places has to say why.
  */
-
-const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
-const appCss = stripComments(
-	appStyles(),
-);
 
 /** The declaration block of the LAST rule whose selector list contains `sel`. */
 function ruleBody(sel: string): string {
@@ -427,94 +422,13 @@ for (const sel of [".shp-caveat", ".shp-sweep-note", ".shp-batch-note", ".shp-li
  *
  * Source assertions, like the rest of this file — there is no DOM here. The
  * measured stops are re-taken in the Card Lab and pinned in compose/defs.ts.
- */
-const indexCss = stripComments(
-	readFileSync(fileURLToPath(new URL("../src/index.css", import.meta.url)), "utf8"),
-);
-
-/**
- * `calc(N * var(--u))`, bare `0`, and any `var(--token)` whose own definition in
- * index.css or app.css is a u-multiple. Anything else is null.
  *
- * The token arm is not decoration. #138 turns `.field input`'s `min-width` into
- * `var(--field-input-w)`; a matcher that only understood the literal calc form
- * would silently find nothing to compare against the moment that landed. This
- * function is written identically here and in #144's section of this file so
- * the two branches merge to ONE copy rather than to two near-duplicates.
+ * The readers this section uses (`uMultiple`, `decl`, `cssRules`) live in
+ * test/helpers/declaredLengths.ts since #286, where a second test needed them.
+ * `decl` reads the LAST declaration because effectiveBody() below hands it a
+ * cascade: reading the first is how `.accel-reply`'s override of
+ * `.accel-status`'s flex stayed invisible to this file.
  */
-function uMultiple(value: string | null): number | null {
-	if (value === null) return null;
-	const trimmed = value.trim();
-	if (/^0$/.test(trimmed)) return 0;
-	const token = /^var\((--[a-z0-9-]+)\)$/.exec(trimmed);
-	if (token !== null) {
-		const def = new RegExp(`${token[1]}:\\s*calc\\(\\s*([\\d.]+)\\s*\\*\\s*var\\(--u\\)\\s*\\)`)
-			.exec(indexCss + appCss);
-		return def === null ? null : Number(def[1]);
-	}
-	const calc = /^calc\(\s*([\d.]+)\s*\*\s*var\(--u\)\s*\)$/.exec(trimmed);
-	return calc ? Number(calc[1]) : null;
-}
-
-/**
- * The LAST declaration of `prop` in a body, or null if it is not declared.
- *
- * Last, not first, because these bodies are CASCADES: effectiveBody() below
- * concatenates every rule that applies to one rendered element, in source
- * order, and at equal specificity the later declaration is the one the browser
- * uses. Reading the first is how `.accel-reply`'s override of `.accel-status`'s
- * flex stayed invisible to this file.
- */
-function decl(body: string, prop: string): string | null {
-	const all = [...body.matchAll(new RegExp(`(?:^|[;{\\s])${prop}:([^;}]*)`, "g"))];
-	return all.length === 0 ? null : all[all.length - 1]![1]!.trim();
-}
-
-interface CssRule {
-	readonly selectors: readonly string[];
-	readonly body: string;
-	/** The at-rule this sits inside, if any — reported so a fault found only
-	 *  inside a breakpoint block names the breakpoint. */
-	readonly at: string | null;
-}
-
-/** Every declaration block in app.css, in source order, with its at-rule. */
-function cssRules(css: string): CssRule[] {
-	const rules: CssRule[] = [];
-	const stack: string[] = [];
-	let i = 0;
-	let start = 0;
-	while (i < css.length) {
-		const ch = css[i];
-		if (ch === "{") {
-			const prelude = css.slice(start, i).trim();
-			if (prelude.startsWith("@")) {
-				stack.push(prelude);
-				i += 1;
-				start = i;
-				continue;
-			}
-			const end = css.indexOf("}", i);
-			if (end === -1) break;
-			rules.push({
-				selectors: prelude.split(",").map(s => s.trim()).filter(s => s !== ""),
-				body: css.slice(i + 1, end),
-				at: stack.length === 0 ? null : stack[stack.length - 1]!,
-			});
-			i = end + 1;
-			start = i;
-			continue;
-		}
-		if (ch === "}") {
-			stack.pop();
-			i += 1;
-			start = i;
-			continue;
-		}
-		i += 1;
-	}
-	return rules;
-}
 
 /** Every class name app.css writes a rule for. Used to tell a class token from
  *  an ordinary identifier when reading a `class=` expression out of TSX. */

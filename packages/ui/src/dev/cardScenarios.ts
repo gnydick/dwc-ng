@@ -381,7 +381,6 @@ function emptyResultsFile(tool: number): string {
 		sweep: null,
 		candidates: [],
 		verified: [],
-		applied: null,
 	});
 }
 
@@ -410,8 +409,8 @@ function ring1ResultsFile(tool: number): string {
 		verified: RING1_VERIFIED,
 		// Measured and verified, NOT yet written to tpost0.g — the state in
 		// which the Apply card has a recommendation to offer rather than a fact
-		// to report, and `move.shaping` above is still "none".
-		applied: null,
+		// to report, and `move.shaping` above is still "none". The file says
+		// nothing about what is applied: the machine is the source (#286).
 	});
 }
 
@@ -571,6 +570,9 @@ function toolMacroFile(tool: number, shaped: boolean): string {
 		? [
 			'; M593 P"zvdd" F17.5 S0.2   ; predicted best, measured a new 38 Hz ring',
 			'; M593 P"zvd" F52 S0.1',
+			// The comment SAVE writes beside the line: the status card's table
+			// reads this tool's measured X and Y from it (#286).
+			"; dwc-ng shaping: X 18.1Hz z0.049, Y 51.6Hz z0.075, measured 2026-08-22",
 			'M593 P"ei2" F52 S0.1',
 		]
 		: [];

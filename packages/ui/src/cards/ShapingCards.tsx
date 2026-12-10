@@ -52,9 +52,9 @@ import { For, type JSX, Match, Show, Switch, children, createEffect, createMemo,
 import { cmd } from "../control/commands.ts";
 import { copyText } from "../shell/copyText.ts";
 import { createArmed } from "../control/armed.ts";
-import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, shapingOffText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
+import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
+import { runningText, savedText, savedTone, toolRowMeasuredText, toolRowText, toolRowTone } from "../shaping/copy.ts";
 import type { CardCtx } from "../compose/ctx.ts";
-import type { MacroRead } from "../compose/shapingService.ts";
 /**
  * The Lab's service, re-exported so it travels in THIS chunk.
  *
@@ -78,14 +78,14 @@ import labSheet from "./ShapingCards.css?inline";
 import { installStyleSheet } from "../util/styleSheet.ts";
 installStyleSheet("shaping-lab", labSheet);
 import { nextStep, SHAPING_STEPS, type StepInputs, type StepSpec } from "../shaping/steps.ts";
-import { productsFor } from "../shaping/evidence/products.ts";
+import { productsFor, workflowProducts } from "../shaping/evidence/products.ts";
 import { reportText } from "../shaping/accelReport.ts";
 import type { ApplyHow, ApplyIntent } from "../shaping/applyRun.ts";
 import { applyStateText, armedApplyText } from "../shaping/copy.ts";
 import type { Evidence } from "../shaping/evidence/evidence.ts";
 import type { Caveat } from "../shaping/evidence/caveat.ts";
 import { caveatText } from "../shaping/copy.ts";
-import { toolMacroPath } from "../shaping/toolMacro.ts";
+import { configuredOf, toolMacroPath, type ToolRow, toolRowOf } from "../shaping/toolMacro.ts";
 import type { Envelope, ShapingConfig, ShapingDefaults } from "../config/types.ts";
 import type { Shaping } from "../om/types.ts";
 import type { Artefact } from "../shaping/engine/artefact.ts";
@@ -97,7 +97,7 @@ import { longestCapture, plannedSegments, type CaptureWindow, type Plan, type Pl
 import { captureNameRange, defaultPrefix, envelopeText, plannedCaptureCount, RUN_KINDS, runOrigin, runPlans, safePrefix, type RunKind, type RunRequest } from "../shaping/runPlan.ts";
 import { commitMotionField, MOTION_FIELDS } from "../shaping/motionFields.ts";
 import { motionBad, motionBusy, motionProgress } from "../shaping/motionRun.ts";
-import { shaperRunning, shapingIsOff } from "../shaping/shapingOff.ts";
+import { type Applied, appliedTo } from "../shaping/shapingOff.ts";
 import { fitCapturesOf, runMotion } from "../shaping/runner.ts";
 import { planarPosition, travelAcceleration } from "../shaping/preconditions.ts";
 import { MAP_STAGE_STYLE, mapPoint, mapSummary, mapView, type MapView } from "../charts/mapData.ts";
@@ -149,16 +149,6 @@ function fitReasonText(fit: Mode | NoFit): string {
 	}
 }
 
-/** How far a tool has got. Derived from the results, so it cannot disagree
- *  with what the other cards show for the same tool. */
-function progressOf(r: ToolResults): string {
-	if (r.applied !== null) return "applied";
-	if (r.verified.length > 0) return "verified";
-	if (r.candidates.length > 0) return "ranked";
-	if (r.measurement !== null) return "measured";
-	return "not measured";
-}
-
 /** The M593 line a spec becomes — the same builder the machine would be sent. */
 const shaperLine = (spec: ShaperSpec): string => cmd.inputShaping(spec);
 
@@ -202,25 +192,6 @@ function CardCaveat(props: { evidence: Evidence<unknown> }) {
 	);
 }
 
-/** One axis of a fingerprint as a single cell: frequency over damping and
- *  peak. Two lines either way — an axis that did not fit reserves the second
- *  line rather than shortening its row below its neighbours'. */
-function ModeCell(props: { mode: Mode | null }) {
-	return (
-		<Show
-			when={props.mode}
-			fallback={<><span class="shp-mode-f shp-nil">{NONE}</span><span class="shp-sub">not measured</span></>}
-		>
-			{mode => (
-				<>
-					<span class="shp-mode-f">{hz1(mode().f)}</span>
-					<span class="shp-sub">{zeta3(mode().zeta)} · {g3(mode().peakG)}</span>
-				</>
-			)}
-		</Show>
-	);
-}
-
 /** The artefacts of a verified candidate, as the con they are. */
 function Artefacts(props: { artefacts: readonly Artefact[]; unjudged: readonly ("X" | "Y")[] }) {
 	return (
@@ -249,27 +220,6 @@ function Artefacts(props: { artefacts: readonly Artefact[]; unjudged: readonly (
 }
 
 /* ------------------------------------------------------------------ 1. status */
-
-/** What a tool's tpost macro said, as one always-present line. Every arm is a
- *  sentence: the row's height must not depend on which one it is in. */
-function MacroLine(props: { tool: number; read: MacroRead }) {
-	return (
-		<Switch fallback={<span class="shp-nil">reading {toolMacroPath(props.tool)}…</span>}>
-			<Match when={props.read.kind === "line" ? props.read : null}>
-				{found => <span class="shp-mono">{found().line}</span>}
-			</Match>
-			<Match when={props.read.kind === "no-line"}>
-				<span class="shp-nil">no M593 line in {toolMacroPath(props.tool)}</span>
-			</Match>
-			<Match when={props.read.kind === "absent"}>
-				<span class="shp-nil">no {toolMacroPath(props.tool)} on the card</span>
-			</Match>
-			<Match when={props.read.kind === "unreadable"}>
-				<span class="shp-warn-inline">could not read {toolMacroPath(props.tool)}</span>
-			</Match>
-		</Switch>
-	);
-}
 
 /**
  * One session of the screen around one card body.
@@ -317,19 +267,29 @@ export function ShapingSessionScope(props: { ctx: CardCtx; body: (props: { ctx: 
  * `svc.setTool`. It renders disabled rather than omitted when there is one
  * tool or none: an inoperable control at the SAME geometry beats a card whose
  * height depends on how many tools the machine happens to report (Gabe,
- * 2026-08-26). The table beneath it no longer doubles as a picker — filtering
- * it to the one selected tool (below) would have made a per-row "pick" button
- * a second, redundant route to the same signal, which is exactly the kind of
- * duplicate write site `cant-break-by-design` flags on sight.
+ * 2026-08-26).
  *
- * The per-tool TABLE shows one row: `svc.tool()`'s. It used to list every
- * tool so the status card's "whole session" claim was literally true of the
- * table; now that the table is scoped like the other seven cards, seeing
- * another tool's row means picking it, not scrolling to it.
+ * The per-tool TABLE under the picker has one row per tool, and every cell of
+ * a row is what THAT tool's `tpost<N>.g` holds (Gabe, 2026-12-10, #286: "back
+ * in the table should be values written to the tpost file. if you need extra
+ * info to populate it, put it in the tpost file as a comment"). Shaper, F and
+ * S are the file's M593 line; X and Y are the comment line SAVE writes beside
+ * it (shaping/toolMacro.ts `toolRowOf`, `writeShaping`). Nothing in it comes
+ * from a results file, the board or the selection. It has no disclosure and
+ * is not a picker.
  *
- * `tpost<N>.g` is read only when the row is opened. A four-tool machine would
- * otherwise cost four downloads on mount, against a board whose HTTP server
- * tolerates very few, to fill a line most sessions never look at.
+ * Every tool's `tpost<N>.g` is read by the service on load, on a connection
+ * and on Reload; after an action only the selected tool's file, or one this
+ * app wrote, is read again (compose/shapingService.ts
+ * `the-tpost-file-is-checked-after-every-action`,
+ * `every-tools-tpost-is-read-into-the-one-copy`). The board's HTTP server
+ * tolerates very few requests.
+ *
+ * RUNNING and SAVED are two facts from two sources, on two lines (Gabe,
+ * 2026-12-10: "a simple two line status / RUNNING: <running in memory for
+ * current tool> / SAVED: <value from tpost>"). RUNNING is the board's
+ * `move.shaping`; SAVED is the tpost file, and its hover is the file's own
+ * M593 line. The results file feeds neither: it holds no applied record.
  *
  * The step list REPORTS; it does not decide. One `nextStep` call per render
  * produces every row's enabled state, its sentence, its chip and which step
@@ -349,30 +309,28 @@ export function ShapingSessionScope(props: { ctx: CardCtx; body: (props: { ctx: 
 export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	const svc = props.ctx.service("shaping");
 	const tools = createMemo(() => props.ctx.om.om.tools.filter(t => t !== null));
-	/** The one row the table shows: `svc.tool()`'s, resolved against what the
-	 *  machine actually reports rather than assumed present. Empty when the
-	 *  selection names no real tool — a fresh session before the object model
-	 *  has settled, or a machine whose tools do not start at 0 — which is a
-	 *  different fact from "this machine has no tools" and the table's fallback
-	 *  says so rather than conflating them. */
-	const shownTool = createMemo(() => tools().find(t => t.number === svc.tool()) ?? null);
-	/** The table's rows, as an array of zero or one — `<For>` needs a list,
-	 *  and this is the one place that turns the single lookup above into one. */
-	const shownRows = createMemo((): ReadonlyArray<NonNullable<ReturnType<typeof shownTool>>> => {
-		const t = shownTool();
-		return t === null ? [] : [t];
-	});
 	const shaping = (): Shaping => props.ctx.om.om.move.shaping;
 	const selected = (): ToolResults => svc.results();
 	const message = (): string => statusMessageText(svc.store.error(), svc.problem());
 	/** What ABORT did, for the reserved slot in the Steps caption row. "" while
 	 *  there is nothing to say, which is also what RESET returns it to. */
 	const said = (): string => abortStateText(svc.abortState());
-	/** The constant warning (#258): the board reports shaping off. "" while it
-	 *  reports a shaper, and until it has reported at all. One predicate
-	 *  decides it (shaping/shapingOff.ts) from the board alone: the
+	/** RUNNING (#286): the shaper the board runs now, for the selected tool
+	 *  when it is the machine's current tool. From the board alone: the
 	 *  tool's results file is not the machine, and is not asked. */
-	const off = (): string => shapingOffText(shapingIsOff(shaping()));
+	const running = (): Applied => appliedTo(svc.tool(), props.ctx.om.om.state.currentTool, shaping());
+	/** SAVED (#286): the shaper in the selected tool's tpost file, from the
+	 *  service's read of that file. The results file is not asked. */
+	const saved = createMemo(() => configuredOf(svc.macroFor(svc.tool())));
+	/** The file's own M593 line where there is one, for the hover on the SAVED
+	 *  value: the line's words are short, and nothing else shows the file. */
+	const savedHover = (): string => {
+		const read = svc.macroFor(svc.tool());
+		return read.kind === "line" ? `${toolMacroPath(svc.tool())}: ${read.line}` : `${toolMacroPath(svc.tool())}: ${savedText(saved())}`;
+	};
+	/** One tool's row of the table: that tool's tpost file, as the service
+	 *  last read it, and nothing else. */
+	const rowFor = (n: number): ToolRow => toolRowOf(svc.macroFor(n));
 
 	const inputsFor = (spec: StepSpec): StepInputs => ({
 		refusal: svc.gate(),
@@ -403,31 +361,30 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	 *  A memo per body rather than a field on the service: the service is eager
 	 *  and every screen pays for what it drags, while this is only ever read
 	 *  behind the Shaping screen's dynamic import (#72). */
-	const products = createMemo(() => productsFor(selected(), svc.machineNow(), spec => cmd.inputShaping(spec as never)));
+	const products = createMemo(() => workflowProducts(productsFor(selected(), svc.machineNow(), spec => cmd.inputShaping(spec as never)), running()));
 
 	const workflow = createMemo(() => nextStep(inputsFor));
 
 	return (
 		<>
-			<p class="shp-active">
-				<span class="shp-cap">Running</span>
-				<Show
-					when={shaperRunning(shaping())}
-					fallback={<span class="shp-nil">no shaper configured</span>}
-				>
-					<span class="shp-mono">
-						{shaping().type.toUpperCase()} · F{shaping().frequency.toFixed(1)} · S{shaping().damping.toFixed(3)}
-					</span>
-				</Show>
-				{/* The shaping-off warning (#258), in a slot that is ALWAYS here:
-				    no `<Show>` around it, empty while there is nothing to warn
-				    about. It is `.shp-said`, the construction #272 measured for
-				    the ABORT sentence two rows down — width from the row's free
-				    space, height declared — so the warning arriving or clearing
-				    changes the box of nothing. In THIS row because the row says
-				    what the board is running, and its right-hand side is empty in
-				    every state. One line, ellipsised, the whole sentence on hover. */}
-				<span class="shp-said" role="status" title={off()}>{off()}</span>
+			{/* The two-line status (Gabe, 2026-12-10, #286: "a simple two line
+			    status / RUNNING: <running in memory for current tool> / SAVED:
+			    <value from tpost>"). Both rows are always here, with no `<Show>`
+			    around either. Each value is ONE element in every state: the class
+			    changes, the box does not, and the row's height is declared
+			    (`.shp-reading`). Nothing else is in either row: the first carried
+			    a constant warning for an unshaped machine (#258) until the owner
+			    took it out (the ruling is quoted in shaping/shapingOff.ts). The
+			    hover on the SAVED value is the tpost file's own M593 line.
+			    RUNNING carries no tone class: every reading, "none" included, is
+			    the normal text colour (Gabe, 2026-12-10: "yes normal color"). */}
+			<p class="shp-active shp-reading">
+				<span class="shp-cap shp-reading-cap">RUNNING</span>
+				<span class="shp-running" classList={{ "shp-mono": running().kind === "shaper" }}>{runningText(running(), svc.tool())}</span>
+			</p>
+			<p class="shp-active shp-reading">
+				<span class="shp-cap shp-reading-cap">SAVED</span>
+				<span class="shp-saved" classList={{ "shp-mono": saved().kind === "shaper", "shp-saved-fault": savedTone(saved()) === "fault" }} title={savedHover()}>{savedText(saved())}</span>
 			</p>
 			{/* THE tool picker: the ONLY control on the whole screen that calls
 			    `svc.setTool` (GitHub #90; verified by grep — see the fix-round-1
@@ -461,73 +418,40 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 					</For>
 				</div>
 			</div>
-			{/* The tools table lives in a region of DECLARED height (.shp-tools-region,
-			    cards/ShapingCards.css) rather than sizing itself from its rows. Opening the tpost
-			    disclosure below adds a <tr> INSIDE that box, so it changes the card's
-			    content size by nothing at all and the "Steps" list under it does not
-			    move — the same construction .om-inspector / .om-tree already use for
-			    the object-model tree, which is the app's only other disclosure and has
-			    never had this defect. Reported by Gabe 2026-08-28 (#128): "the whole
-			    card should be fixed size so expanding the tool row doesn't change the
-			    contents size." */}
+			{/* The tools table: one row per tool, every cell from THAT tool's tpost
+			    file (Gabe, 2026-12-10, #286: "back in the table should be values
+			    written to the tpost file. if you need extra info to populate it,
+			    put it in the tpost file as a comment"). Shaper, F and S are the
+			    M593 line; X and Y are the comment SAVE writes beside it. A file
+			    with no shaper says "none" in red and its other cells are empty;
+			    a file not read, or not readable, says so as the SAVED line does.
+			    Each cell is ONE element in every state, each row's height is
+			    declared (`.shp-tools td`), and the region's is too
+			    (`.shp-tools-region`, 28u), so a file arriving moves nothing. */}
 			<div class="shp-tools-region">
 				<table class="shp-table shp-tools">
 					<colgroup>
-						<col class="shp-c-open" />
 						<col class="shp-c-tool" />
-						<col class="shp-c-mode" />
-						<col class="shp-c-mode" />
-						<col class="shp-c-state" />
+						<col class="shp-c-saved" />
+						<col class="shp-c-param" />
+						<col class="shp-c-param" />
+						<col class="shp-c-axis" />
+						<col class="shp-c-axis" />
 					</colgroup>
 					<thead>
-						<tr><th /><th>Tool</th><th>X</th><th>Y</th><th>State</th></tr>
+						<tr><th>Tool</th><th>Shaper</th><th class="shp-num">F</th><th class="shp-num">S</th><th>X</th><th>Y</th></tr>
 					</thead>
 					<tbody>
-						{/* One row: `svc.tool()`'s. The picker above is now the only way to
-						    look at another tool, so this row no longer needs a "pick" button
-						    of its own — a second control writing the same signal the picker
-						    writes would be the exact duplicate-write-site this screen's one
-						    service exists to rule out. The two fallbacks are two different
-						    facts: no tools on the machine, versus a selection that names none
-						    of the tools it does have. */}
-						<For
-							each={shownRows()}
-							fallback={
+						<For each={tools()}>
+							{t => (
 								<tr>
-									<td colspan="5" class="shp-nil">
-										{tools().length === 0 ? "no tools on this machine" : `T${svc.tool()} is not a tool on this machine`}
-									</td>
+									<td>T{t.number}</td>
+									<td class="shp-tools-shaper" classList={{ "shp-saved-fault": toolRowTone(rowFor(t.number)) === "fault" }}>{toolRowText(rowFor(t.number)).shaper}</td>
+									<td class="shp-num">{toolRowText(rowFor(t.number)).f}</td>
+									<td class="shp-num">{toolRowText(rowFor(t.number)).s}</td>
+									<td title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).x}</td>
+									<td title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).y}</td>
 								</tr>
-							}
-						>
-							{tool => (
-								<>
-									<tr class="shp-on">
-										<td>
-											{/* The macro line is a SEPARATE disclosure from selecting the
-											    tool: opening it costs a download, and picking a tool must
-											    not. */}
-											<button
-												class="shp-open"
-												aria-expanded={svc.macroFor(tool.number).kind !== "closed"}
-												aria-label={`Show ${toolMacroPath(tool.number)}`}
-												onClick={() => svc.toggleMacro(tool.number)}
-											>
-												{svc.macroFor(tool.number).kind === "closed" ? "▸" : "▾"}
-											</button>
-										</td>
-										<td><span class="shp-pick">T{tool.number}</span></td>
-										<td><ModeCell mode={fingerprintOf(svc.resultsFor(tool.number))?.X ?? null} /></td>
-										<td><ModeCell mode={fingerprintOf(svc.resultsFor(tool.number))?.Y ?? null} /></td>
-										<td class="shp-state">{progressOf(svc.resultsFor(tool.number))}</td>
-									</tr>
-									<Show when={svc.macroFor(tool.number).kind !== "closed"}>
-										<tr class="shp-macro-row">
-											<td />
-											<td colspan="4"><MacroLine tool={tool.number} read={svc.macroFor(tool.number)} /></td>
-										</tr>
-									</Show>
-								</>
 							)}
 						</For>
 					</tbody>
@@ -539,10 +463,8 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 			    declares its height, so text arriving, changing or clearing (RESET)
 			    changes the box of nothing — measured on the mock, every element of
 			    the card identical before ABORT, after it and after RESET. It is in
-			    this row because the row is the card's vertical centre and its
-			    right-hand side is empty in every state; the blank band above it is
-			    not, it is where the tpost line opens. One line, ellipsised, the
-			    whole sentence on hover. */}
+			    this row because its right-hand side is empty in every state. One
+			    line, ellipsised, the whole sentence on hover. */}
 			<p class="shp-active shp-steps-cap">
 				<span class="shp-cap">Steps</span>
 				<span class="shp-mono">T{svc.tool()}</span>
@@ -2649,7 +2571,10 @@ export function ShapingApplyBody(props: { ctx: CardCtx }) {
 								disabled={busy()}
 								onClick={() => act("macro")}
 							>
-								{armed() === "macro" ? "Confirm" : `Write tpost${svc.tool()}.g`}
+								{/* SAVE, the owner's word for the control that writes tpost
+								    (Gabe, 2026-12-10, #286). The file it writes is named
+								    in the row above and in the armed confirm below. */}
+								{armed() === "macro" ? "Confirm" : "SAVE"}
 							</button>
 							<span class="shp-copied" aria-live="polite">{copied() ? "copied" : ""}</span>
 						</div>

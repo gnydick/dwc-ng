@@ -27,7 +27,8 @@
 import { ACCEL_DIR } from "./captures.ts";
 import { RESULTS_PATH } from "./results.ts";
 import { cmd } from "../control/commands.ts";
-import { toolMacroPath } from "./toolMacro.ts";
+import { type Configured, type MeasuredAxis, toolMacroPath, type ToolRow } from "./toolMacro.ts";
+import type { Applied } from "./shapingOff.ts";
 import type { Liveness, Rescan } from "./captures.ts";
 import type { Fingerprint } from "./engine/fit.ts";
 import type { Caveat } from "./evidence/caveat.ts";
@@ -591,18 +592,6 @@ function restoreClause(shaper: ShaperLeft): string {
 	}
 }
 
-/**
- * The status card's constant warning (#258), or "" while there is none.
- *
- * Takes the verdict of `shapingIsOff` (shaping/shapingOff.ts) and
- * nothing else, so the words cannot be shown for a condition that predicate
- * did not decide. "" and not a dash: the slot it is shown in is always in the
- * tree and declares its own box, so an empty string changes nothing's size.
- */
-export function shapingOffText(warn: boolean): string {
-	return warn ? "SHAPING IS OFF — apply a shaper before printing." : "";
-}
-
 function abortedLead(by: StoppedBy): string {
 	switch (by) {
 		case "abort":
@@ -882,3 +871,131 @@ export function statusMessageText(storeError: string, problem: string): string {
 // screen's EAGER header says the same sentence when the Lab's chunk has not
 // loaded, and it may not import this module.
 export { abortStateText } from "../control/machineAbort.ts";
+
+/**
+ * The status card's RUNNING line: the shaper the board runs for this tool now.
+ *
+ * Takes the reading `appliedTo` made (shaping/shapingOff.ts) and nothing else.
+ * The dash is the board not having reported; "none" is a board that has.
+ */
+export function runningText(running: Applied, tool: number): string {
+	switch (running.kind) {
+		case "unreported":
+			return "—";
+		case "none":
+			return "none";
+		case "not-current":
+			return `none — T${tool} is not the current tool`;
+		case "shaper":
+			return `${running.board.type.toUpperCase()} · F${running.board.frequency.toFixed(1)} · S${running.board.damping.toFixed(3)}`;
+		default: {
+			const unhandled: never = running;
+			throw new Error(`unknown running reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/**
+ * The status card's SAVED line: what the tool's `tpost<N>.g` holds.
+ *
+ * Short on purpose: it is one line of the card. The file's own M593 line is
+ * the hover on it.
+ */
+export function savedText(saved: Configured): string {
+	switch (saved.kind) {
+		case "pending":
+			return "reading tpost…";
+		case "none":
+			return "none";
+		case "unknown":
+			return "tpost unknown";
+		case "shaper":
+			return saved.F === null ? saved.type.toUpperCase() : `${saved.type.toUpperCase()} F${saved.F.toFixed(1)}`;
+		default: {
+			const unhandled: never = saved;
+			throw new Error(`unknown saved reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/** How the SAVED line is coloured: the card's normal text, or its fault red. */
+export type SavedTone = "normal" | "fault";
+
+/**
+ * The colour of the status card's SAVED line.
+ *
+ * Owner ruling (Gabe, 2026-12-10: "just make "no shaper configured" red and
+ * the other values the normal color"). A tpost file with no shaper in it is
+ * the fault. A file that could not be read, or is still being read, is not
+ * known to hold no shaper, so it is not red.
+ *
+ * @invariant every-saved-reading-has-a-tone
+ * @rung 7  totality — `savedTone` switches on the `Configured` discriminant
+ *          with a `never` arm and no default, so a reading added to
+ *          `Configured` (shaping/toolMacro.ts) stops compilation here until
+ *          its colour is decided. The tone is decided from the reading's kind,
+ *          not from the words `savedText` gives it, so a change of words
+ *          cannot change the colour
+ * @why red on this line tells the operator the tool's tpost file sets no
+ *      shaper. A new reading that fell through to red, or to normal, by
+ *      default would say that, or fail to, with nobody having decided it
+ * @limit this covers the decision only. That the card puts the tone on ONE
+ *        element as a class, and that the class changes colour alone, are
+ *        source assertions in test/shaping-applied-configured.test.ts (rung 3)
+ */
+export function savedTone(saved: Configured): SavedTone {
+	switch (saved.kind) {
+		case "none":
+			return "fault";
+		case "pending":
+		case "unknown":
+		case "shaper":
+			return "normal";
+		default: {
+			const unhandled: never = saved;
+			throw new Error(`unknown saved reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/** The five value cells of one row of the status card's tools table. */
+export type ToolRowText = { readonly shaper: string; readonly f: string; readonly s: string; readonly x: string; readonly y: string };
+
+/** One measured axis in a cell: frequency in Hz, then damping. */
+const axisText = (axis: MeasuredAxis | null): string => (axis === null ? "" : `${axis.f.toFixed(1)} / ${axis.zeta.toFixed(3)}`);
+
+/**
+ * The words of one tools-table row (shaping/toolMacro.ts `toolRowOf`).
+ *
+ * A row that is not a shaper says, in its Shaper cell, exactly what the SAVED
+ * line says of the same file (`savedText`), and its other cells are empty. A
+ * value the file does not give is an empty cell, never a dash or a zero.
+ */
+export function toolRowText(row: ToolRow): ToolRowText {
+	if (row.kind !== "shaper") return { shaper: savedText(row), f: "", s: "", x: "", y: "" };
+	return {
+		shaper: row.type.toUpperCase(),
+		f: row.F === null ? "" : row.F.toFixed(1),
+		s: row.S === null ? "" : row.S.toFixed(3),
+		x: axisText(row.X),
+		y: axisText(row.Y),
+	};
+}
+
+/** The colour of a row's Shaper cell: `savedTone`'s answer for the same kind,
+ *  so the table and the SAVED line colour one file one way. */
+export function toolRowTone(row: ToolRow): SavedTone {
+	return savedTone(row.kind === "shaper" ? { kind: "shaper", type: row.type, F: row.F } : row);
+}
+
+/** The hover on a row's measured cells: what the comment line states, in
+ *  words, or "" when it states nothing. */
+export function toolRowMeasuredText(row: ToolRow): string {
+	if (row.kind !== "shaper" || (row.X === null && row.Y === null)) return "";
+	const parts: string[] = [];
+	for (const axis of ["X", "Y"] as const) {
+		const mode = row[axis];
+		if (mode !== null) parts.push(`${axis} ${mode.f.toFixed(1)} Hz, damping ${mode.zeta.toFixed(3)}`);
+	}
+	return `${parts.join("; ")}${row.measured === null ? "" : `; measured ${row.measured}`}`;
+}

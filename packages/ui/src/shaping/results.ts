@@ -19,7 +19,6 @@
  */
 import type { Axis, Fingerprint, Mode, NoFit } from "./engine/fit.ts";
 import type { Candidate } from "./engine/rank.ts";
-import type { ShaperSpec } from "./engine/shapers.ts";
 import type { Provenance } from "./evidence/evidence.ts";
 import type { SweepMatrix } from "./engine/sweep.ts";
 import type { Seconds } from "./engine/units.ts";
@@ -67,6 +66,13 @@ import type { VerifiedCandidate } from "./store.ts";
  * The cost is the same as version 2's and accepted for the same reason: the
  * CSVs on the card are untouched, and the run that rebuilds the file takes a
  * few minutes and produces something that can answer the question.
+ *
+ * **Still 3 (#286)** — the `applied` key is gone from what this build writes,
+ * and the number did NOT move. A bump refuses every file on every card, and
+ * nothing in an older file is wrong: it holds one key more, which the parser
+ * does not look at (resultsCodec.ts `parseResults`). The cost is one way only.
+ * A build from BEFORE this change refuses a file written after it, because it
+ * requires the key.
  */
 export const RESULTS_VERSION = 3;
 
@@ -116,13 +122,32 @@ export type Measurement = {
 	readonly provenance: Provenance;
 };
 
+/**
+ * What a session measured and worked out for one tool. NOT what is on the
+ * machine.
+ *
+ * @invariant the-results-file-holds-no-applied-record
+ * @rung 8  illegal state unrepresentable — this type has no field for an
+ *          applied shaper, so there is no value of it that says one. The
+ *          store has no setter for one and the codec writes none. What is
+ *          running is the board's `move.shaping` (shaping/shapingOff.ts
+ *          `appliedTo`), and what is saved is the tool's `tpost<N>.g`
+ *          (shaping/toolMacro.ts `configuredOf`)
+ * @why the file carried an `applied` record, written by Send and SAVE. It was
+ *      a second copy of a fact the machine already reports, and it went stale
+ *      on every reset, toolchange and console command. The screen read it as
+ *      "Applied" (#286). Gabe, 2026-12-10: "remove it, the machine is the
+ *      source."
+ * @note a file an older build wrote still has the key. `parseResults` reads
+ *       the file and does not look at the key, and the next save writes the
+ *       file without it (test/shaping-results-no-applied-record.test.ts)
+ */
 export type ToolResults = {
 	readonly tool: number;
 	readonly measurement: Measurement | null;
 	readonly sweep: SweepMatrix | null;
 	readonly candidates: readonly Candidate[];
 	readonly verified: readonly VerifiedCandidate[];
-	readonly applied: ShaperSpec | null;
 };
 
 /** The fingerprint, or null where nothing has been measured. Present because
@@ -158,6 +183,6 @@ export function parentDirs(path: string): string[] {
 }
 
 export function emptyResults(tool: number): ToolResults {
-	return { tool, measurement: null, sweep: null, candidates: [], verified: [], applied: null };
+	return { tool, measurement: null, sweep: null, candidates: [], verified: [] };
 }
 

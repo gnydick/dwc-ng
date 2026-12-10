@@ -47,6 +47,15 @@ function heldService() {
 	return { held, base: { ...base, connector, om } };
 }
 
+/**
+ * The same machine, connected: a one-tool board, so the service's own reads
+ * of the card (the tool's macro, #286) go out and are held like the rest.
+ */
+function connected(base: ReturnType<typeof heldService>["base"]): ReturnType<typeof heldService>["base"] {
+	const om = { om: { tools: [{ number: 0 }], boards: [{ firmwareVersion: "3.7.1" }] } } as unknown as typeof base.om;
+	return { ...base, connected: () => true, om };
+}
+
 /** Let every promise chain already resolved run to its end. */
 const settle = async (): Promise<void> => {
 	// A macrotask turn drains every microtask queued before it, however long
@@ -203,7 +212,10 @@ test("an ABORT that answers after a RESET does not bring its line back", async (
 
 /* --------------------------------- 3. RESET over a pending apply, save, fit */
 
-test("an apply the board accepts after a RESET writes nothing on the reset screen, and IS recorded in the store and the file", async () => {
+// #286 (Gabe, 2026-12-10: "remove it, the machine is the source."): an apply
+// is written down nowhere on this page. The board has the shaper, and the
+// RUNNING line reads the board. So an apply ends at its one send or upload.
+test("an apply the board accepts after a RESET writes nothing on the reset screen, and nothing to the results file", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
@@ -215,22 +227,17 @@ test("an apply the board accepts after a RESET writes nothing on the reset scree
 		svc.reset();
 		assert.equal(svc.applyState().kind, "idle");
 		held[0]!.release();
+		await applying;
 		await settle();
 
 		assert.equal(svc.applyState().kind, "idle", "neither done nor failed: the screen was reset");
-		// But the board TOOK the M593. That happened whatever the screen was
-		// doing, so it is recorded: in the store, and in the results file.
-		assert.deepEqual(svc.resultsFor(0).applied, ZVD, "the store records the shaper the machine now has");
-		assert.equal(held.length, 2, "and the results file is written to match");
-		assert.match(held[1]!.what, /^upload /);
-		held[1]!.release();
-		await applying;
-		assert.equal(svc.applyState().kind, "idle", "the record being written does not bring `done` back");
+		assert.equal(held.length, 1, "the M593 is the whole apply: no results upload follows it");
+		assert.equal(svc.store.unsaved(0), false, "and nothing is owed to the card");
 		dispose();
 	});
 });
 
-test("an apply the board REFUSED after a RESET records nothing: there is no effect to record", async () => {
+test("an apply the board REFUSED after a RESET writes nothing either", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
@@ -240,18 +247,19 @@ test("an apply the board REFUSED after a RESET records nothing: there is no effe
 		held[0]!.fail("HTTP 503");
 		await applying;
 		await settle();
-		assert.equal(svc.resultsFor(0).applied, null);
-		assert.equal(held.length, 1, "no results upload for a shaper that never reached the machine");
+		assert.equal(held.length, 1, "no upload for a shaper that never reached the machine");
 		dispose();
 	});
 });
 
-test("a macro apply: RESET after the tpost upload is accepted — the store matches the file, and the macro row is closed rather than stale", async () => {
+test("a macro apply: RESET after the tpost upload is accepted — the screen holds a read made after the upload, and the results file is not written", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
-		const svc = shapingService(base);
-		// The operator has the tool's macro row open, showing the OLD line.
-		svc.toggleMacro(0);
+		// Connected: the file is read on load, and again whenever it may have
+		// changed (#286). A machine that is not connected holds no reading.
+		const svc = shapingService(connected(base));
+		await settle();
+		// The screen shows the OLD line, from the read made on load.
 		held[0]!.release('M593 P"none"\n');
 		await settle();
 		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"none"' }, "the fixture must show the old line first");
@@ -262,52 +270,49 @@ test("a macro apply: RESET after the tpost upload is accepted — the store matc
 		assert.match(held[2]!.what, /^upload .*tpost0\.g/, "the rewritten macro is on the wire");
 
 		svc.reset();
+		await settle();
+		assert.match(held[3]!.what, /^download .*tpost0\.g/, "the fixture: RESET reads the file while the upload is still out");
 		held[2]!.release();
 		await settle();
 
-		// #278: RESET closed the row, as a fresh load has it. A closed row
-		// holds no line to go stale, and opening it reads the file again.
-		assert.deepEqual(svc.macroFor(0), { kind: "closed" }, "not the old line the row showed before the reset");
-		assert.deepEqual(svc.resultsFor(0).applied, ZVD);
-		assert.match(held[3]!.what, /^upload .*tool0\.json/, "and the results file is written to match");
-		held[3]!.release();
+		// #286: what the screen holds is a read of the file, and only one
+		// begun after the upload ended. Not the old line, not RESET's read, not
+		// the line the app sent.
+		assert.equal(svc.macroFor(0).kind, "reading", "the old line is gone and nothing has been read since the write");
+		assert.match(held[4]!.what, /^download .*tpost0\.g/, "a read of the file follows the upload");
+		held[3]!.release('; tpost0\nM593 P"none"\n');
+		await settle();
+		assert.equal(svc.macroFor(0).kind, "reading", "RESET's read began before the upload ended, and is not shown");
+		held[4]!.release('; tpost0\nM593 P"zvd" F40 S0.1\n');
+		await settle();
+		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"zvd" F40 S0.1' });
 		await applying;
 		await settle();
 		assert.equal(svc.applyState().kind, "idle", "the screen stays reset");
+		assert.equal(held.length, 5, "and nothing more is asked of the board: no results upload");
+		assert.equal(held.some(h => /tool0\.json/.test(h.what) && h.what.startsWith("upload")), false);
 		dispose();
 	});
 });
 
-test("positive control: a macro apply nobody reset does correct the open macro row", async () => {
+test("positive control: a macro apply nobody reset does correct the tpost reading", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
-		const svc = shapingService(base);
-		svc.toggleMacro(0);
+		const svc = shapingService(connected(base));
+		await settle();
 		held[0]!.release('M593 P"none"\n');
 		await settle();
 		const applying = svc.applyShaper(0, ZVD, "macro");
 		held[1]!.release('; tpost0\nM593 P"none"\n');
 		await settle();
 		held[2]!.release();
+		await applying;
+		await settle();
+		assert.match(held[3]!.what, /^download .*tpost0\.g/, "the file is read once the apply has ended");
+		held[3]!.release('; tpost0\nM593 P"zvd" F40 S0.1\n');
 		await settle();
 		const line = svc.macroFor(0);
 		assert.match(line.kind === "line" ? line.line : "", /^M593 P"zvd" F40/, "the row says what the file now says");
-		held[3]!.release();
-		await applying;
-		dispose();
-	});
-});
-
-test("positive control: with no apply, RESET closes the row and nothing is recorded", async () => {
-	await createRoot(async dispose => {
-		const { held, base } = heldService();
-		const svc = shapingService(base);
-		svc.toggleMacro(0);
-		held[0]!.release('M593 P"none"\n');
-		await settle();
-		svc.reset();
-		assert.deepEqual(svc.macroFor(0), { kind: "closed" });
-		assert.equal(svc.resultsFor(0).applied, null);
 		dispose();
 	});
 });
@@ -334,12 +339,9 @@ test("positive control: an apply nobody reset does write how it ended", async ()
 		const applying = svc.applyShaper(0, ZVD, "send");
 		await settle();
 		held[0]!.release();
-		await settle();
-		assert.equal(held.length, 2, "the results upload follows the send");
-		held[1]!.release();
 		await applying;
 		assert.equal(svc.applyState().kind, "done");
-		assert.notEqual(svc.resultsFor(0).applied, null);
+		assert.equal(held.length, 1, "the send is the whole apply");
 		dispose();
 	});
 });
@@ -362,10 +364,9 @@ test("a second apply after a RESET is the only one that goes on: the first sends
 		assert.equal(held.length, 2, "the first apply's upload never goes out");
 		assert.equal(svc.applyState().kind, "working", "and the second apply's state is its own");
 		held[1]!.release();
-		await settle();
-		held[2]!.release();
 		await second;
 		assert.equal(svc.applyState().kind, "done");
+		assert.equal(held.length, 2, "the send is the whole of the second apply");
 		dispose();
 	});
 });

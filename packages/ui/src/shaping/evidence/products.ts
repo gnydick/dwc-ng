@@ -1,5 +1,6 @@
 /**
- * A tool's five products, each with what limits it.
+ * A tool's products, each with what limits it: four from its results file,
+ * and `applied` from the board's live reading.
  *
  * A PURE function of the results, and it lives here rather than on the shaping
  * service for a payload reason that turned out to be structural. The service is
@@ -20,22 +21,36 @@
 import type { Caveat } from "./caveat.ts";
 import { type Evidence, held, type MachineNow, type Provenance, type Supersede, supersededBy } from "./evidence.ts";
 import { candidateCaveats, fingerprintCaveats, sweepCaveats, verifiedCaveats } from "./findings.ts";
-import type { WorkflowProducts } from "../steps.ts";
+import { liveApplied, type WorkflowProducts } from "../steps.ts";
 import { capturesOf, fingerprintOf, type ToolResults } from "../results.ts";
+import type { Applied } from "../shapingOff.ts";
+
+/** The four products a tool's results file gives. The fifth, `applied`, is
+ *  not in the file: it is the board's live reading (`workflowProducts`). */
+export type FileProducts = Omit<WorkflowProducts, "applied">;
 
 /**
- * Provenance for the four products that are not the measurement.
+ * The five products the step list reads: the file's four, and `applied` from
+ * the reading the status card's RUNNING line shows.
+ *
+ * The one assembler. `applied` is made by `liveApplied` (shaping/steps.ts
+ * `apply-step-is-done-from-the-live-reading`), whatever `file` holds.
+ */
+export function workflowProducts(file: FileProducts, running: Applied): WorkflowProducts {
+	return { fingerprint: file.fingerprint, sweep: file.sweep, candidates: file.candidates, verified: file.verified, applied: liveApplied(running) };
+}
+
+/**
+ * Provenance for the three file products that are not the measurement.
  *
  * Not a placeholder and not laziness — it is the honest answer, and each of
- * the four has its own reason. A SWEEP is built by `buildSweep` from a family
+ * the three has its own reason. A SWEEP is built by `buildSweep` from a family
  * of files named on the card, and nothing in a `<prefix>_<axis>_<speed>.csv`
  * records the machine that wrote it. CANDIDATES and VERIFIED are derived from
  * the fingerprint and inherit its caveats through the `inherited` arm, which is
  * the mechanism that matters for them; giving them a provenance of their own
- * would be a second claim about one measurement. APPLIED is what was written
- * into `tpost<N>.g`, and what it needs is not an origin but a comparison
- * against `move.shaping` right now — the `shaper-changed` supersede
- * `supersededBy` explains it is not yet in a position to make.
+ * would be a second claim about one measurement. APPLIED is not a file
+ * product at all: it is the board's live reading (`workflowProducts`, #286).
  *
  * The fingerprint no longer comes through here: it carries whatever
  * `Measurement.provenance` says, which after #57 is `measured` with the
@@ -47,14 +62,14 @@ const UNRECORDED: Provenance = {
 };
 
 /**
- * The five products, each with where it came from and what limits it.
+ * The file's four products, each with where it came from and what limits it.
  *
  * `now` replaced a bare `tool` argument with #57. The screen has to compare a
  * stored measurement against TWO facts — the head selected and the machine's
  * acceleration — and passing them as one value is what stops a caller
  * supplying half the comparison and getting a confident answer out of it.
  */
-export function productsFor(r: ToolResults, now: MachineNow, specLine: (spec: unknown) => string): WorkflowProducts {
+export function productsFor(r: ToolResults, now: MachineNow, specLine: (spec: unknown) => string): FileProducts {
 	const fp = fingerprintOf(r);
 	const captures = capturesOf(r);
 
@@ -70,18 +85,15 @@ export function productsFor(r: ToolResults, now: MachineNow, specLine: (spec: un
 	// things it is not about.
 	//
 	// A TOOL change is about the FILE. `tool0.json` is T0's file end to end —
-	// its sweep is of T0's carriage and its `applied` is what was written into
-	// `tpost0.g` — so with T2 selected, every one of the five is about a
-	// different head and every one is superseded. That was the behaviour before
-	// #57 and it is kept.
+	// its sweep is of T0's carriage — so with T2 selected, every one of the
+	// four is about a different head and every one is superseded. That was the
+	// behaviour before #57 and it is kept.
 	//
 	// A CONDITION change is about the MEASUREMENT and whatever was derived from
-	// it. Raising `M204` does not un-write the `M593` in `tpost0.g`, and it
-	// does not make a speed sweep on the card a picture of something else — the
-	// sweep reads forced response across a speed ladder, and its own conditions
-	// are unrecorded anyway (see UNRECORDED). Superseding those two on an
-	// acceleration change would blank a correct `applied` card every time
-	// somebody tuned their travel speed, which is the `axes-agree` lesson: a
+	// it. Raising `M204` does not make a speed sweep on the card a picture of
+	// something else — the sweep reads forced response across a speed ladder,
+	// and its own conditions are unrecorded anyway (see UNRECORDED).
+	// Superseding it on an acceleration change is the `axes-agree` lesson: a
 	// detector that fires on things it is not about says nothing.
 	const wholeFile = moved !== null && moved.kind === "tool-changed";
 
@@ -108,6 +120,7 @@ export function productsFor(r: ToolResults, now: MachineNow, specLine: (spec: un
 		candidates: put(r.candidates.length === 0 ? null : r.candidates, UNRECORDED, true, () =>
 			candidateCaveats(r.candidates, fingerprint, r.verified.length)),
 		verified: put(r.verified.length === 0 ? null : r.verified, UNRECORDED, true, () => verifiedCaveats(r.verified, specLine)),
-		applied: put(r.applied, UNRECORDED, false, () => []),
+		// No `applied`: the file's record of it is not a product (#286). The
+		// return type has no place for one.
 	};
 }

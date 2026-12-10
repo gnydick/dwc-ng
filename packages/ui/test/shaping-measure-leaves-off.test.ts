@@ -1,11 +1,13 @@
 /**
- * #258: a Measure or Sweep run leaves shaping OFF, and the screen says so for
- * as long as it stays off with nothing applied.
+ * #258: a Measure or Sweep run leaves shaping OFF, and the screen's Applied
+ * row says so for as long as the board reports it off.
  *
  * Gabe, 2026-12-09, asked whether shaping should stay off after a Measure
  * "because the workflow requires applying contenders and verifying them", and
  * ruled: "Stay off, with a warning: same as above, plus a constant warning on
- * the screen while shaping is off and the workflow is unfinished".
+ * the screen while shaping is off and the workflow is unfinished". The
+ * warning half of that is withdrawn (Gabe, 2026-12-10, #286: "and it doesn't
+ * need SHAPING IS OFF"); the run still leaves shaping off.
  *
  * Four properties, and each has a check here that is shown able to fail:
  *   1. the wire — a ring and a sweep send ONE M593, the disable, and nothing
@@ -15,13 +17,11 @@
  *      not a boolean, so "left off on purpose" is not "failed to put back";
  *   3. the record — a run does NOT touch the tool's results record. The
  *      shaper applied on the machine now is the board's to report;
- *   4. the warning — one predicate over the board alone: shown while the
+ *   4. the screen — the RUNNING row reads the board alone: "none" while the
  *      board reports shaping off, whatever the tool's results file says
  *      (Gabe, 2026-12-09: "the file shouldn't be the source, the state of
  *      the machine should be the source"), and not before it has reported.
- *
- * The slot the warning sits in is test/shaping-status-said-slot.test.ts's
- * construction, checked here for this slot by the same shared predicate.
+ *      The status card carries NO shaping-off warning beside it.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -32,8 +32,8 @@ import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 import { planProcedure, type ProcEvent, type SweepPlan, type VerifyPlan } from "../src/shaping/procedure.ts";
 import { runMotion } from "../src/shaping/runner.ts";
 import { motionBad, type MotionState, stoppedShort } from "../src/shaping/motionRun.ts";
-import { armedRunText, motionStateText, shapingOffText } from "../src/shaping/copy.ts";
-import { boardShaper, shaperRunning, shapingIsOff } from "../src/shaping/shapingOff.ts";
+import { runningText, armedRunText, motionStateText } from "../src/shaping/copy.ts";
+import { appliedTo, boardShaper } from "../src/shaping/shapingOff.ts";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { SendStop } from "../src/control/machineAbort.ts";
 import { hz, mm, mmPerS } from "../src/shaping/engine/units.ts";
@@ -44,7 +44,7 @@ import {
 	config, drain, fakeBoard, freshPre, modelWith, priorOf, ringPlan, testClock,
 } from "./helpers/shapingMachine.ts";
 import { stubShapingBase } from "./helpers/shaping.ts";
-import { statusBodySource, whyConditional } from "./helpers/reservedSlot.ts";
+import { statusBodySource } from "./helpers/reservedSlot.ts";
 
 const OFF = 'M593 P"none"';
 const EI2_LINE = 'M593 P"ei2" F52 S0.075';
@@ -205,28 +205,23 @@ test("the Measure and Sweep confirms say shaping is left off, where a Verify's s
 	assert.match(verify, /put back afterwards/);
 });
 
-/* --------------------------------------------------------------- 4. the warning */
+/* ---------------------------------------------------------------- 4. the screen */
 
-test("the warning is one predicate over the board alone: off -> shown, a shaper -> not shown", () => {
-	assert.equal(shapingIsOff(NO_SHAPER), true);
-	assert.equal(shapingIsOff(EI2_PRIOR), false, "the board reporting a shaper clears it, whoever set it");
-	assert.equal(shapingIsOff.length, 1, "one parameter: there is no second input for a results record to arrive in");
+test("the RUNNING row reads the board alone: off -> none, a shaper -> that shaper", () => {
+	assert.equal(runningText(appliedTo(0, 0, NO_SHAPER), 0), "none");
+	assert.equal(runningText(appliedTo(0, 0, EI2_PRIOR), 0), "EI2 · F52.0 · S0.075", "the board reporting a shaper is what the row shows, whoever set it");
+	assert.equal(appliedTo.length, 3, "the tool, the machine's tool and the board: there is no input for a results record to arrive in");
 });
 
-test("three readings of the board: not reported is neither off nor running, and does not warn", () => {
+test("three readings of the board: not reported is neither off nor running", () => {
 	assert.equal(boardShaper({ type: "" }), "unreported");
 	assert.equal(boardShaper({ type: "none" }), "off");
 	assert.equal(boardShaper({ type: "ei2" }), "running");
-	assert.equal(shapingIsOff({ type: "" }), false, "no warning before the board has spoken");
-	assert.equal(shaperRunning({ type: "" }), false);
-	assert.equal(shaperRunning({ type: "none" }), false);
-	assert.equal(shaperRunning({ type: "ei2" }), true);
-});
-
-test("the warning has words when it is on and none when it is off", () => {
-	assert.match(shapingOffText(true), /SHAPING IS OFF/);
-	assert.match(shapingOffText(true), /[Aa]pply/);
-	assert.equal(shapingOffText(false), "");
+	// #286: the RUNNING row reads the same three, through the same reading.
+	const on = (type: string): string => appliedTo(0, 0, { type, frequency: 52, damping: 0.075, amplitudes: [], delays: [] }).kind;
+	assert.equal(on(""), "unreported");
+	assert.equal(on("none"), "none");
+	assert.equal(on("ei2"), "shaper");
 });
 
 /* ---------------------------------------------------------------- 3. the record */
@@ -245,21 +240,20 @@ function liveService() {
 	return { calls, base: { ...base, connector, om } };
 }
 
-test("the board reports none and the tool's record says a shaper is applied -> the warning shows", async () => {
+test("the board reports none after a shaper was sent -> the RUNNING row says none", async () => {
 	await createRoot(async dispose => {
 		const { base } = liveService();
 		const svc = shapingService(base);
 		await svc.applyShaper(0, SPEC, "send");
-		assert.deepEqual(svc.store.applied(0), { kind: "known", applied: SPEC }, "the fixture: the record says a shaper is applied");
-		// The operator sends M593 P"none" from the console. The record does not
-		// know, and is not asked.
-		assert.match(shapingOffText(shapingIsOff(NO_SHAPER)), /SHAPING IS OFF/);
-		assert.equal(shapingOffText(shapingIsOff(EI2_PRIOR)), "", "the control: the same record, a shaped board, no warning");
+		// The operator sends M593 P"none" from the console. Nothing on this
+		// page recorded the send, so there is nothing to disagree with the board.
+		assert.equal(runningText(appliedTo(0, 0, NO_SHAPER), 0), "none");
+		assert.notEqual(runningText(appliedTo(0, 0, EI2_PRIOR), 0), "none", "the control: the same record, a shaped board");
 		dispose();
 	});
 });
 
-test("a run does not touch the applied record, and has no route to: the slot has no such member", async () => {
+test("a run that ended writes nothing to the card, and its slot has no shaper member", async () => {
 	await createRoot(async dispose => {
 		const { base, calls } = liveService();
 		const svc = shapingService(base);
@@ -268,38 +262,55 @@ test("a run does not touch the applied record, and has no route to: the slot has
 		const slot = svc.beginMotion()!;
 		assert.equal("shaperStated" in slot, false);
 		slot.report(ended({}));
-		assert.deepEqual(svc.resultsFor(0).applied, SPEC, "the record is the results file's, and a Measure does not write it");
-		assert.deepEqual(calls, [], "and a run that ended wrote nothing to the card");
+		assert.deepEqual(calls, [], "a run that ended wrote nothing to the card");
 		dispose();
 	});
 });
 
-/* ------------------------------------------------------------------ the slot */
+/* ------------------------------------------------- the warning that is gone */
 
 const cards = readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8");
-const OFF_SLOT = /<span class="shp-said" role="status" title=\{off\(\)\}>\{off\(\)\}<\/span>/;
 
-test("the warning's slot is rendered in every state — nothing can take it out of the tree", () => {
-	assert.equal(whyConditional(statusBodySource(cards), OFF_SLOT), "");
-});
+/** The RUNNING row of a status body: from its `<p>` to the first `</p>`. */
+function runningRow(body: string): string {
+	const row = /<p class="shp-active shp-reading">\s*<span class="shp-cap shp-reading-cap">RUNNING<\/span>(?:(?!<\/p>)[\s\S])*<\/p>/.exec(body);
+	assert.notEqual(row, null, "the RUNNING row must still open the status card");
+	return row![0];
+}
 
-test("red check: the same predicate refuses the warning behind Show, behind &&, and a missing slot", () => {
-	const slot = '<span class="shp-said" role="status" title={off()}>{off()}</span>';
-	const wrap = (inner: string): string => `export function ShapingStatusBody() {\n\treturn (\n\t\t<>\n${inner}\n\t\t</>\n\t);\n}\n`;
-	assert.equal(whyConditional(wrap(`<p>${slot}</p>`), OFF_SLOT), "", "the control: a plain slot passes");
-	assert.match(whyConditional(wrap(`<Show when={off() !== ""}>${slot}</Show>`), OFF_SLOT), /inside <Show>/);
-	assert.match(whyConditional(wrap(`<p>{off() !== "" && ${slot}}</p>`), OFF_SLOT), /inside a \{…\} expression/);
-	assert.match(whyConditional(wrap("<p />"), OFF_SLOT), /not in the returned JSX/);
-});
+/** Why a status body still carries the shaping-off warning, or "" when it does not. */
+function whyWarns(body: string): string {
+	if (/class="shp-said"/.test(runningRow(body))) return "the RUNNING row holds a reserved slot";
+	if (/shapingOffText|shapingIsOff/.test(body)) return "the card calls the warning's predicate or its words";
+	if (/SHAPING IS OFF/i.test(body)) return "the card spells the warning out";
+	return "";
+}
 
-test("the warning is the last item of the Running row, and its words come from the one predicate", () => {
+test("the status card has no shaping-off warning: the RUNNING row is the caption and the reading", () => {
+	// Gabe, 2026-12-10: "and it doesn't need SHAPING IS OFF."
 	const body = statusBodySource(cards);
-	assert.match(
-		body,
-		/<p class="shp-active">\s*<span class="shp-cap">Running<\/span>(?:(?!<\/p>)[\s\S])*<span class="shp-said" role="status" title=\{off\(\)\}>\{off\(\)\}<\/span>\s*<\/p>/,
-		"the slot must close the Running row — the row that says what the board is running",
-	);
-	assert.match(body, /const off = \(\): string => shapingOffText\(shapingIsOff\(shaping\(\)\)\);/);
-	assert.match(body, /when=\{shaperRunning\(shaping\(\)\)\}/, "the row and the warning read the board through the same reading");
+	assert.equal(whyWarns(body), "");
+	assert.doesNotMatch(cards, /shapingOffText|shapingIsOff/, "nor does any other card in the file");
+	assert.match(runningRow(body), /<span class="shp-running"/, "the reading is still in the row");
+});
+
+test("red check: the same predicate sees the warning the card used to carry", () => {
+	const wrap = (row: string, decl = ""): string => `export function ShapingStatusBody() {\n${decl}\treturn (\n\t\t<>\n${row}\n\t\t</>\n\t);\n}\n`;
+	const plain = '<p class="shp-active shp-reading"><span class="shp-cap shp-reading-cap">RUNNING</span><span class="shp-running">x</span></p>';
+	const slotted = '<p class="shp-active shp-reading"><span class="shp-cap shp-reading-cap">RUNNING</span><span class="shp-said" role="status" title={off()}>{off()}</span></p>';
+	assert.equal(whyWarns(wrap(plain)), "", "the control: a row with no warning passes");
+	assert.match(whyWarns(wrap(slotted)), /reserved slot/);
+	assert.match(whyWarns(wrap(plain, "\tconst off = (): string => shapingOffText(shapingIsOff(shaping()));\n")), /predicate or its words/);
+	assert.match(whyWarns(wrap(`${plain}<p>Shaping is off</p>`)), /spells the warning out/);
+});
+
+test("the ABORT sentence keeps its slot: the status card has exactly one reserved slot, and it is not the RUNNING row's", () => {
+	const body = statusBodySource(cards);
+	assert.deepEqual(body.match(/<span class="shp-said"[^>]*>\{(\w+)\(\)\}<\/span>/g), ['<span class="shp-said" role="status" title={said()}>{said()}</span>']);
+});
+
+test("the RUNNING row reads the board through the one reading, and the card never compares the board's type itself", () => {
+	const body = statusBodySource(cards);
+	assert.match(body, /appliedTo\(svc\.tool\(\), props\.ctx\.om\.om\.state\.currentTool, shaping\(\)\)/);
 	assert.doesNotMatch(body, /shaping\(\)\.type\s*[!=]==/, "and nothing in the card compares the board's type for itself");
 });
