@@ -294,9 +294,11 @@ export function macroReadOf(text: string): Extract<MacroRead, { kind: "line" | "
 	return note === null ? { kind: "line", line } : { kind: "line", line, note };
 }
 
-/** What one `M593` line sets, as far as its text can be read for certain. */
+/** What one `M593` line sets, as far as its text can be read for certain.
+ *  `F` and `S` are the line's own literal parameters. One the line does not
+ *  give, or gives as an expression, is null: no default stands in for it. */
 export type MacroShaper =
-	| { readonly kind: "shaper"; readonly type: string; readonly F: number | null }
+	| { readonly kind: "shaper"; readonly type: string; readonly F: number | null; readonly S: number | null }
 	| { readonly kind: "off" }
 	| { readonly kind: "unknown" };
 
@@ -319,7 +321,7 @@ export function shaperOfLine(line: string): MacroShaper {
 	if (type === undefined) return { kind: "unknown" };
 	if (type === "none") return { kind: "off" };
 	if (!SHAPER_TYPES.includes(type)) return { kind: "unknown" };
-	return { kind: "shaper", type, F: literalParam(code, "F") };
+	return { kind: "shaper", type, F: literalParam(code, "F"), S: literalParam(code, "S") };
 }
 
 /** A parameter's value where the line gives it as a plain number, else null:
@@ -339,7 +341,7 @@ function literalParam(code: string, letter: "F" | "S"): number | null {
 export type Configured =
 	| { readonly kind: "pending" }
 	| { readonly kind: "none" }
-	| { readonly kind: "shaper"; readonly type: string; readonly F: number | null }
+	| { readonly kind: "shaper"; readonly type: string; readonly F: number | null; readonly S: number | null }
 	| { readonly kind: "unknown" };
 
 /**
@@ -412,8 +414,9 @@ export type ToolRow =
  * @invariant a-table-row-comes-from-that-tools-tpost-file
  * @rung 7  sole-constructor by signature — the one parameter is a
  *          `MacroRead`, as for `configuredOf`, and the row's kind IS
- *          `configuredOf`'s answer for the same read: this function adds S
- *          and the comment's axes to the shaper arm and decides nothing else.
+ *          `configuredOf`'s answer for the same read, F and S included: this
+ *          function adds the comment's axes to the shaper arm, reads no
+ *          parameter of the line itself, and decides nothing else.
  *          So the table and the SAVED line cannot say different things of one
  *          file. A results record, the board's shaper and the selected tool
  *          are not a `MacroRead` and cannot be handed in.
@@ -436,7 +439,7 @@ export function toolRowOf(read: MacroRead): ToolRow {
 		kind: "shaper",
 		type: configured.type,
 		F: configured.F,
-		S: literalParam(read.line.split(";")[0]!, "S"),
+		S: configured.S,
 		X: note.X,
 		Y: note.Y,
 		measured: note.measured,

@@ -873,6 +873,36 @@ export function statusMessageText(storeError: string, problem: string): string {
 export { abortStateText } from "../control/machineAbort.ts";
 
 /**
+ * One shaper as the status card says it: `ZVDDD · F17.5 · S0.100`.
+ *
+ * A frequency or a damping that is null is left out, separator and all. No
+ * default stands in for it: the tpost line may not give one, and a number the
+ * file does not hold is not this card's to state.
+ *
+ * @invariant running-and-saved-say-a-shaper-in-one-form
+ * @rung 6  choke-point — `runningText` and `savedText` both build their shaper
+ *          arm with this function and with nothing else, so the separator and
+ *          the two precisions exist once. It is not exported: no other module
+ *          can format a shaper for those two lines.
+ *          test/shaping-applied-configured.test.ts compares the two lines for
+ *          the same shaper, and has a red check for one that differs
+ * @why RUNNING and SAVED sit one above the other so the operator can compare
+ *      the board's shaper with the tpost file's (#288; Gabe, 2026-12-10: "yes,
+ *      add S to SAVED"). SAVED said `ZVDDD F17.5` under RUNNING's
+ *      `ZVDDD · F17.5 · S0.100`: one shaper read as two, and a damping that
+ *      differed did not show at all
+ * @debt a third caller in this file could still write the form by hand.
+ *       Promote: a branded string type that only this function makes, taken by
+ *       the card's two value elements
+ */
+function shaperText(type: string, F: number | null, S: number | null): string {
+	const parts = [type.toUpperCase()];
+	if (F !== null) parts.push(`F${F.toFixed(1)}`);
+	if (S !== null) parts.push(`S${S.toFixed(3)}`);
+	return parts.join(" · ");
+}
+
+/**
  * The status card's RUNNING line: the shaper the board runs for this tool now.
  *
  * Takes the reading `appliedTo` made (shaping/shapingOff.ts) and nothing else.
@@ -887,7 +917,7 @@ export function runningText(running: Applied, tool: number): string {
 		case "not-current":
 			return `none — T${tool} is not the current tool`;
 		case "shaper":
-			return `${running.board.type.toUpperCase()} · F${running.board.frequency.toFixed(1)} · S${running.board.damping.toFixed(3)}`;
+			return shaperText(running.board.type, running.board.frequency, running.board.damping);
 		default: {
 			const unhandled: never = running;
 			throw new Error(`unknown running reading: ${String((unhandled as { kind: unknown }).kind)}`);
@@ -898,8 +928,8 @@ export function runningText(running: Applied, tool: number): string {
 /**
  * The status card's SAVED line: what the tool's `tpost<N>.g` holds.
  *
- * Short on purpose: it is one line of the card. The file's own M593 line is
- * the hover on it.
+ * A shaper is said in RUNNING's form (`shaperText`), so the two lines compare
+ * at a glance. The file's own M593 line is the hover on it.
  */
 export function savedText(saved: Configured): string {
 	switch (saved.kind) {
@@ -910,7 +940,7 @@ export function savedText(saved: Configured): string {
 		case "unknown":
 			return "tpost unknown";
 		case "shaper":
-			return saved.F === null ? saved.type.toUpperCase() : `${saved.type.toUpperCase()} F${saved.F.toFixed(1)}`;
+			return shaperText(saved.type, saved.F, saved.S);
 		default: {
 			const unhandled: never = saved;
 			throw new Error(`unknown saved reading: ${String((unhandled as { kind: unknown }).kind)}`);
@@ -985,7 +1015,7 @@ export function toolRowText(row: ToolRow): ToolRowText {
 /** The colour of a row's Shaper cell: `savedTone`'s answer for the same kind,
  *  so the table and the SAVED line colour one file one way. */
 export function toolRowTone(row: ToolRow): SavedTone {
-	return savedTone(row.kind === "shaper" ? { kind: "shaper", type: row.type, F: row.F } : row);
+	return savedTone(row.kind === "shaper" ? { kind: "shaper", type: row.type, F: row.F, S: row.S } : row);
 }
 
 /** The hover on a row's measured cells: what the comment line states, in

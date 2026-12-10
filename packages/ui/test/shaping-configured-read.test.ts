@@ -76,7 +76,7 @@ test("on load each tool's tpost is read once", async () => {
 		assert.equal(macroReads(m.calls, 0), 1);
 		assert.equal(macroReads(m.calls, 1), 1);
 		assert.deepEqual(svc.macroFor(0), { kind: "line", line: EI2_LINE });
-		assert.deepEqual(configuredOf(svc.macroFor(0)), { kind: "shaper", type: "ei2", F: 52 });
+		assert.deepEqual(configuredOf(svc.macroFor(0)), { kind: "shaper", type: "ei2", F: 52, S: 0.075 });
 		dispose();
 	});
 });

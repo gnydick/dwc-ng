@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 225 invariants · 198 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 226 invariants · 199 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1453,11 +1453,11 @@ in the diff that drops it.
 
 ### `shaping/a-table-row-comes-from-that-tools-tpost-file` — rung 7
 
-**Mechanism.** sole-constructor by signature — the one parameter is a `MacroRead`, as for `configuredOf`, and the row's kind IS `configuredOf`'s answer for the same read: this function adds S and the comment's axes to the shaper arm and decides nothing else. So the table and the SAVED line cannot say different things of one file. A results record, the board's shaper and the selected tool are not a `MacroRead` and cannot be handed in. test/shaping-tpost-table.test.ts compares the two for every arm
+**Mechanism.** sole-constructor by signature — the one parameter is a `MacroRead`, as for `configuredOf`, and the row's kind IS `configuredOf`'s answer for the same read, F and S included: this function adds the comment's axes to the shaper arm, reads no parameter of the line itself, and decides nothing else. So the table and the SAVED line cannot say different things of one file. A results record, the board's shaper and the selected tool are not a `MacroRead` and cannot be handed in. test/shaping-tpost-table.test.ts compares the two for every arm
 
 **Why.** the table showed a tool's X and Y from its results file and a state word from this app's record (#286). Gabe, 2026-12-10: "back in the table should be values written to the tpost file" @limit the card must call this with `svc.macroFor(n)` for the row's own tool. That is a source assertion in the same test (rung 3)
 
-`packages/ui/src/shaping/toolMacro.ts:412`
+`packages/ui/src/shaping/toolMacro.ts:414`
 
 ### `shaping/a-verify-run-names-the-shaper-it-installs` — rung 8
 
@@ -1523,7 +1523,7 @@ in the diff that drops it.
 
 **Why.** the screen said "applied" from the results file's record (#286). That record is this app's note of what it once did. A file edited by hand, a write the card did not keep, or a record a Measure left standing made the screen state a shaper that the macro did not hold @limit the line read is the module's one answer to "which line is the shaper": the last active `M593`. A line inside an `if` block reads as configured although the firmware may not run it
 
-`packages/ui/src/shaping/toolMacro.ts:348`
+`packages/ui/src/shaping/toolMacro.ts:350`
 
 ### `shaping/editor-adds-no-second-envelope-gate` — rung 6
 
@@ -1619,7 +1619,7 @@ in the diff that drops it.
 
 **Why.** red on this line tells the operator the tool's tpost file sets no shaper. A new reading that fell through to red, or to normal, by default would say that, or fail to, with nobody having decided it @limit this covers the decision only. That the card puts the tone on ONE element as a class, and that the class changes colour alone, are source assertions in test/shaping-applied-configured.test.ts (rung 3)
 
-`packages/ui/src/shaping/copy.ts:932`
+`packages/ui/src/shaping/copy.ts:962`
 
 ## shaping/evidence
 
@@ -1814,6 +1814,16 @@ in the diff that drops it.
 **Debt — promotion.** nothing stops a third writer calling `conn.upload` beside these. Promote with `results-persist-through-one-writer`'s own debt: a branded path only `writeFile` can address
 
 `packages/ui/src/shaping/store.ts:517`
+
+### `shaping/running-and-saved-say-a-shaper-in-one-form` — rung 6
+
+**Mechanism.** choke-point — `runningText` and `savedText` both build their shaper arm with this function and with nothing else, so the separator and the two precisions exist once. It is not exported: no other module can format a shaper for those two lines. test/shaping-applied-configured.test.ts compares the two lines for the same shaper, and has a red check for one that differs
+
+**Why.** RUNNING and SAVED sit one above the other so the operator can compare the board's shaper with the tpost file's (#288; Gabe, 2026-12-10: "yes, add S to SAVED"). SAVED said `ZVDDD F17.5` under RUNNING's `ZVDDD · F17.5 · S0.100`: one shaper read as two, and a damping that differed did not show at all
+
+**Debt — promotion.** a third caller in this file could still write the form by hand. Promote: a branded string type that only this function makes, taken by the card's two value elements
+
+`packages/ui/src/shaping/copy.ts:882`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
