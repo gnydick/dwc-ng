@@ -310,6 +310,10 @@ const readable = (read: CardRead | undefined): read is Readable =>
 type SessionWork = Partial<Pick<ToolResults, "measurement" | "sweep" | "candidates" | "verified">>;
 
 // Declared, never exported, no runtime value: see `__verified` above.
+declare const __cardTurn: unique symbol;
+/** Proof of holding the card's turn: see `the-card-mirror-changes-only-in-a-turn`. */
+type CardTurn = { readonly [__cardTurn]: true };
+
 declare const __overARead: unique symbol;
 /** A file's next contents, built over a read of that file. */
 type Written = ToolResults & { readonly [__overARead]: true };
@@ -412,16 +416,23 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	// An absent key means different things in the two, and both are the honest
 	// reading: absent from `cards` is "the card has not been read for this
 	// tool", absent from `staged` is "memory and card agree".
-	const [cards, setCardRead] = createStore<Record<number, CardRead | undefined>>({});
+	//
+	// The mirror's own setter is not a name in this factory: it is closed
+	// inside the function below, and `setCards` — which takes a `CardTurn`,
+	// see `the-card-mirror-changes-only-in-a-turn` — is the only way in.
+	const [cards, setCards] = ((): readonly [Record<number, CardRead | undefined>, (turn: CardTurn, tool: number, read: CardRead) => void] => {
+		const [mirror, setMirror] = createStore<Record<number, CardRead | undefined>>({});
+		// Replaced, never merged: a store write of an object lays it over the
+		// one already there, which would leave one arm's fields under
+		// another's kind.
+		return [mirror, (_turn, tool, read): void => {
+			batch(() => {
+				setMirror(tool, undefined);
+				setMirror(tool, read);
+			});
+		}];
+	})();
 	const [staged, setStaged] = createStore<Record<number, SessionWork | undefined>>({});
-	// Replaced, never merged: a store write of an object lays it over the one
-	// already there, which would leave one arm's fields under another's kind.
-	const setCards = (tool: number, read: CardRead): void => {
-		batch(() => {
-			setCardRead(tool, undefined);
-			setCardRead(tool, read);
-		});
-	};
 	const shown = (tool: number): ToolResults => {
 		const read = cards[tool];
 		return read !== undefined && read.kind === "file" ? read.results : emptyResults(tool);
@@ -520,13 +531,40 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	};
 
 	/**
-	 * One write to the card at a time, in the order they were asked for.
+	 * One exchange with the card at a time — a read or a write — in the order
+	 * they were asked for.
+	 *
+	 * @invariant the-card-mirror-changes-only-in-a-turn
+	 * @rung 7  capability object — `setCards`, the one setter of the card
+	 *          mirror that this factory can name, takes a `CardTurn`, whose brand key this module declares
+	 *          and never exports. `inTurn` is the one place a `CardTurn` is
+	 *          made, and it hands it to a job only when every exchange asked
+	 *          for earlier has ended. `load` has no other way to put what it
+	 *          read, so its download cannot be out while a write's upload is:
+	 *          a read that a write overtook is not a state this module can
+	 *          reach. Whatever lands on the mirror was read after every
+	 *          earlier write and before every later one
+	 * @why `load` ran beside the queue. A download asked for before an upload
+	 *      could answer after it, with the file as it was, and replace the
+	 *      mirror the write had just set. The next write was built over that
+	 *      old copy: it put back the shaper a Measure had switched off, and
+	 *      dropped a sweep a save had just written (#258 review; Gabe,
+	 *      2026-12-09: "yes, fix it in 258")
+	 * @limit the brand is defeated by `as CardTurn`, as every TypeScript brand
+	 *        is, and a job that kept its turn in a variable could use it after
+	 *        its turn had ended: the type does not expire.
+	 *        test/shaping-results-stale-load.test.ts backstops both through a
+	 *        card that holds a download open across a write
+	 * @note one queue for every tool. A read of T1 waits for a write of T0.
+	 *       The board serves very few requests at once, so nothing is lost
 	 *
 	 * @invariant results-writes-do-not-interleave
 	 * @rung 6  choke-point — `upload` is called in `writeFile` alone, and
 	 *          `writeFile` is called only from inside `write`'s turn. A writer
 	 *          decides what to write when its turn comes, so it reads a card
-	 *          mirror every earlier write has already updated
+	 *          mirror every earlier write has already updated, and that no
+	 *          read asked for before it can still change
+	 *          (`the-card-mirror-changes-only-in-a-turn`)
 	 * @why the file is one document and there are two writers of it: a save,
 	 *      which writes the session's work, and a board fact, which writes one
 	 *      field. Run side by side, the second to land would put back the file
@@ -536,8 +574,9 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	 *       branded path only `writeFile` can address
 	 */
 	let writes: Promise<void> = Promise.resolve();
-	const inTurn = (job: () => Promise<void>): Promise<void> => {
-		const mine = writes.then(job);
+	const inTurn = (job: (turn: CardTurn) => Promise<void>): Promise<void> => {
+		// The one place a turn is made.
+		const mine = writes.then(() => job({} as CardTurn));
 		writes = mine.catch(() => undefined);
 		return mine;
 	};
@@ -589,13 +628,13 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 	 * @note a file this build cannot PARSE is refused too. It may be a newer
 	 *       build's. Until this change a save wrote over it
 	 */
-	const write = (tool: number, part: () => { work: SessionWork | undefined; fact: { readonly applied: ShaperSpec | null } | undefined } | null, done: (written: Written) => void): Promise<void> => inTurn(async () => {
+	const write = (tool: number, part: () => { work: SessionWork | undefined; fact: { readonly applied: ShaperSpec | null } | undefined } | null, done: (written: Written) => void): Promise<void> => inTurn(async turn => {
 		const asked = part();
 		if (asked === null) return;
 		// Not read, or the last read failed: read it now, once. A save is
 		// then its own retry, and a tool nobody loaded is read before it is
 		// written.
-		if (!readable(unwrap(cards)[tool])) await loadFromCard(conn, tool, read => setCards(tool, read));
+		if (!readable(unwrap(cards)[tool])) await loadFromCard(conn, tool, read => setCards(turn, tool, read));
 		const read = unwrap(cards)[tool];
 		if (!readable(read)) {
 			throw new ResultsWriteRefused(read !== undefined && read.kind === "failed"
@@ -607,7 +646,7 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 		batch(() => {
 			// Only now, past the upload: this is the one moment the card and
 			// memory are known to hold the same thing.
-			setCards(tool, { kind: "file", results: written });
+			setCards(turn, tool, { kind: "file", results: written });
 			if (asked.fact !== undefined && unwrap(owed)[tool] === asked.fact) setOwed(tool, undefined);
 			done(written);
 		});
@@ -634,7 +673,9 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 		load: async (tool: number): Promise<void> => {
 			setLoading(true);
 			try {
-				await loadFromCard(conn, tool, read => setCards(tool, read));
+				// In its turn, like a write: a read that a write overtook
+				// would put the file as it was back on the mirror.
+				await inTurn(turn => loadFromCard(conn, tool, read => setCards(turn, tool, read)));
 			} finally {
 				setLoading(false);
 			}

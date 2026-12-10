@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 213 invariants · 186 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 214 invariants · 187 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1345,7 +1345,7 @@ in the diff that drops it.
 
 **Debt — promotion.** one field today. A second board fact would need its own member here and its own line in `resultsFor`, and nothing makes whoever adds it choose this container over `staged` — a new bypass route, which is what rung 6 fails to. Promote to 7 by splitting `ToolResults` into a session part and a machine part, so a board fact has no setter that addresses `staged` at all
 
-`packages/ui/src/shaping/store.ts:432`
+`packages/ui/src/shaping/store.ts:443`
 
 ### `shaping/a-capture-is-proved-not-named` — rung 6
 
@@ -1429,7 +1429,7 @@ in the diff that drops it.
 
 **Why.** a failed read was stored as an empty record — the same value as "no file" — and unsaved work was a whole record built on it. A dropped request at load, then any save, replaced a tool's measurement, sweep and ranking with whatever the session had made since. Round 2 of #258 added a write nobody asks for, which made the exposure larger (Gabe, 2026-12-09: "yes, fix it in 258"). The same rule as the configuration file's (#198): read, lay the change over what was read, and refuse when the read failed @limit the brand is defeated by `as Written`, as every TypeScript brand is. test/shaping-results-read-failed.test.ts backstops the two writers through a card that fails its reads @note a file this build cannot PARSE is refused too. It may be a newer build's. Until this change a save wrote over it
 
-`packages/ui/src/shaping/store.ts:569`
+`packages/ui/src/shaping/store.ts:608`
 
 ### `shaping/absence-of-a-file-is-not-evidence-about-memory` — rung 6
 
@@ -1455,7 +1455,7 @@ in the diff that drops it.
 
 **Debt — promotion.** the session part is now a type with no `applied` field, which is the split `a-board-fact-outlives-a-discard` owed. What is left is that `applied` and `resultsFor` are two functions that must agree; promote to 7 by returning the reading itself in place of the field
 
-`packages/ui/src/shaping/store.ts:475`
+`packages/ui/src/shaping/store.ts:486`
 
 ### `shaping/capture-text-has-one-loader` — rung 6
 
@@ -1731,13 +1731,13 @@ in the diff that drops it.
 
 ### `shaping/results-writes-do-not-interleave` — rung 6
 
-**Mechanism.** choke-point — `upload` is called in `writeFile` alone, and `writeFile` is called only from inside `write`'s turn. A writer decides what to write when its turn comes, so it reads a card mirror every earlier write has already updated
+**Mechanism.** choke-point — `upload` is called in `writeFile` alone, and `writeFile` is called only from inside `write`'s turn. A writer decides what to write when its turn comes, so it reads a card mirror every earlier write has already updated, and that no read asked for before it can still change (`the-card-mirror-changes-only-in-a-turn`)
 
 **Why.** the file is one document and there are two writers of it: a save, which writes the session's work, and a board fact, which writes one field. Run side by side, the second to land would put back the file the first had just replaced
 
 **Debt — promotion.** nothing stops a third writer calling `conn.upload` beside these. Promote with `results-persist-through-one-writer`'s own debt: a branded path only `writeFile` can address
 
-`packages/ui/src/shaping/store.ts:525`
+`packages/ui/src/shaping/store.ts:561`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
@@ -1772,6 +1772,14 @@ in the diff that drops it.
 **Why.** the first version of this had the button's `disabled` on one expression and its caption on another; they agree until someone edits one of them, and the failure mode is a control that looks available and does nothing
 
 `packages/ui/src/shaping/steps.ts:12`
+
+### `shaping/the-card-mirror-changes-only-in-a-turn` — rung 7
+
+**Mechanism.** capability object — `setCards`, the one setter of the card mirror that this factory can name, takes a `CardTurn`, whose brand key this module declares and never exports. `inTurn` is the one place a `CardTurn` is made, and it hands it to a job only when every exchange asked for earlier has ended. `load` has no other way to put what it read, so its download cannot be out while a write's upload is: a read that a write overtook is not a state this module can reach. Whatever lands on the mirror was read after every earlier write and before every later one
+
+**Why.** `load` ran beside the queue. A download asked for before an upload could answer after it, with the file as it was, and replace the mirror the write had just set. The next write was built over that old copy: it put back the shaper a Measure had switched off, and dropped a sweep a save had just written (#258 review; Gabe, 2026-12-09: "yes, fix it in 258") @limit the brand is defeated by `as CardTurn`, as every TypeScript brand is, and a job that kept its turn in a variable could use it after its turn had ended: the type does not expire. test/shaping-results-stale-load.test.ts backstops both through a card that holds a download open across a write @note one queue for every tool. A read of T1 waits for a write of T0. The board serves very few requests at once, so nothing is lost
+
+`packages/ui/src/shaping/store.ts:537`
 
 ### `shaping/the-sentence-and-the-save-gate-are-one-value` — rung 8
 
