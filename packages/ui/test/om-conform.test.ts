@@ -118,12 +118,12 @@ test("conform COMPLETES a subtree from defaults — which a partial patch must n
 // summary reads shaping.amplitudes[i]/delays[i] pairwise, and the accelerometer
 // presence decides whether a board can be captured from at all — so the gate
 // owes them the same promised shape it owes job.layers.
-test("a move subtree with no shaping conforms to the off shaper", () => {
+test("a move subtree with no shaping conforms to a shaper the board has not reported — not to off", () => {
 	const move = conformModelKey("move", { axes: [], extruders: [] });
 	assert.ok(move.ok);
 	if (move.ok) {
 		const shaping = (move.value as Record<string, unknown>).shaping as Record<string, unknown>;
-		assert.deepEqual(shaping, { type: "none", frequency: 0, damping: 0, amplitudes: [], delays: [] });
+		assert.deepEqual(shaping, { type: "", frequency: 0, damping: 0, amplitudes: [], delays: [] });
 	}
 });
 
@@ -164,7 +164,7 @@ test("a served shaper passes through intact", () => {
 	}
 });
 
-test("a mis-typed shaper falls back to the off shaper's fields, not to strings", () => {
+test("a mis-typed shaper falls back to the unreported shaper's fields, not to strings", () => {
 	const move = conformModelKey("move", {
 		axes: [], extruders: [],
 		shaping: { type: 7, frequency: "52", damping: null, amplitudes: "x", delays: [1, "2"] },
@@ -172,7 +172,7 @@ test("a mis-typed shaper falls back to the off shaper's fields, not to strings",
 	assert.ok(move.ok);
 	if (move.ok) {
 		const s = (move.value as Record<string, unknown>).shaping as Record<string, unknown>;
-		assert.equal(s.type, "none", "a non-string type is not a shaper name");
+		assert.equal(s.type, "", "a non-string type is not a shaper name — and not the board saying off");
 		assert.equal(s.frequency, 0);
 		assert.equal(s.damping, 0);
 		assert.deepEqual(s.amplitudes, []);
@@ -188,7 +188,7 @@ test("a shaping key that is not an object costs the shaper, not the move subtree
 	if (move.ok) {
 		const v = move.value as Record<string, unknown>;
 		assert.deepEqual(v.axes, [{ letter: "X" }], "the rest of the subtree survives");
-		assert.deepEqual((v.shaping as Record<string, unknown>).type, "none");
+		assert.deepEqual((v.shaping as Record<string, unknown>).type, "", "not reported: \"none\" would say the board is off, on no evidence");
 	}
 });
 

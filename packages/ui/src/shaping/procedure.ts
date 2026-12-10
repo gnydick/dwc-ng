@@ -198,13 +198,6 @@ type Step = {
 	 * that records nothing" is not a shape this type can hold.
 	 */
 	readonly capture?: CaptureExpectation;
-	/**
-	 * The shaper this step states, when stating one is what it does — `null`
-	 * is `M593 P"none"`. Set by `shaperStep` and by nothing else, from the
-	 * same `measuredThrough` value its G-code is built from, so what the run
-	 * tells its watcher and what it sends cannot be two answers.
-	 */
-	readonly states?: { readonly through: ShaperSpec | null };
 	readonly label: string;
 	readonly expectPosition: Point;
 	/**
@@ -302,19 +295,12 @@ export type ShaperAfterRun = "put-back" | "left-off";
  * stops wherever it was and the restore still goes out — it just has nobody
  * left to tell.
  *
- * `step` carries `shaper` on the one step that states a shaper, BEFORE its
- * code goes out. Before, because the watcher records it (the tool's applied
- * shaper is cleared when the disable is stated) and the two mistakes are not
- * the same size: a record cleared for a code the board never took costs one
- * word in a table, while a record kept for a code the board did take hides
- * the screen's warning on a machine with shaping off.
- *
  * `done` and `failed` are not exclusive: a run can finish every step and THEN
  * fail to put the machine back. Those are two separate facts about the machine
  * and are reported as two events rather than collapsed into one verdict.
  */
 export type ProcEvent =
-	| { readonly kind: "step"; readonly index: number; readonly label: string; readonly shaper?: { readonly through: ShaperSpec | null } }
+	| { readonly kind: "step"; readonly index: number; readonly label: string }
 	| { readonly kind: "capture"; readonly file: string; readonly csv: string }
 	| { readonly kind: "restored"; readonly shaper: ShaperAfterRun }
 	| { readonly kind: "done" }
@@ -565,9 +551,7 @@ export class Procedure {
 					return;
 				}
 
-				yield step.states === undefined
-					? { kind: "step", index, label: step.label }
-					: { kind: "step", index, label: step.label, shaper: step.states };
+				yield { kind: "step", index, label: step.label };
 
 				// Before the codes go out, so a board that cannot prove a capture
 				// is refused while the carriage is still standing still.
@@ -1597,7 +1581,7 @@ function shaperStep(plan: Plan, at: Point, settleMs: number): Step {
 	const spec = measuredThrough(plan);
 	// The connector's own flat budget: one `M593` is one short code, and there
 	// is nothing about this step for a number of its own to describe.
-	const common = { expectPosition: at, sendBudgetMs: undefined, settleMs, states: { through: spec } };
+	const common = { expectPosition: at, sendBudgetMs: undefined, settleMs };
 	return spec === null
 		? { codes: [cmd.shapingOff()], label: "shaper none", ...common }
 		: { codes: [cmd.inputShaping(spec)], label: `shaper ${spec.type}`, ...common };

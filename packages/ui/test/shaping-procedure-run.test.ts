@@ -136,7 +136,7 @@ test("step events carry the index and the label the progress strip shows", async
 	const r = ready();
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.deepEqual(events.filter((e) => e.kind === "step"), [
-		{ kind: "step", index: 0, label: "shaper none", shaper: { through: null } },
+		{ kind: "step", index: 0, label: "shaper none" },
 		{ kind: "step", index: 1, label: "X+ 200 mm/s (1/1)" },
 		{ kind: "step", index: 2, label: "X- 200 mm/s (1/1)" },
 	]);

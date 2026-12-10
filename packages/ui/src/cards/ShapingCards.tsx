@@ -97,7 +97,7 @@ import { longestCapture, plannedSegments, type CaptureWindow, type Plan, type Pl
 import { captureNameRange, defaultPrefix, envelopeText, plannedCaptureCount, RUN_KINDS, runOrigin, runPlans, safePrefix, type RunKind, type RunRequest } from "../shaping/runPlan.ts";
 import { commitMotionField, MOTION_FIELDS } from "../shaping/motionFields.ts";
 import { motionBad, motionBusy, motionProgress } from "../shaping/motionRun.ts";
-import { shaperLive, shapingOffUnfinished } from "../shaping/shapingOff.ts";
+import { shaperRunning, shapingIsOff } from "../shaping/shapingOff.ts";
 import { fitCapturesOf, runMotion } from "../shaping/runner.ts";
 import { planarPosition, travelAcceleration } from "../shaping/preconditions.ts";
 import { MAP_STAGE_STYLE, mapPoint, mapSummary, mapView, type MapView } from "../charts/mapData.ts";
@@ -368,11 +368,11 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	/** What ABORT did, for the reserved slot in the Steps caption row. "" while
 	 *  there is nothing to say, which is also what RESET returns it to. */
 	const said = (): string => abortStateText(svc.abortState());
-	/** The constant warning (#258): shaping is off and this tool has no shaper
-	 *  applied. "" while there is nothing to warn about, and while the tool's
-	 *  file is still unread. One predicate decides it (shaping/shapingOff.ts)
-	 *  from the board and the store's reading of what is applied. */
-	const off = (): string => shapingOffText(shapingOffUnfinished(shaping(), svc.applied()));
+	/** The constant warning (#258): the board reports shaping off. "" while it
+	 *  reports a shaper, and until it has reported at all. One predicate
+	 *  decides it (shaping/shapingOff.ts) from the board alone: the
+	 *  tool's results file is not the machine, and is not asked. */
+	const off = (): string => shapingOffText(shapingIsOff(shaping()));
 
 	const inputsFor = (spec: StepSpec): StepInputs => ({
 		refusal: svc.gate(),
@@ -412,7 +412,7 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 			<p class="shp-active">
 				<span class="shp-cap">Running</span>
 				<Show
-					when={shaperLive(shaping())}
+					when={shaperRunning(shaping())}
 					fallback={<span class="shp-nil">no shaper configured</span>}
 				>
 					<span class="shp-mono">
@@ -846,9 +846,6 @@ export function ShapingCaptureBody(props: { ctx: CardCtx }) {
 				tool: runTool,
 				prefix: safeName(),
 				report: slot.report,
-				// What the run does to the machine's shaper is written against
-				// the tool it was started for — the same read as `tool` above.
-				shaperStated: through => slot.shaperStated(runTool, through),
 				signal: slot.signal,
 				// The operator's ABORT and RESET reach the run through this and
 				// nothing else (control/machineAbort.ts).

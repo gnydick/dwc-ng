@@ -7,12 +7,16 @@
  * fact that a Measure switched shaping off). A dropped request followed by a
  * Measure then replaced a real file with an empty one.
  *
+ * Round 5 took that write out of the run (the warning reads the board). The
+ * fact-only write stays for a record whose save did not land, and so do these
+ * rules, for it and for the operator's save.
+ *
  * The rule, and each line of it has a check here that is shown able to fail:
  *   1. a write goes out only over a file this page has read: a real "not
  *      found" is a read (there is nothing to lose), a failed transfer is not;
  *   2. that holds for the automatic fact write AND for the operator's save;
  *   3. a refused write is said on the screen, and the fact it carried still
- *      drives the warning;
+ *      stands in the store;
  *   4. once the file can be read again, what was built meanwhile is laid over
  *      the REAL file, not over the empty one this page had assumed.
  */
@@ -21,7 +25,6 @@ import assert from "node:assert/strict";
 import { createRoot } from "solid-js";
 import { type Connector, FileNotFoundError, OperationFailedError } from "@dwc-ng/connector";
 
-import { shapingOffUnfinished } from "../src/shaping/shapingOff.ts";
 import { createShapingStore } from "../src/shaping/store.ts";
 import { emptyResults, RESULTS_PATH, type ToolResults } from "../src/shaping/results.ts";
 import { parseResults, serializeResults } from "../src/shaping/resultsCodec.ts";
@@ -30,7 +33,6 @@ import { hz, mmPerS } from "../src/shaping/engine/units.ts";
 import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
 import type { SweepMatrix } from "../src/shaping/engine/sweep.ts";
 import { candidateFor } from "../src/shaping/engine/rank.ts";
-import { NO_SHAPER } from "./helpers/shapingMachine.ts";
 import { measuredUnder, prototypeFingerprint, stubShapingBase } from "./helpers/shaping.ts";
 
 const SPEC: ShaperSpec = { type: "zvd", F: hz(40), S: 0.1 };
@@ -99,9 +101,21 @@ async function turns(n = 200): Promise<void> {
 	for (let i = 0; i < n; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
 }
 
+/**
+ * Record that the tool's results record holds no shaper, and ask for the
+ * fact-only write — what the store's `load` does for a record whose own save
+ * did not land. No run does this any more (#258 round 5: the warning reads the
+ * board), so the test states it directly: the subject here is the WRITE's
+ * rules.
+ */
+const factWrite = (svc: ReturnType<typeof shapingService>): void => {
+	svc.store.setApplied(0, null);
+	void svc.store.saveApplied(0).catch(() => undefined);
+};
+
 /* ------------------------------------------------- 1. the automatic write */
 
-test("a failed read, then a Measure: the results file is NOT written, the screen says so, and the warning stands", async () => {
+test("a failed read, then a fact write: the results file is NOT written, the screen says so, and the fact stands", async () => {
 	await createRoot(async dispose => {
 		const c = cardWithFile();
 		const before = c.files.get(PATH);
@@ -109,26 +123,26 @@ test("a failed read, then a Measure: the results file is NOT written, the screen
 		const svc = shapingService({ ...stubShapingBase(), connector: c.connector });
 		await svc.store.load(0);
 
-		svc.beginMotion()!.shaperStated(0, null);
+		factWrite(svc);
 		await turns();
 
 		assert.deepEqual(c.uploads, [], "nothing may be written over a file this page could not read");
 		assert.equal(c.files.get(PATH), before);
-		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.store.applied(0)), true, "the run switched shaping off: that is known whatever the card said");
+		assert.deepEqual(svc.store.applied(0), { kind: "known", applied: null }, "the fact is known whatever the card said");
 		assert.match(svc.store.error(), /tool0\.json/, "the operator is told which file");
 		assert.match(svc.store.error(), /not written|could not be read/i);
 		dispose();
 	});
 });
 
-test("positive control: a real 'not found', then a Measure on a tool this page applied a shaper to, DOES write", async () => {
+test("positive control: a real 'not found', then a fact write on a tool this page recorded a shaper for, DOES write", async () => {
 	await createRoot(async dispose => {
 		const c = card();
 		const svc = shapingService({ ...stubShapingBase(), connector: c.connector });
 		await svc.store.load(0);
 		await svc.applyShaper(0, SPEC, "send");
 		c.uploads.length = 0;
-		svc.beginMotion()!.shaperStated(0, null);
+		factWrite(svc);
 		await turns();
 		assert.deepEqual(c.uploads, [PATH], "this fixture sees a write when one is allowed");
 		assert.equal(c.on().applied, null);
@@ -179,13 +193,12 @@ test("a save on a tool this page never read reads the file first, and lays the w
 
 /* ------------------------------------------------------- 3. what is shown */
 
-test("a failed read is not 'nothing applied': no warning is raised on it, and the screen says the file could not be read", async () => {
+test("a failed read is not an empty record, and the screen says the file could not be read", async () => {
 	const c = cardWithFile();
 	c.breakReads(true);
 	const store = createShapingStore(c.connector);
 	await store.load(0);
 	assert.deepEqual(store.applied(0), { kind: "unread" });
-	assert.equal(shapingOffUnfinished(NO_SHAPER, store.applied(0)), false);
 	assert.match(store.error(), /tool0\.json could not be read/);
 });
 
@@ -207,7 +220,7 @@ test("the file reads again: the owed fact goes onto the REAL file, and the sente
 		c.breakReads(true);
 		const svc = shapingService({ ...stubShapingBase(), connector: c.connector });
 		await svc.store.load(0);
-		svc.beginMotion()!.shaperStated(0, null);
+		factWrite(svc);
 		await turns();
 		assert.deepEqual(c.uploads, [], "the fixture: refused while unread");
 
@@ -219,7 +232,6 @@ test("the file reads again: the owed fact goes onto the REAL file, and the sente
 		assert.equal(c.on().applied, null, "the fact is on the card");
 		assert.equal(c.on().candidates.length, 1, "and the saved ranking is still in the file");
 		assert.equal(svc.store.error(), "");
-		assert.equal(shapingOffUnfinished(NO_SHAPER, svc.store.applied(0)), true);
 		dispose();
 	});
 });
