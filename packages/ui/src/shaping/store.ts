@@ -168,13 +168,17 @@ export function verifyAnalysis(baseline: Fingerprint, candidate: Candidate, meas
 /**
  * What is applied to a tool, as far as this page can know.
  *
+ * This is the results file's RECORD, not the machine. The shaper the board is
+ * running now is the board's own `move.shaping`, and the shaping-off warning
+ * reads that alone (shaping/shapingOff.ts; Gabe, 2026-12-09: "the file
+ * shouldn't be the source, the state of the machine should be the source").
+ *
  * `unread` is NOT `known` with nothing in it, and the two are separate arms
  * so that no reader can take one for the other: until the card's file has been
  * read for a tool, "no applied shaper" is a statement about this page's
- * memory and says nothing about the machine (#258: the shaping-off warning
- * spoke for a tool whose file, still on its way, said a shaper was applied).
- * A board fact recorded here (`setApplied`) is `known` whatever the card has
- * or has not said: this page watched it happen.
+ * memory and says nothing about the record. A fact recorded here
+ * (`setApplied`) is `known` whatever the card has or has not said: this page
+ * watched it happen.
  */
 export type AppliedReading =
 	| { readonly kind: "unread" }
@@ -197,8 +201,8 @@ export type ShapingStore = {
 	/**
 	 * What is applied to a tool, or that the card has not been read for it
 	 * yet. The ONE reading of that fact: `resultsFor(tool).applied` is derived
-	 * from it, so the record a card shows and the warning beside it cannot
-	 * come to different conclusions.
+	 * from it, so two cards showing the record cannot come to different
+	 * conclusions.
 	 */
 	applied(tool: number): AppliedReading;
 	/** True while this tool holds anything the results file does not have yet:
@@ -266,8 +270,10 @@ export type ShapingStore = {
 	 * card's own file with its `applied` replaced. Unsaved work is not
 	 * written and stays unsaved.
 	 *
-	 * For a board change nobody is going to save — a run that switched shaping
-	 * off (#258; Gabe, 2026-12-09: the fact must survive a page reload).
+	 * For a fact whose own save did not land: `load` calls this when it
+	 * finds one still recorded. No run calls it — a Measure or a Sweep that
+	 * switches shaping off writes nothing here, because the warning for that
+	 * reads the board (#258).
 	 * Rejects with `ResultsWriteRefused`, having written nothing, when the
 	 * file could not be read first, and rejects when the upload did. Either
 	 * way the fact stays recorded here, and the next `load` or `save` writes
@@ -484,22 +490,19 @@ export function createShapingStore(conn: ResultsConnector): ShapingStore {
 
 	/**
 	 * @invariant applied-is-read-from-one-place
-	 * @rung 6  choke-point — `applied` above is the one reading of what is on
-	 *          the machine for a tool: the board-fact container, else the card
+	 * @rung 6  choke-point — `applied` above is the one reading of a tool's
+	 *          record: the board-fact container, else the card
 	 *          mirror, else UNREAD. `resultsFor` takes its `applied` field from
 	 *          that reading, and `staged` has no such field to answer with
-	 *          (`SessionWork`). So unsaved work cannot answer for the machine,
-	 *          and the warning's
-	 *          predicate (shaping/shapingOff.ts), which takes an
-	 *          `AppliedReading` and not a record, cannot be handed a guess: a
-	 *          `ToolResults` does not have the type.
-	 *          test/shaping-off-survives-reload.test.ts walks card, unsaved
+	 *          (`SessionWork`). So unsaved work cannot answer for the
+	 *          record.
+	 *          test/shaping-applied-fact-write.test.ts walks card, unsaved
 	 *          work and board fact and compares the two readings at each step
 	 * @why a results entry is written whole (`patch`), so unsaved work carries
 	 *      a copy of `applied`. Once a board fact could be written to the card
 	 *      on its own (`saveApplied`) and retired, that copy was the next thing
-	 *      `resultsFor` returned — the shaper a Measure had just switched off,
-	 *      back on the screen
+	 *      `resultsFor` returned — a record the fact had just replaced, back
+	 *      on the screen
 	 * @debt the session part is now a type with no `applied` field, which is
 	 *       the split `a-board-fact-outlives-a-discard` owed. What is left is
 	 *       that `applied` and `resultsFor` are two functions that must agree;

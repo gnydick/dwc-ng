@@ -119,7 +119,7 @@ in the diff that drops it.
 
 **Mechanism.** choke-point — the three flows here that change the board or the card (`applyShaper`, `saveMeasurement`, `saveVerified`) run through `Epoch.commit` (util/epoch.ts), which is the one place the order is written: `prepare` is held on the lease, then `effect` and `record` run to the end and are handed NO lease — so there is nothing in their scope to stop them with — and only `screen` gets the lease back. A RESET during `prepare` ends the flow with nothing changed; a RESET after it cannot stop the record. test/shaping-supersede.test.ts holds the effect open across a RESET, lets the board accept it, and reads the store, the macro cache and the uploads; test/epoch.test.ts pins `commit` itself
 
-**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so Two things keep the record standing after that. What `record` stores for an apply is a board fact, which RESET's discard of unsaved work cannot reach (shaping/store.ts `a-board-fact-outlives-a-discard`). And when the change was made but writing it to the card failed, `commit` says so (`changed`) and the apply reports it to the CURRENT session rather than through its own, possibly dead, lease @note a RUN is the fourth thing that changes the board's shaper, and it is not one of these flows: it is `Procedure.run`, which has no lease at all. What it changes is written down by `MotionSlot.shaperStated`, which takes no lease either and writes the same board-fact container (#258)
+**Why.** RESET supersedes what is in flight, and a flow that stopped dead on being superseded left an M593 on the machine, or a rewritten tpost<N>.g on the card, with no record of it anywhere and nothing on the reset screen to say so Two things keep the record standing after that. What `record` stores for an apply is a board fact, which RESET's discard of unsaved work cannot reach (shaping/store.ts `a-board-fact-outlives-a-discard`). And when the change was made but writing it to the card failed, `commit` says so (`changed`) and the apply reports it to the CURRENT session rather than through its own, possibly dead, lease @note a RUN is the fourth thing that changes the board's shaper, and it is not one of these flows: it is `Procedure.run`, which has no lease at all. What it changes is NOT written down anywhere: the board reports its own shaper, and the screen's warning reads that and nothing else (#258, shaping/shapingOff.ts)
 
 **Debt — promotion.** nothing makes a NEW board-changing flow use `commit` rather than `task` — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing the connector's write methods to this service only inside `commit`'s `effect`, so a write outside one does not compile
 
@@ -1325,7 +1325,7 @@ in the diff that drops it.
 
 **Debt — promotion.** two routes in means the gate is not a gate, and om/speeds.ts re-parses currentMove at the point of DISPLAY to cover the ungated one — a second mechanism for the same property, i.e. the drift hazard. CORRECTED 2026-08-01. This used to say "promote by routing both through one entry that brands what it produces". Following that literally would have introduced a bug, measured rather than reasoned about: this function FILLS IN defaults for absent arrays, so conforming a PARTIAL patch invents them. conformModelKey("heat", { heaters: [...] }) returns that patch plus bedHeaters: [] and chamberHeaters: [], and deep-merging those empties over the store wipes the real lists — on this machine the bed heater would vanish from the UI mid-print. Pinned by test/om-conform.test.ts. The two routes are not one operation with two callers. A wholesale subtree may be completed from defaults because it IS the whole truth; a live patch may never be, because absence there means "unchanged", not "empty". The real promotion is a conform that distinguishes the two — filling only on replacement — and only then can both share an entry. Until that exists, speeds.ts's second parse is load bearing and must not be deleted as redundant.
 
-`packages/ui/src/om/types.ts:557`
+`packages/ui/src/om/types.ts:563`
 
 ### `om/position-frame-is-one-row` — rung 7
 
@@ -1345,7 +1345,7 @@ in the diff that drops it.
 
 **Debt — promotion.** one field today. A second board fact would need its own member here and its own line in `resultsFor`, and nothing makes whoever adds it choose this container over `staged` — a new bypass route, which is what rung 6 fails to. Promote to 7 by splitting `ToolResults` into a session part and a machine part, so a board fact has no setter that addresses `staged` at all
 
-`packages/ui/src/shaping/store.ts:443`
+`packages/ui/src/shaping/store.ts:449`
 
 ### `shaping/a-capture-is-proved-not-named` — rung 6
 
@@ -1353,7 +1353,7 @@ in the diff that drops it.
 
 **Why.** RRF creates the file and then streams the samples into it off the CAN toolboard, so the directory entry exists long before its contents do. On 2026-08-23 a sweep took the name as proof, accepted pass 1 while the board was still writing it, and pass 2's M956 queued behind that write until the run died one capture in. A name proves a file was CREATED and says nothing about whether a capture FINISHED — and a half-written file fits to a confident, wrong frequency The budget comes off the WATCH, which got it from the same `CaptureTiming` that sized the M956. A flat budget was a false failure waiting for a longer recording: at 5,700 samples the file legitimately cannot exist for 4.2 s, and "no capture appeared" would have been reported for a run that was working.
 
-`packages/ui/src/shaping/procedure.ts:2090`
+`packages/ui/src/shaping/procedure.ts:2074`
 
 ### `shaping/a-filter-finds-rows-it-does-not-choose-them` — rung 6
 
@@ -1379,7 +1379,7 @@ in the diff that drops it.
 
 **Debt — promotion.** held by this file having one sender, which is inspection plus the `sendCode(` fence (test/shaping-motion-fence.test.ts) keeping every OTHER shaping file out. Promote by handing `run` a connector wrapper that refuses once halted, so a second send site inside this file would be stopped too
 
-`packages/ui/src/shaping/procedure.ts:1875`
+`packages/ui/src/shaping/procedure.ts:1859`
 
 ### `shaping/a-reported-rate-is-parsed-or-absent` — rung 7
 
@@ -1429,7 +1429,7 @@ in the diff that drops it.
 
 **Why.** a failed read was stored as an empty record — the same value as "no file" — and unsaved work was a whole record built on it. A dropped request at load, then any save, replaced a tool's measurement, sweep and ranking with whatever the session had made since. Round 2 of #258 added a write nobody asks for, which made the exposure larger (Gabe, 2026-12-09: "yes, fix it in 258"). The same rule as the configuration file's (#198): read, lay the change over what was read, and refuse when the read failed @limit the brand is defeated by `as Written`, as every TypeScript brand is. test/shaping-results-read-failed.test.ts backstops the two writers through a card that fails its reads @note a file this build cannot PARSE is refused too. It may be a newer build's. Until this change a save wrote over it
 
-`packages/ui/src/shaping/store.ts:608`
+`packages/ui/src/shaping/store.ts:611`
 
 ### `shaping/absence-of-a-file-is-not-evidence-about-memory` — rung 6
 
@@ -1449,13 +1449,13 @@ in the diff that drops it.
 
 ### `shaping/applied-is-read-from-one-place` — rung 6
 
-**Mechanism.** choke-point — `applied` above is the one reading of what is on the machine for a tool: the board-fact container, else the card mirror, else UNREAD. `resultsFor` takes its `applied` field from that reading, and `staged` has no such field to answer with (`SessionWork`). So unsaved work cannot answer for the machine, and the warning's predicate (shaping/shapingOff.ts), which takes an `AppliedReading` and not a record, cannot be handed a guess: a `ToolResults` does not have the type. test/shaping-off-survives-reload.test.ts walks card, unsaved work and board fact and compares the two readings at each step
+**Mechanism.** choke-point — `applied` above is the one reading of a tool's record: the board-fact container, else the card mirror, else UNREAD. `resultsFor` takes its `applied` field from that reading, and `staged` has no such field to answer with (`SessionWork`). So unsaved work cannot answer for the record. test/shaping-applied-fact-write.test.ts walks card, unsaved work and board fact and compares the two readings at each step
 
-**Why.** a results entry is written whole (`patch`), so unsaved work carries a copy of `applied`. Once a board fact could be written to the card on its own (`saveApplied`) and retired, that copy was the next thing `resultsFor` returned — the shaper a Measure had just switched off, back on the screen
+**Why.** a results entry is written whole (`patch`), so unsaved work carries a copy of `applied`. Once a board fact could be written to the card on its own (`saveApplied`) and retired, that copy was the next thing `resultsFor` returned — a record the fact had just replaced, back on the screen
 
 **Debt — promotion.** the session part is now a type with no `applied` field, which is the split `a-board-fact-outlives-a-discard` owed. What is left is that `applied` and `resultsFor` are two functions that must agree; promote to 7 by returning the reading itself in place of the field
 
-`packages/ui/src/shaping/store.ts:486`
+`packages/ui/src/shaping/store.ts:492`
 
 ### `shaping/capture-text-has-one-loader` — rung 6
 
@@ -1647,7 +1647,7 @@ in the diff that drops it.
 
 **Debt — promotion.** the NUMBER is a reading of the wire format, not a measurement: RRF's source is not vendored here and its M956 docs state no bound. Promote by walking a real toolboard up until it refuses and pinning the value that came back, or by citing the firmware's own field width. Until then the claim is only that the UI refuses before the board does, which holds for any true bound at or below this one
 
-`packages/ui/src/shaping/procedure.ts:1051`
+`packages/ui/src/shaping/procedure.ts:1035`
 
 ### `shaping/one-answer-to-which-line-is-the-shaper` — rung 6
 
@@ -1663,7 +1663,7 @@ in the diff that drops it.
 
 **Why.** the constant this replaced was 1500 ms of dwell beside a free-floating `samples` setting, and on 2026-08-23 a sweep recorded 7.5 s against it — every following pass landed inside the previous pass's file. The two numbers had no way to know about each other, and neither knew about the move
 
-`packages/ui/src/shaping/procedure.ts:1095`
+`packages/ui/src/shaping/procedure.ts:1079`
 
 ### `shaping/one-motion-field-table` — rung 6
 
@@ -1707,7 +1707,7 @@ in the diff that drops it.
 
 **Why.** the machine's prior shaper and tool are knowable only BEFORE the run changes them. A restore derived from live state after a verify pass would faithfully re-apply the candidate under test and leave the operator believing the machine was back to baseline — a wrong belief about a setting that changes every subsequent print @note `runPrior` is a PARAMETER and not `pre.priorShaping`, and the difference is a live bug in every multi-leg run. A Measure run is two legs (runPlan.ts, one ring per axis), each its own Procedure built from its own fresh `Preconditions.read` — and that read takes the shaper off the POLLED object model, which the run's own codes have been changing. Leg 1 states its shaper, the poll catches up during leg 1's several seconds of captures, and leg 2 reads that statement back as the thing to restore to: the CANDIDATE after a verify leg, so an unproven shaper is left installed under "the machine's shaper is back as it was found" (copy.ts), because the restore was sent and sending it is all the screen can see. (A baseline had the same bug with `none` until #258 stopped it restoring a shaper at all.) Making it an argument forces the caller to say WHICH reading it means, and a run has exactly one to give: the one from before it touched anything. @note the SHAPER and the TOOL are the whole of what this puts back, and the other thing a run touches — the accelerometer — is deliberately absent rather than forgotten (#43). RRF has no command that cancels an armed M956 (reference/duet-gcode.md, M956), so there is nothing this array could hold that would disarm one; a restore that "covers everything the run touched" cannot be written for the accelerometer, only for the shaper. What covers the accelerometer instead is `cmd.captureMove`: an arm and the move that consumes it are ONE command and one request, so a run cannot end with a pending capture on the board and there is no state left for a `finally` to undo. That is the stronger of the two mechanisms and the reason the weaker one is not attempted here — a cleanup built on a guess about what a second M956 does to a pending one would be a remediation nobody had verified, on a machine.
 
-`packages/ui/src/shaping/procedure.ts:405`
+`packages/ui/src/shaping/procedure.ts:391`
 
 ### `shaping/results-file-is-parsed-not-cast` — rung 6
 
@@ -1737,7 +1737,7 @@ in the diff that drops it.
 
 **Debt — promotion.** nothing stops a third writer calling `conn.upload` beside these. Promote with `results-persist-through-one-writer`'s own debt: a branded path only `writeFile` can address
 
-`packages/ui/src/shaping/store.ts:561`
+`packages/ui/src/shaping/store.ts:564`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
@@ -1745,7 +1745,7 @@ in the diff that drops it.
 
 **Why.** `samples / rate` is the whole recording. M955's S parameter PERSISTS on the board (reference/duet-gcode.md, M955 notes: "These configuration settings persist until they are changed"), so the rate in force is whatever somebody last set — 1375 Hz on Gabe's toolboard, but nothing in this UI put it there. A constant here would silently mis-size every capture on any machine configured differently, and the error is proportional: at half the assumed rate every recording is twice as long as planned and the dwell derived from it covers half of it
 
-`packages/ui/src/shaping/procedure.ts:923`
+`packages/ui/src/shaping/procedure.ts:907`
 
 ### `shaping/shaping-motion-only-via-procedure` — rung 7
 
@@ -1753,17 +1753,17 @@ in the diff that drops it.
 
 **Why.** this is the feature's whole safety story. The lab sends 200 mm/s moves with nobody watching the axis, and the difference between a capture and a crash into the frame is whether those four facts were true at the moment of planning. A second way to build a run is a second place to forget one of them
 
-`packages/ui/src/shaping/procedure.ts:355`
+`packages/ui/src/shaping/procedure.ts:341`
 
 ### `shaping/shaping-off-warning-has-one-predicate` — rung 6
 
-**Mechanism.** choke-point — `shapingOffUnfinished` is the one expression that decides the warning, and `shaperLive` is the one reading of "is the board running a shaper": the status card's Running row and the warning beside it both call it, so the row cannot say "no shaper configured" over a warning that thinks one is live. The warning's words come from `shapingOffText` (shaping/copy.ts), which takes this predicate's boolean and nothing else. test/shaping-measure-leaves-off.test.ts pins the card's source to those three calls and walks the four input combinations; test/shaping-off-survives-reload.test.ts holds a file's download open and reads the predicate while it is on the way
+**Mechanism.** choke-point — `boardShaper` is the one reading of the board's shaper, and `shapingIsOff` and `shaperRunning` are its two questions: the status card's Running row and the warning beside it both come from it, so the row cannot show a shaper over a warning that thinks there is none. The warning's words come from `shapingOffText` (shaping/copy.ts), which takes `shapingIsOff`'s boolean and nothing else. `shapingIsOff` has one parameter, the board's shaper: a results record cannot be handed to it. test/shaping-measure-leaves-off.test.ts pins the card's source to those three calls and walks the three readings; test/shaping-off-follows-the-machine.test.ts drives a real object model store from boot through off, running and off again
 
-**Why.** the run that switches shaping off is the screen's own, and the print that follows is not. An operator who measures, is called away and prints later prints unshaped unless something on the screen still says so — and a second reading of "is shaping off" beside the first is how that something goes quiet while the row above it still says none
+**Why.** the run that switches shaping off is the screen's own, and the print that follows is not. An operator who measures, is called away and prints later prints unshaped unless something on the screen still says so — and a second source for "is shaping off" beside the board is how that something went quiet on a machine that was plainly unshaped
 
-**Debt — promotion.** nothing stops a new surface reading `move.shaping.type` for itself — a new bypass route, which is what rung 6 fails to. Promote to 7 by making the board's shaper a parsed value (`Unshaped | Shaped`) minted where the object model is conformed, so the raw `type` string has no reader left
+**Debt — promotion.** nothing stops a new surface reading `move.shaping.type` for itself — a new bypass route, which is what rung 6 fails to. Promote to 7 by making the board's shaper a parsed value minted where the object model is conformed, so the raw `type` string has no reader left
 
-`packages/ui/src/shaping/shapingOff.ts:28`
+`packages/ui/src/shaping/shapingOff.ts:26`
 
 ### `shaping/step-readiness-has-one-answer` — rung 6
 
@@ -1779,7 +1779,7 @@ in the diff that drops it.
 
 **Why.** `load` ran beside the queue. A download asked for before an upload could answer after it, with the file as it was, and replace the mirror the write had just set. The next write was built over that old copy: it put back the shaper a Measure had switched off, and dropped a sweep a save had just written (#258 review; Gabe, 2026-12-09: "yes, fix it in 258") @limit the brand is defeated by `as CardTurn`, as every TypeScript brand is, and a job that kept its turn in a variable could use it after its turn had ended: the type does not expire. test/shaping-results-stale-load.test.ts backstops both through a card that holds a download open across a write @note one queue for every tool. A read of T1 waits for a write of T0. The board serves very few requests at once, so nothing is lost
 
-`packages/ui/src/shaping/store.ts:537`
+`packages/ui/src/shaping/store.ts:540`
 
 ### `shaping/the-sentence-and-the-save-gate-are-one-value` — rung 8
 

@@ -99,7 +99,8 @@ export interface CurrentMove {
  * dropping bad elements out of one of them.
  */
 export interface Shaping {
-	/** "none" | "zvd" | "mzv" | "ei2" | "ei3" | "custom" | … (board's word). */
+	/** "none" | "zvd" | "mzv" | "ei2" | "ei3" | "custom" | … (board's word).
+	 *  "" until the board has reported one (`emptyModel`). */
 	readonly type: string;
 	/** Centre frequency in Hz. 0 when no shaper is configured. */
 	readonly frequency: number;
@@ -447,7 +448,11 @@ export function emptyModel(): ObjectModel {
 			speedFactor: 1,
 			extruders: [],
 			compensation: { type: "none", file: null, meshDeviation: null, fadeHeight: null },
-			shaping: { type: "none", frequency: 0, damping: 0, amplitudes: [], delays: [] },
+			// "" and not "none": the board has not reported its shaper yet, and
+			// "none" is the board's own word for off (shaping/shapingOff.ts
+			// reads "" as unreported, so nothing warns of an unshaped machine
+			// on no evidence).
+			shaping: { type: "", frequency: 0, damping: 0, amplitudes: [], delays: [] },
 			travelAcceleration: null,
 		},
 		network: { interfaces: [] },
@@ -502,7 +507,8 @@ const conformCurrentMove = (value: unknown): CurrentMove => {
 
 /**
  * move.shaping is a promised object, never absent: "no shaper" is the type
- * "none" with empty impulse vectors, not a missing key. A board that omits the
+ * "none" with empty impulse vectors, not a missing key. A `type` the board did
+ * not send stays the fallback's, which is "" — not reported — from `emptyModel`. A board that omits the
  * subtree (or serves the shaper as a bare string, as an older firmware might)
  * therefore costs the SHAPER, not the whole move subtree — same rule as
  * compensation above.

@@ -191,9 +191,6 @@ function harness(over: {
 			accel: ADDR,
 			prefix: "t0_ring",
 			report: (s) => { states.push(s); },
-			// What a run tells the screen about the shaper is
-			// test/shaping-measure-leaves-off.test.ts's subject, not this file's.
-			shaperStated: () => undefined,
 			signal: abort.signal,
 			// Never tripped in this file: these runs are about everything
 			// EXCEPT the operator's stop, which test/machine-abort.test.ts owns.

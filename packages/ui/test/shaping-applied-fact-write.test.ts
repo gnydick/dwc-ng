@@ -1,22 +1,20 @@
 /**
- * #258, round 2: the shaping-off warning is true across a page reload, and it
- * does not speak before the card has been read.
+ * The store's fact-only write (`saveApplied`): the shaper in a tool's results
+ * record, put onto its results file without the session's unsaved work.
  *
- * Gabe, 2026-12-09, on the first build:
- *   · "After an unsaved Measure, a page reload can make the warning disappear.
- *     Fix it in #258?" — "Fix in #258".
- *   · "The warning also shows on a tool that was never measured, whenever the
- *     board has no shaper. Should it?" — "Yes, any tool with no shaper".
+ * It was added in #258 round 2 so that a Measure's "shaping is off" survived a
+ * page reload through the file. Round 5 took the warning off the file (Gabe,
+ * 2026-12-09: "the file shouldn't be the source, the state of the machine
+ * should be the source"), and no run writes a fact now. The write stays for
+ * a record whose own save did not land, which `load` retries, and its rules
+ * stay pinned here:
+ *   1. the write — the fact alone; unsaved work stays unsaved; a failed write
+ *      stays recorded and the next read of the card writes it; a file this
+ *      page has not read is never written over;
+ *   2. the load — until the card has been read for a tool, its record is
+ *      UNREAD, which is not "nothing".
  *
- * Two properties, each with a check shown able to fail:
- *   1. the reload — a run that states `M593 P"none"` writes "nothing applied"
- *      to the tool's results file there and then, so a page that reads the
- *      card afterwards warns. A "reload" here is a second service on the same
- *      card: nothing of the first one's memory reaches it;
- *   2. the load — until the card has been read for a tool, what is applied to
- *      it is UNREAD, which is not "nothing", and the predicate does not warn
- *      on it. A tool whose file says a shaper is applied never shows the
- *      warning while its file is still on the way.
+ * The warning itself is test/shaping-off-follows-the-machine.test.ts.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -24,7 +22,6 @@ import { readFileSync } from "node:fs";
 import { createRoot } from "solid-js";
 import { type Connector, FileNotFoundError } from "@dwc-ng/connector";
 
-import { shapingOffUnfinished } from "../src/shaping/shapingOff.ts";
 import { createShapingStore } from "../src/shaping/store.ts";
 import { emptyResults, RESULTS_PATH } from "../src/shaping/results.ts";
 import { parseResults, serializeResults } from "../src/shaping/resultsCodec.ts";
@@ -33,7 +30,6 @@ import { hz } from "../src/shaping/engine/units.ts";
 import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
 import type { SweepMatrix } from "../src/shaping/engine/sweep.ts";
 import { mmPerS } from "../src/shaping/engine/units.ts";
-import { NO_SHAPER, EI2_PRIOR } from "./helpers/shapingMachine.ts";
 import { stubShapingBase } from "./helpers/shaping.ts";
 
 const SPEC: ShaperSpec = { type: "zvd", F: hz(40), S: 0.1 };
@@ -92,42 +88,30 @@ async function page(c: ReturnType<typeof card>) {
 	return svc;
 }
 
-/** Would the status card warn for tool 0, on a board reporting no shaper? */
-const warns = (svc: ReturnType<typeof shapingService>): boolean => shapingOffUnfinished(NO_SHAPER, svc.store.applied(0));
+/**
+ * Record that the tool's results record holds no shaper, and ask for the
+ * fact-only write — what the store's `load` does for a record whose own save
+ * did not land. No run does this any more (#258 round 5: the warning reads the
+ * board), so the test states it directly: the subject here is the WRITE's
+ * rules.
+ */
+const factWrite = (svc: ReturnType<typeof shapingService>): void => {
+	svc.store.setApplied(0, null);
+	void svc.store.saveApplied(0).catch(() => undefined);
+};
 
-/* --------------------------------------------------------------- 1. the reload */
+/* ---------------------------------------------------------------- 1. the write */
 
-test("a Measure on a tool with a saved shaper: reload the page and the warning is still there", async () => {
+test("a fact written to the card is what a page loaded afterwards reads", async () => {
 	await createRoot(async dispose => {
 		const c = card();
 		const first = await page(c);
 		await first.applyShaper(0, SPEC, "send");
-		assert.deepEqual(c.applied(0), SPEC, "the fixture: the card's file says a shaper is applied");
-		assert.equal(warns(first), false, "the control: applied, so no warning");
-
-		// Today's Measure switches shaping off. Nothing is saved by the operator.
-		first.beginMotion()!.shaperStated(0, null);
-		assert.equal(warns(first), true, "this page warns at once");
+		assert.deepEqual(c.applied(0), SPEC, "the fixture: the card's file holds a shaper");
+		factWrite(first);
 		await until(() => c.applied(0) === null);
-
-		// The reload: a page that knows only what the card says.
 		const reloaded = await page(c);
-		assert.equal(reloaded.resultsFor(0).applied, null, "the card says nothing is applied to T0 any more");
-		assert.equal(warns(reloaded), true, "and so the reloaded page warns");
-		dispose();
-	});
-});
-
-test("positive control: a Verify stating its candidate writes nothing, and a reload shows no warning", async () => {
-	await createRoot(async dispose => {
-		const c = card();
-		const first = await page(c);
-		await first.applyShaper(0, SPEC, "send");
-		c.uploads.length = 0;
-		first.beginMotion()!.shaperStated(0, { type: "ei2", F: hz(52), S: 0.075 });
-		await until(() => c.uploads.length > 0);
-		assert.deepEqual(c.uploads, [], "a verify puts the prior shaper back: there is no fact to write");
-		assert.equal(warns(await page(c)), false);
+		assert.equal(reloaded.resultsFor(0).applied, null);
 		dispose();
 	});
 });
@@ -147,7 +131,7 @@ test("the write is the fact alone: a sweep nobody saved stays unsaved, and stays
 		first.store.setSweep(0, matrix);
 		assert.equal(first.store.unsaved(0), true);
 
-		first.beginMotion()!.shaperStated(0, null);
+		factWrite(first);
 		await until(() => c.applied(0) === null);
 
 		assert.equal(parseResults(c.files.get(RESULTS_PATH(0))!)!.sweep, null, "the operator did not ask for the sweep to be written");
@@ -158,28 +142,27 @@ test("the write is the fact alone: a sweep nobody saved stays unsaved, and stays
 	});
 });
 
-test("a write that failed is still owed: this page keeps warning, and the next read of the card writes it", async () => {
+test("a write that failed is still owed: the record stands here, and the next read of the card writes it", async () => {
 	await createRoot(async dispose => {
 		const c = card();
 		const first = await page(c);
 		await first.applyShaper(0, SPEC, "send");
 		c.failUploads(true);
-		first.beginMotion()!.shaperStated(0, null);
+		factWrite(first);
 		await until(() => false);
 		assert.deepEqual(c.applied(0), SPEC, "the fixture: the write did not land");
-		assert.equal(warns(first), true);
+		assert.equal(first.resultsFor(0).applied, null);
 		assert.equal(first.store.unsaved(0), true, "the store says the card does not have it");
 
 		c.failUploads(false);
 		await first.store.load(0);
 		await until(() => c.applied(0) === null);
 		assert.equal(c.applied(0), null);
-		assert.equal(warns(first), true);
 		dispose();
 	});
 });
 
-test("a run that states the disable before the card was read never writes over a file it has not seen", async () => {
+test("a fact recorded before the card was read never writes over a file it has not seen", async () => {
 	await createRoot(async dispose => {
 		const c = card();
 		await (await page(c)).applyShaper(0, SPEC, "send");
@@ -190,11 +173,11 @@ test("a run that states the disable before the card was read never writes over a
 		const release = c.holdDownloads();
 		const svc = shapingService({ ...stubShapingBase(), connector: c.connector });
 		const reading = svc.store.load(0);
-		svc.beginMotion()!.shaperStated(0, null);
+		factWrite(svc);
 		await until(() => c.uploads.length > 0);
 		assert.deepEqual(c.uploads, [], "nothing is written while the file is unread");
 		assert.equal(c.files.get(RESULTS_PATH(0)), before);
-		assert.equal(warns(svc), true, "the board fact is known whatever the card says: this run switched shaping off");
+		assert.deepEqual(svc.store.applied(0), { kind: "known", applied: null }, "the fact is known whatever the card says");
 
 		release();
 		await reading;
@@ -208,7 +191,7 @@ test("a run that states the disable before the card was read never writes over a
 
 /* ----------------------------------------------------------------- 2. the load */
 
-test("until the card is read, what is applied is UNREAD — and the warning does not speak", async () => {
+test("until the card is read, the record is UNREAD — not nothing", async () => {
 	const c = card();
 	c.files.set(RESULTS_PATH(0), serializeResults({ ...emptyResults(0), applied: SPEC }));
 	const release = c.holdDownloads();
@@ -216,22 +199,17 @@ test("until the card is read, what is applied is UNREAD — and the warning does
 	const reading = store.load(0);
 
 	assert.deepEqual(store.applied(0), { kind: "unread" });
-	assert.equal(shapingOffUnfinished(NO_SHAPER, store.applied(0)), false, "no warning while T0's file is on the way");
-	assert.equal(shapingOffUnfinished({ ...NO_SHAPER, type: "" }, store.applied(0)), false, "nor before the board has reported");
 
 	release();
 	await reading;
 	assert.deepEqual(store.applied(0), { kind: "known", applied: SPEC });
-	assert.equal(shapingOffUnfinished(NO_SHAPER, store.applied(0)), false, "the file says a shaper is applied");
 });
 
-test("positive control: a tool whose card has no file IS known to have nothing applied, and warns", async () => {
+test("positive control: a tool whose card has no file IS known to hold no shaper", async () => {
 	const store = createShapingStore(card().connector);
-	assert.equal(shapingOffUnfinished(NO_SHAPER, store.applied(3)), false, "unread");
+	assert.deepEqual(store.applied(3), { kind: "unread" });
 	await store.load(3);
 	assert.deepEqual(store.applied(3), { kind: "known", applied: null });
-	assert.equal(shapingOffUnfinished(NO_SHAPER, store.applied(3)), true, "any tool with no shaper");
-	assert.equal(shapingOffUnfinished(EI2_PRIOR, store.applied(3)), false, "the board reporting a shaper clears it");
 });
 
 test("the record the screen shows and the reading the warning takes are one fact", async () => {
@@ -254,7 +232,8 @@ test("the record the screen shows and the reading the warning takes are one fact
 
 /* ------------------------------------------------------------------ the card */
 
-test("the status card takes the warning from the reading, not from the record", () => {
+test("the status card's warning takes the board and nothing from the store", () => {
 	const cards = readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8");
-	assert.match(cards, /const off = \(\): string => shapingOffText\(shapingOffUnfinished\(shaping\(\), svc\.applied\(\)\)\);/);
+	assert.match(cards, /const off = \(\): string => shapingOffText\(shapingIsOff\(shaping\(\)\)\);/);
+	assert.doesNotMatch(cards, /svc\.applied\(/, "the service no longer offers the record as a warning input");
 });

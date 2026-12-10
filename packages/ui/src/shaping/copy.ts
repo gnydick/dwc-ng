@@ -594,7 +594,7 @@ function restoreClause(shaper: ShaperLeft): string {
 /**
  * The status card's constant warning (#258), or "" while there is none.
  *
- * Takes the verdict of `shapingOffUnfinished` (shaping/shapingOff.ts) and
+ * Takes the verdict of `shapingIsOff` (shaping/shapingOff.ts) and
  * nothing else, so the words cannot be shown for a condition that predicate
  * did not decide. "" and not a dash: the slot it is shown in is always in the
  * tree and declares its own box, so an empty string changes nothing's size.

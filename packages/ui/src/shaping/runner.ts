@@ -63,7 +63,6 @@ import type { SendStop } from "../control/machineAbort.ts";
 import type { AccelTarget } from "./accelPresence.ts";
 import { captureNameParts } from "./captures.ts";
 import type { Axis, Mode, NoFit } from "./engine/fit.ts";
-import type { ShaperSpec } from "./engine/shapers.ts";
 import type { Seconds } from "./engine/units.ts";
 import type { MotionOutcome, MotionState, ShaperLeft } from "./motionRun.ts";
 import { Preconditions, runPriorOf, type RunPrior } from "./preconditions.ts";
@@ -101,16 +100,6 @@ export type RunDeps = {
 	readonly prefix: string;
 	/** The one writer of the screen's motion slot (compose/services.ts). */
 	readonly report: (state: MotionState) => void;
-	/**
-	 * Told the shaper a leg is about to state — `null` is `M593 P"none"` — so
-	 * the screen can write down what is on the machine (#258: a Measure leaves
-	 * shaping off, and the tool's applied shaper is no longer applied).
-	 * Required, not optional, for the reason `stop` is: a run started without
-	 * it changes the machine's shaper and records that nowhere. Separate from
-	 * `report` because that one writes the motion slot and goes quiet after an
-	 * ABORT or a RESET, and a change to the machine must not.
-	 */
-	readonly shaperStated: (through: ShaperSpec | null) => void;
 	readonly signal: AbortSignal;
 	/**
 	 * The operator's stop for THIS run (control/machineAbort.ts). Required, not
@@ -312,9 +301,6 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 			case "step":
 				touched = true;
 				shaper = "not-put-back";
-				// Told as the step is about to go out, not when it lands: see
-				// `ProcEvent` for why early is the cheaper mistake.
-				if (ev.shaper !== undefined) deps.shaperStated(ev.shaper.through);
 				stepsDone += 1;
 				deps.report({
 					kind: "running",

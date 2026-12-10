@@ -197,7 +197,6 @@ function runHarness(over: { onSend?: (code: string, nth: number) => void } = {})
 		deps: {
 			conn: board.conn, om: () => model, cfg: () => ONE_REP, tool: 0, accel: TOOLBOARD, prefix: "t0_ring",
 			report: (s: MotionState) => { states.push(s); },
-			shaperStated: () => undefined,
 			signal: new AbortController().signal, stop, now: clock.now, sleep: clock.sleep,
 		},
 	};

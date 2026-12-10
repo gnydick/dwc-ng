@@ -39,7 +39,7 @@
  * Nothing about WHAT the service does changed when it moved.
  */
 import { createEffect, createMemo, onCleanup } from "solid-js";
-import { type AppliedReading, createShapingStore, verifyAnalysis } from "../shaping/store.ts";
+import { createShapingStore, verifyAnalysis } from "../shaping/store.ts";
 import { type CaptureRecord, fingerprintOf, RESULTS_PATH, type ToolResults } from "../shaping/results.ts";
 import { Preconditions, type Refusal, travelAcceleration } from "../shaping/preconditions.ts";
 import type { Conditions, MachineNow, Provenance } from "../shaping/evidence/evidence.ts";
@@ -1019,9 +1019,9 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *          rather than through its own, possibly dead, lease
 	 * @note a RUN is the fourth thing that changes the board's shaper, and it
 	 *       is not one of these flows: it is `Procedure.run`, which has no
-	 *       lease at all. What it changes is written down by
-	 *       `MotionSlot.shaperStated`, which takes no lease either and writes
-	 *       the same board-fact container (#258)
+	 *       lease at all. What it changes is NOT written down anywhere: the
+	 *       board reports its own shaper, and the screen's warning reads that
+	 *       and nothing else (#258, shaping/shapingOff.ts)
 	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
 	 *       `task` — a new bypass route, which is what rung 6 fails to.
 	 *       Promote to 7 by handing the connector's write methods to this
@@ -1251,25 +1251,6 @@ export function shapingService(base: ServiceBaseCtx) {
 		readonly stop: SendStop;
 		readonly report: (state: MotionState) => void;
 		/**
-		 * Write down the shaper this run is stating on the machine.
-		 *
-		 * `null` is `M593 P"none"` — a Measure or a Sweep switching shaping
-		 * off, which nothing sends back afterwards (#258). The tool's applied
-		 * shaper is then not applied any more, and the record says so — in
-		 * the store and, at once, in the tool's results file: that is what
-		 * makes the status card's warning true for a tool that HAD one
-		 * (shaping/shapingOff.ts), on this page and on one loaded later. A verify's candidate is not recorded:
-		 * its run puts the prior shaper back.
-		 *
-		 * NOT through the run's lease, unlike every other member here, and
-		 * for the reason `applyShaper`'s `record` is handed none
-		 * (`a-board-effect-is-always-recorded`): the board took the code
-		 * whatever the screen was reset to meanwhile. It writes the store's
-		 * board-fact container, which a RESET's discard does not reach
-		 * (shaping/store.ts `a-board-fact-outlives-a-discard`).
-		 */
-		readonly shaperStated: (tool: number, through: ShaperSpec | null) => void;
-		/**
 		 * Hand over what THIS run measured.
 		 *
 		 * On the slot and not on the service, so that a superseded run has
@@ -1332,28 +1313,6 @@ export function shapingService(base: ServiceBaseCtx) {
 				// that forgot cannot leave the screen unable to run again.
 				if (motionBusy(state)) setMotion(lease, state);
 				else run.end(state);
-			},
-			shaperStated: (n, through): void => {
-				if (through !== null) return;
-				// Only a real change is written: a tool KNOWN to have nothing
-				// applied has nothing to clear, and an entry here marks the
-				// tool unsaved. A tool whose file is still unread is not that:
-				// what this run did to the machine is recorded, and reaches
-				// the card once the file is in (shaping/store.ts `load`).
-				const was = store.applied(n);
-				if (was.kind === "known" && was.applied === null) return;
-				store.setApplied(n, null);
-				// Onto the card now, with nobody asked: the operator has not
-				// saved anything and may not, and a page reloaded before they
-				// do must still warn (#258; Gabe, 2026-12-09: "Fix in #258").
-				// The fact alone — unsaved work stays unsaved. A write that
-				// fails, or that the store refuses because it could not read
-				// the file first, leaves the fact in the store, which is what
-				// this page warns from, and the next load or save writes it.
-				// The refusal is on the screen already: `store.error` is the
-				// sentence for a file that cannot be read, and says nothing
-				// is being written to it.
-				void store.saveApplied(n).catch(() => undefined);
 			},
 			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {
 				setFitted(lease, records, purpose, under);
@@ -1579,9 +1538,6 @@ export function shapingService(base: ServiceBaseCtx) {
 		// thrown away with the session rather than cleared one by one.
 		session: session.generation,
 		results: (): ToolResults => resultsFor(tool()),
-		/** What is applied to the tool on screen, or that its file is unread:
-		 *  the shaping-off warning's one input from this side (#258). */
-		applied: (): AppliedReading => store.applied(tool()),
 		capturePick, setCapturePick, imports, beginImport, loadCapture: loader.text,
 		board, boardState, boardError, wantBoard, refreshBoard, liveness,
 		runState, fitCaptures, saveMeasurement, clearRun, machineNow,
