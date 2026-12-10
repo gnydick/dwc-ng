@@ -62,7 +62,7 @@ const EVERY_STATE: readonly MotionState[] = [
 	RUNNING,
 	{ kind: "restoring", run: "measure", captured: 4, expected: 4 },
 	FITTING,
-	{ kind: "ended", run: "measure", outcome: { kind: "done" }, captured: 4, expected: 4, touched: true, restored: true },
+	{ kind: "ended", run: "measure", outcome: { kind: "done" }, captured: 4, expected: 4, touched: true, shaper: "left-off" },
 ];
 
 test("a stopped run is never still busy, whatever state it was stopped in", () => {
@@ -143,7 +143,7 @@ test("an aborted run's fit is discarded once a newer run has begun", async () =>
 		newer.report(RUNNING);
 
 		old.fitted([], { kind: "baseline" }, null);
-		old.report({ kind: "ended", run: "measure", outcome: { kind: "aborted", by: "abort" }, captured: 1, expected: 4, touched: true, restored: false });
+		old.report({ kind: "ended", run: "measure", outcome: { kind: "aborted", by: "abort" }, captured: 1, expected: 4, touched: true, shaper: "not-put-back" });
 
 		assert.equal(svc.runState().kind, "idle", "a superseded run must not write the batch the newer run will fill");
 		assert.deepEqual(svc.motion(), RUNNING, "nor the newer run's progress");

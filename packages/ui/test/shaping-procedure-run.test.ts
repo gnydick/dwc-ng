@@ -8,7 +8,9 @@
  *  1. The restore goes out. Always. After a clean run, after a thrown send,
  *     after a refused position check, and after the operator cancels. A
  *     half-finished verify pass that leaves a candidate shaper active is the
- *     failure the restore-is-structural invariant is built around.
+ *     failure the restore-is-structural invariant is built around. A ring's
+ *     restore holds NO shaper (#258: a Measure leaves shaping off), so the
+ *     tests about a shaper going back run a verify.
  *  2. A position that does not match the plan STOPS the run. It is never
  *     corrected — the machine is not told where it is, and it is not moved to
  *     where the plan assumed it was.
@@ -40,6 +42,8 @@ const CSV = FAKE_CSV;
 const EI2_SPEC: ShaperSpec = { type: "ei2", F: hz(52), S: 0.075 };
 const OFF = 'M593 P"none"';
 const EI2_LINE = 'M593 P"ei2" F52 S0.075';
+const ZVD_SPEC: ShaperSpec = { type: "zvd", F: hz(40), S: 0.1 };
+const ZVD_LINE = 'M593 P"zvd" F40 S0.1';
 
 /** A planned ring on a fresh machine, with the fake board wired to that model. */
 function ready(fake: FakeOptions = {}, over: Partial<RingPlan> = {}): Fake & { proc: ReturnType<typeof plannedRing>; model: ObjectModel } {
@@ -55,16 +59,18 @@ function plannedRing(over: Partial<RingPlan> = {}) {
 }
 
 /**
- * The same one-repeat ring, on a machine whose own shaper is a NAMED one.
+ * A one-repeat VERIFY of a zvd candidate, on a machine whose own shaper is ei2.
  *
- * Its restore line is then distinguishable from the `M593 P"none"` every ring
- * now leads with (#53), which is what lets a fixture reject the restore ALONE.
- * On the unshaped fixture the two are spelled identically, so "throw on any
- * M593" would kill the baseline at step 1 and never reach a restore to fail.
+ * The fixture for everything about the shaper restore, because a verify is the
+ * one run that still has one: a ring and a sweep leave shaping off (#258) and
+ * send nothing after their captures. The candidate and the prior are spelled
+ * differently on purpose, so a fixture can reject the restore ALONE and a test
+ * can tell "the candidate went out" from "the operator's shaper went back".
  */
-function readyShaped(fake: FakeOptions = {}): Fake & { proc: ReturnType<typeof plannedRing>; model: ObjectModel } {
+function readyVerify(fake: FakeOptions = {}, over: Partial<RingPlan> = {}): Fake & { proc: ReturnType<typeof plannedRing>; model: ObjectModel } {
 	const model = modelWith({ shaping: EI2_PRIOR });
-	const planned = planProcedure(ringPlan({ repeats: 1 }), freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
+	const verify: VerifyPlan = { kind: "verify", spec: ZVD_SPEC, ring: ringPlan({ repeats: 1, namePrefix: "ver", ...over }) };
+	const planned = planProcedure(verify, freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
 	if (!planned.ok) throw new Error(`fixture refused: ${JSON.stringify(planned.refusal)}`);
 	return { proc: planned.proc, model, ...fakeBoard(model, fake) };
 }
@@ -107,13 +113,12 @@ const RING_XM = [
 ];
 const RING_CODES = [...RING_XP, ...RING_XM];
 
-test("a one-repeat ring states its shaper, puts exactly the planned codes on the wire, then restores", async () => {
+test("a one-repeat ring states its shaper, puts exactly the planned codes on the wire, and sends nothing after them", async () => {
 	const r = ready();
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	// The first OFF is the baseline the ring is recorded through and the last is
-	// the restore — same spelling, different jobs, and this fixture's machine
-	// happened to be unshaped to begin with.
-	assert.deepEqual(r.sent, [OFF, ...RING_CODES, OFF]);
+	// The OFF is the baseline the ring is recorded through. Nothing follows the
+	// captures: a ring leaves shaping off (#258).
+	assert.deepEqual(r.sent, [OFF, ...RING_CODES]);
 	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
 });
 
@@ -131,7 +136,7 @@ test("step events carry the index and the label the progress strip shows", async
 	const r = ready();
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.deepEqual(events.filter((e) => e.kind === "step"), [
-		{ kind: "step", index: 0, label: "shaper none" },
+		{ kind: "step", index: 0, label: "shaper none", shaper: { through: null } },
 		{ kind: "step", index: 1, label: "X+ 200 mm/s (1/1)" },
 		{ kind: "step", index: 2, label: "X- 200 mm/s (1/1)" },
 	]);
@@ -206,7 +211,7 @@ test("a board reporting no accelerometer run counter refuses BEFORE it is moved"
 	const events = await drain(planned.proc.run(fake.conn, () => model, testClock()));
 	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /not reporting an accelerometer run counter for P20\.0/);
-	assert.deepEqual(fake.sent, [OFF, OFF], "the carriage never moved: the shaper statement, then the restore, and nothing else");
+	assert.deepEqual(fake.sent, [OFF], "the carriage never moved: the shaper statement, and nothing else");
 });
 
 test("a rejected request AND no capture names both pieces of evidence", async () => {
@@ -232,14 +237,13 @@ test("every code of a recording step carries the deadline that recording produce
 	const r = ready();
 	await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	// The shaper statement first, then seven codes per capture step — the arm
-	// and its move are ONE of them (#43) — then the restore. The two single
-	// M593s record nothing and are therefore back on the transport's flat
-	// budget; only the recording steps carry a deadline.
+	// and its move are ONE of them (#43). The single M593 records nothing and
+	// is therefore on the transport's flat budget; only the recording steps
+	// carry a deadline.
 	assert.deepEqual(r.deadlines, [
 		undefined,
 		...new Array<number | undefined>(7).fill(RING_TIMING.sendBudgetMs),
 		...new Array<number | undefined>(7).fill(RING_TIMING.sendBudgetMs),
-		undefined,
 	]);
 	// The A/B against the bug: it is bigger than the flat budget that aborted
 	// the sweep, and bigger than the whole of the step's excitation work.
@@ -287,8 +291,9 @@ test("a step's failure names the code that was refused, not just the transport e
 });
 
 test("a failed restore names its code too", async () => {
-	const r = readyShaped({ onSend: (code) => { if (code === EI2_LINE) throw new Error("link down"); } });
+	const r = readyVerify({ onSend: (code) => { if (code === EI2_LINE) throw new Error("link down"); } });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
+	assert.equal(r.sent[0], ZVD_LINE, "fixture: the candidate went out, so the rejected line is the restore");
 	assert.equal(errorOf(events), `restore failed: ${EI2_LINE}: link down`);
 });
 
@@ -297,25 +302,30 @@ test("a failed restore names its code too", async () => {
 test("a position mismatch before the second capture step fails the run WITHOUT sending that step's codes", async () => {
 	const r = ready({ driftOnMove: 10 });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(r.sent, [OFF, ...RING_XP, OFF], "the X- pass never went out, and nothing tried to fix the position");
+	assert.deepEqual(r.sent, [OFF, ...RING_XP], "the X- pass never went out, and nothing tried to fix the position");
 	assert.deepEqual(kinds(events), ["step", "step", "capture", "failed", "restored"]);
 	assert.match(errorOf(events), /X170\.00 Y100\.00/);
 	assert.match(errorOf(events), /X160\.00 Y100\.00/);
 });
 
-test("a mismatch on the very first step still restores, and sends nothing else", async () => {
-	const model = modelWith({ shaping: EI2_PRIOR });
-	const proc = (() => {
-		const planned = planProcedure(ringPlan({ repeats: 1 }), freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
-		if (!planned.ok) throw new Error("fixture refused");
-		return planned.proc;
-	})();
+test("a verify's mismatch on the very first step still restores, and sends nothing else", async () => {
+	const r = readyVerify();
 	// The carriage moved between the read and the run.
+	for (const a of r.model.move.axes) if (a.letter === "X") a.userPosition = 130;
+	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
+	assert.deepEqual(kinds(events), ["failed", "restored"]);
+	assert.deepEqual(r.sent, [EI2_LINE]);
+});
+
+test("a ring's mismatch on the very first step sends nothing at all — there is no shaper to put back", async () => {
+	const model = modelWith({ shaping: EI2_PRIOR });
+	const planned = planProcedure(ringPlan({ repeats: 1 }), freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
+	if (!planned.ok) throw new Error("fixture refused");
 	for (const a of model.move.axes) if (a.letter === "X") a.userPosition = 130;
 	const fake = fakeBoard(model);
-	const events = await drain(proc.run(fake.conn, () => model, testClock()));
+	const events = await drain(planned.proc.run(fake.conn, () => model, testClock()));
 	assert.deepEqual(kinds(events), ["failed", "restored"]);
-	assert.deepEqual(fake.sent, [EI2_LINE]);
+	assert.deepEqual(fake.sent, [], "the operator's ei2 was never touched, so nothing is owed");
 });
 
 test("a machine that stops reporting a homed position fails the run rather than guessing", async () => {
@@ -323,28 +333,25 @@ test("a machine that stops reporting a homed position fails the run rather than 
 	for (const a of r.model.move.axes) if (a.letter === "Y") a.homed = false;
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.deepEqual(kinds(events), ["failed", "restored"]);
-	assert.deepEqual(r.sent, [OFF]);
+	assert.deepEqual(r.sent, []);
 });
 
 // --- failures mid-run -------------------------------------------------------
 
 test("a send that throws on the third capture step still gets the restore out", async () => {
-	const model = modelWith();
-	const planned = planProcedure(ringPlan({ repeats: 2 }), freshPre(), config(), NOW, RATE, priorOf());
-	assert.equal(planned.ok, true);
-	if (!planned.ok) return;
+	// A verify, because it is the run with a shaper to put back (#258).
 	// The shaper statement is attempt 0, so the third capture step's codes are
 	// sends 15..21; reject the very first of them.
-	const fake = fakeBoard(model, { onSend: (code, nth) => {
+	const fake = readyVerify({ onSend: (code, nth) => {
 		if (nth === 15) {
 			assert.equal(code, "G90", "fixture: attempt 15 is the third capture step's first code");
 			throw new Error("board said no");
 		}
-	} });
-	const events = await drain(planned.proc.run(fake.conn, () => model, testClock()));
+	} }, { repeats: 2 });
+	const events = await drain(fake.proc.run(fake.conn, () => fake.model, testClock()));
 	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /board said no/);
-	assert.equal(fake.sent[fake.sent.length - 1], OFF, "the restore is the last thing the board hears");
+	assert.equal(fake.sent[fake.sent.length - 1], EI2_LINE, "the restore is the last thing the board hears");
 });
 
 test("a request that times out AFTER the capture was armed is not a failure — the file is the evidence", async () => {
@@ -361,9 +368,9 @@ test("a request that times out AFTER the capture was armed is not a failure — 
 
 test("a restore that cannot be sent is reported, not swallowed", async () => {
 	// Every step succeeds and only the putting-back fails, which is the case
-	// worth reporting: the run got what it came for and left the machine in the
-	// lab's disable rather than in the operator's own shaper.
-	const r = readyShaped({ onSend: (code) => { if (code === EI2_LINE) throw new Error("link down"); } });
+	// worth reporting: the verify got what it came for and left the machine on
+	// the candidate under test rather than on the operator's own shaper.
+	const r = readyVerify({ onSend: (code) => { if (code === EI2_LINE) throw new Error("link down"); } });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "failed"]);
 	assert.match(errorOf(events), /restore/);
@@ -372,26 +379,26 @@ test("a restore that cannot be sent is reported, not swallowed", async () => {
 // --- cancellation -----------------------------------------------------------
 
 test("abandoning the generator mid-run still sends the restore", async () => {
-	const r = ready({}, { repeats: 3 });
+	const r = readyVerify({}, { repeats: 3 });
 	const gen = r.proc.run(r.conn, () => r.model, testClock());
 	await gen.next(); // step 1: the shaper this run measures through
 	await gen.next(); // step 2: the first capture pass
 	await gen.next(); // and its capture — the run is genuinely mid-flight now
 	const ending = await gen.return();
-	assert.deepEqual(ending.value, { kind: "restored" });
-	assert.equal(r.sent[r.sent.length - 1], OFF);
+	assert.deepEqual(ending.value, { kind: "restored", shaper: "put-back" });
+	assert.equal(r.sent[r.sent.length - 1], EI2_LINE);
 	assert.ok(r.sent.length < 7 * 6, "the remaining steps were never sent");
 });
 
 test("breaking out of a for-await loop restores the machine", async () => {
-	const r = ready({}, { repeats: 3 });
+	const r = readyVerify({}, { repeats: 3 });
 	for await (const ev of r.proc.run(r.conn, () => r.model, testClock())) {
 		if (ev.kind === "capture") break;
 	}
-	assert.equal(r.sent[r.sent.length - 1], OFF);
+	assert.equal(r.sent[r.sent.length - 1], EI2_LINE);
 });
 
-test("an aborted signal stops before the next step and restores", async () => {
+test("an aborted signal stops a ring before the next step, and nothing more is sent", async () => {
 	const r = ready({}, { repeats: 3 });
 	const ac = new AbortController();
 	const events: ProcEvent[] = [];
@@ -400,7 +407,7 @@ test("an aborted signal stops before the next step and restores", async () => {
 		if (ev.kind === "capture") ac.abort();
 	}
 	assert.deepEqual(kinds(events), ["step", "step", "capture", "restored"]);
-	assert.deepEqual(r.sent, [OFF, ...RING_XP, OFF]);
+	assert.deepEqual(r.sent, [OFF, ...RING_XP]);
 });
 
 // --- verify -----------------------------------------------------------------

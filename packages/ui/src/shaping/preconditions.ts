@@ -142,7 +142,7 @@ export class Preconditions {
 	 * same reason, as om/speeds.ts.
 	 */
 	readonly travelAccel: MmPerS2 | null;
-	/** `move.shaping` at read time — what `restore` must put back. */
+	/** `move.shaping` at read time — what a verify's `restore` must put back. */
 	readonly priorShaping: Shaping;
 	/**
 	 * `state.currentTool` at read time: the head ON THE CARRIAGE, `-1` for

@@ -52,8 +52,8 @@ const sweepPlan = (): SweepPlan => ({
 const verifyPlan = (): VerifyPlan => ({ kind: "verify", spec: SPEC, ring: ringPlan({ repeats: 1 }) });
 
 /** Run a plan against a board that already has Gabe's shaper on, and report
- *  every code it heard. The model carries the prior shaper, so the restore is
- *  exercised too — the disable must not be what the machine is left in. */
+ *  every code it heard. The model carries the prior shaper, so a restore of it
+ *  would be on this wire and spelled differently from the disable. */
 async function wireOf(plan: Parameters<typeof planProcedure>[0]): Promise<string[]> {
 	const model = modelWith(SHAPED);
 	const r = planProcedure(plan, freshPre(SHAPED), config(), NOW, RATE, priorOf(EI2_PRIOR));
@@ -104,13 +104,18 @@ test("a verify run installs its candidate and does NOT disable shaping", async (
 	);
 });
 
-test("the operator's own shaper is put back, so the disable is not what they are left with", async () => {
+test("a baseline leaves shaping off: the operator's shaper is NOT put back after it (#258)", async () => {
+	// Gabe, 2026-12-09: "Stay off, with a warning". The workflow's next act is
+	// applying a contender, and the status card warns for as long as shaping is
+	// off with nothing applied (test/shaping-measure-leaves-off.test.ts).
 	const sent = await wireOf(ringPlan({ repeats: 1 }));
-	assert.equal(
-		sent[sent.length - 1],
-		'M593 P"ei2" F52 S0.075',
-		"the run must end on the shaper the board reported before it started, not on the lab's disable",
-	);
+	assert.equal(sent.includes('M593 P"ei2" F52 S0.075'), false, "no restore of the shaper the board had before the run");
+});
+
+test("positive control: a verify on the same machine does put it back, so this wire can show a restore", async () => {
+	const zvd: VerifyPlan = { kind: "verify", spec: { type: "zvd", F: hz(40), S: 0.1 }, ring: ringPlan({ repeats: 1 }) };
+	const sent = await wireOf(zvd);
+	assert.equal(sent[sent.length - 1], 'M593 P"ei2" F52 S0.075');
 });
 
 test("the 2026-08-23 incident, end to end: a baseline on a shaped machine", async () => {
@@ -118,8 +123,8 @@ test("the 2026-08-23 incident, end to end: a baseline on a shaped machine", asyn
 	const shaperLines = sent.filter((c) => c.startsWith("M593"));
 	assert.deepEqual(
 		shaperLines,
-		[OFF, 'M593 P"ei2" F52 S0.075'],
-		"exactly two M593s and in this order: off to measure, back to what the operator had. Before #53 there were ZERO, and the ei2 stayed live through every capture.",
+		[OFF],
+		"exactly one M593: off to measure. Before #53 there were ZERO, and the ei2 stayed live through every capture.",
 	);
 });
 

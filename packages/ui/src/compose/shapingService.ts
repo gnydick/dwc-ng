@@ -1017,6 +1017,11 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *          made but writing it to the card failed, `commit` says so
 	 *          (`changed`) and the apply reports it to the CURRENT session
 	 *          rather than through its own, possibly dead, lease
+	 * @note a RUN is the fourth thing that changes the board's shaper, and it
+	 *       is not one of these flows: it is `Procedure.run`, which has no
+	 *       lease at all. What it changes is written down by
+	 *       `MotionSlot.shaperStated`, which takes no lease either and writes
+	 *       the same board-fact container (#258)
 	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
 	 *       `task` — a new bypass route, which is what rung 6 fails to.
 	 *       Promote to 7 by handing the connector's write methods to this
@@ -1246,6 +1251,24 @@ export function shapingService(base: ServiceBaseCtx) {
 		readonly stop: SendStop;
 		readonly report: (state: MotionState) => void;
 		/**
+		 * Write down the shaper this run is stating on the machine.
+		 *
+		 * `null` is `M593 P"none"` — a Measure or a Sweep switching shaping
+		 * off, which nothing sends back afterwards (#258). The tool's applied
+		 * shaper is then not applied any more, and the record says so: that
+		 * is what makes the status card's warning true for a tool that HAD
+		 * one (shaping/shapingOff.ts). A verify's candidate is not recorded:
+		 * its run puts the prior shaper back.
+		 *
+		 * NOT through the run's lease, unlike every other member here, and
+		 * for the reason `applyShaper`'s `record` is handed none
+		 * (`a-board-effect-is-always-recorded`): the board took the code
+		 * whatever the screen was reset to meanwhile. It writes the store's
+		 * board-fact container, which a RESET's discard does not reach
+		 * (shaping/store.ts `a-board-fact-outlives-a-discard`).
+		 */
+		readonly shaperStated: (tool: number, through: ShaperSpec | null) => void;
+		/**
 		 * Hand over what THIS run measured.
 		 *
 		 * On the slot and not on the service, so that a superseded run has
@@ -1308,6 +1331,11 @@ export function shapingService(base: ServiceBaseCtx) {
 				// that forgot cannot leave the screen unable to run again.
 				if (motionBusy(state)) setMotion(lease, state);
 				else run.end(state);
+			},
+			shaperStated: (n, through): void => {
+				// Only a real change is written: a tool with nothing applied has
+				// nothing to clear, and an entry here marks the tool unsaved.
+				if (through === null && store.resultsFor(n).applied !== null) store.setApplied(n, null);
 			},
 			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {
 				setFitted(lease, records, purpose, under);

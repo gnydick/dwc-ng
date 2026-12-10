@@ -30,8 +30,10 @@ import { createArmed } from "../src/control/armed.ts";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { abortStateText, motionStateText, statusMessageText } from "../src/shaping/copy.ts";
 import { motionBad, motionBusy, type MotionState } from "../src/shaping/motionRun.ts";
-import { planProcedure } from "../src/shaping/procedure.ts";
+import { planProcedure, type VerifyPlan } from "../src/shaping/procedure.ts";
 import { runMotion } from "../src/shaping/runner.ts";
+import { hz } from "../src/shaping/engine/units.ts";
+import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
 import type { ShapingConfig } from "../src/config/types.ts";
 import { stubShapingBase } from "./helpers/shaping.ts";
 import { config, drain, EI2_PRIOR, fakeBoard, freshPre, kinds, modelWith, NOW, priorOf, RATE, ringPlan, testClock, TOOLBOARD } from "./helpers/shapingMachine.ts";
@@ -137,8 +139,14 @@ const ONE_REP: ShapingConfig = {
 	accelByTool: {},
 };
 
+/** A VERIFY of a zvd candidate on a machine running ei2: the one run that has
+ *  a shaper to put back (#258 — a Measure leaves shaping off), so the one a
+ *  skipped restore can be seen on. */
+const CANDIDATE: ShaperSpec = { type: "zvd", F: hz(40), S: 0.1 };
+
 function planned(model = modelWith({ shaping: EI2_PRIOR })) {
-	const result = planProcedure(ringPlan({ repeats: 1 }), freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
+	const plan: VerifyPlan = { kind: "verify", spec: CANDIDATE, ring: ringPlan({ repeats: 1 }) };
+	const result = planProcedure(plan, freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
 	if (!result.ok) throw new Error(`fixture did not plan: ${JSON.stringify(result.refusal)}`);
 	return { proc: result.proc, model };
 }
@@ -189,6 +197,7 @@ function runHarness(over: { onSend?: (code: string, nth: number) => void } = {})
 		deps: {
 			conn: board.conn, om: () => model, cfg: () => ONE_REP, tool: 0, accel: TOOLBOARD, prefix: "t0_ring",
 			report: (s: MotionState) => { states.push(s); },
+			shaperStated: () => undefined,
 			signal: new AbortController().signal, stop, now: clock.now, sleep: clock.sleep,
 		},
 	};
@@ -200,7 +209,7 @@ test("the runner reports a stopped run as aborted, touched and NOT restored — 
 	// `abandonRun` is RESET's stop, so the outcome carries RESET as its origin.
 	assert.deepEqual(result.outcome, { kind: "aborted", by: "reset" });
 	assert.equal(result.touched, true);
-	assert.equal(result.restored, false);
+	assert.equal(result.shaper, "not-put-back");
 	assert.equal(h.sent.length, 5, `nothing after the fifth code, got ${JSON.stringify(h.sent.slice(5))}`);
 	const last = h.states.at(-1)!;
 	assert.equal(last.kind, "ended");
@@ -211,12 +220,23 @@ test("the runner reports a stopped run as aborted, touched and NOT restored — 
 	assert.match(text, /THE SHAPER WAS NOT PUT BACK/, "the one existing sentence for a shaper left changed");
 });
 
-test("positive control: the same run, cancelled instead of stopped, still restores", async () => {
+test("positive control: the same run, cancelled instead of stopped, ends through its restore and is not a fault", async () => {
 	const abort = new AbortController();
 	const h = runHarness({ onSend: (_code, nth) => { if (nth === 4) abort.abort(); } });
 	const result = await runMotion({ kind: "measure" }, { ...h.deps, signal: abort.signal });
 	assert.equal(result.outcome.kind, "cancelled");
-	assert.equal(result.restored, true);
+	// A Measure's restore holds no shaper (#258), so the run says it left
+	// shaping off — the ordinary end — where the stopped one says NOT PUT BACK.
+	assert.equal(result.shaper, "left-off");
+	assert.equal(motionBad(h.states.at(-1)!), false);
+});
+
+test("positive control: a VERIFY cancelled instead of stopped still puts the operator's shaper back", async () => {
+	const abort = new AbortController();
+	const h = runHarness({ onSend: (_code, nth) => { if (nth === 4) abort.abort(); } });
+	const result = await runMotion({ kind: "verify", spec: CANDIDATE }, { ...h.deps, signal: abort.signal });
+	assert.equal(result.outcome.kind, "cancelled");
+	assert.equal(result.shaper, "put-back");
 	assert.equal(h.sent.at(-1), 'M593 P"ei2" F52 S0.075');
 });
 
@@ -277,7 +297,7 @@ test("ABORT during a run ends it at once, stops its sends, and says nothing was 
 		assert.deepEqual(calls, ["M25.1 S1"], "the abort and nothing else — no restore, no tool change");
 
 		// The run's own late report cannot overwrite what the screen now says.
-		slot.report({ kind: "ended", run: "measure", outcome: { kind: "done" }, captured: 4, expected: 4, touched: true, restored: true });
+		slot.report({ kind: "ended", run: "measure", outcome: { kind: "done" }, captured: 4, expected: 4, touched: true, shaper: "left-off" });
 		assert.match(motionStateText(svc.motion()), /Aborted after/);
 		// And the slot is free: the next run can start.
 		assert.ok(svc.beginMotion() !== null);
@@ -338,7 +358,7 @@ test("RESET over a run that had already touched the machine stops its sends and 
 		const left = svc.motion();
 		assert.equal(left.kind, "ended");
 		assert.deepEqual(left.kind === "ended" ? left.outcome : null, { kind: "aborted", by: "reset" });
-		assert.equal(left.kind === "ended" && left.touched && !left.restored, true);
+		assert.equal(left.kind === "ended" && left.touched && left.shaper === "not-put-back", true);
 		assert.match(motionStateText(left), /Dropped by RESET after/);
 		assert.match(motionStateText(left), /THE SHAPER WAS NOT PUT BACK/);
 		assert.equal(svc.problem(), "");

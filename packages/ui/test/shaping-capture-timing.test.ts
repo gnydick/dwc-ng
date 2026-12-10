@@ -275,6 +275,7 @@ test("a run whose board will not report a rate refuses before it moves", async (
 		accel: freshPre().accel,
 		prefix: "t0_ring",
 		report: s => { states.push(s); },
+		shaperStated: () => undefined,
 		signal: new AbortController().signal,
 		stop: new SendStop(),
 		...testClock(),

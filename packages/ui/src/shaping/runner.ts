@@ -1,5 +1,7 @@
 /**
  * The Capture card's run: read the machine, plan, send, collect, restore, fit.
+ * (The restore is the tool, and a verify's shaper. A Measure and a Sweep leave
+ * shaping off — #258.)
  *
  * Its own module rather than a closure inside the card body, for the reason
  * every pure half of this feature is its own module — this is the one function
@@ -43,10 +45,11 @@
  *      polled object model, and the run's own codes change both. Leg 1 states
  *      its shaper and picks up its head; the poll catches up during leg 1's
  *      captures; leg 2's fresh reading returns both of those as the machine's
- *      "prior". Restoring to it leaves a baseline run with shaping switched
- *      off, a verify run with the unproven candidate still installed, and —
- *      since #51 — the measured head still on the carriage, all under a screen
- *      that says the machine is back as it was found
+ *      "prior". Restoring to it leaves a verify run with the unproven
+ *      candidate still installed, and — since #51 — the measured head still on
+ *      the carriage, under a screen that says the machine is back as it was
+ *      found. (A baseline no longer restores a shaper at all, #258; its tool
+ *      still goes back from this prior)
  * @debt the brand fixes WHICH reading may become a prior, not HOW MANY: nothing
  *       stops a second `runPriorOf` inside the loop. Promote by making the run
  *       itself the producer — a handle minted from the opening reading that
@@ -60,8 +63,9 @@ import type { SendStop } from "../control/machineAbort.ts";
 import type { AccelTarget } from "./accelPresence.ts";
 import { captureNameParts } from "./captures.ts";
 import type { Axis, Mode, NoFit } from "./engine/fit.ts";
+import type { ShaperSpec } from "./engine/shapers.ts";
 import type { Seconds } from "./engine/units.ts";
-import type { MotionOutcome, MotionState } from "./motionRun.ts";
+import type { MotionOutcome, MotionState, ShaperLeft } from "./motionRun.ts";
 import { Preconditions, runPriorOf, type RunPrior } from "./preconditions.ts";
 import { conditionsOf, planProcedure, readSampleRate, type Plan, type ProcEvent, type SampleRate } from "./procedure.ts";
 import type { Conditions } from "./evidence/evidence.ts";
@@ -97,6 +101,16 @@ export type RunDeps = {
 	readonly prefix: string;
 	/** The one writer of the screen's motion slot (compose/services.ts). */
 	readonly report: (state: MotionState) => void;
+	/**
+	 * Told the shaper a leg is about to state — `null` is `M593 P"none"` — so
+	 * the screen can write down what is on the machine (#258: a Measure leaves
+	 * shaping off, and the tool's applied shaper is no longer applied).
+	 * Required, not optional, for the reason `stop` is: a run started without
+	 * it changes the machine's shaper and records that nowhere. Separate from
+	 * `report` because that one writes the motion slot and goes quiet after an
+	 * ABORT or a RESET, and a change to the machine must not.
+	 */
+	readonly shaperStated: (through: ShaperSpec | null) => void;
 	readonly signal: AbortSignal;
 	/**
 	 * The operator's stop for THIS run (control/machineAbort.ts). Required, not
@@ -136,7 +150,8 @@ export type RunResult = {
 	readonly conditions: Conditions | null;
 	/** Was anything sent to the machine at all? False for a refusal. */
 	readonly touched: boolean;
-	readonly restored: boolean;
+	/** What the run left the shaper as (shaping/motionRun.ts, `ShaperLeft`). */
+	readonly shaper: ShaperLeft;
 };
 
 /**
@@ -155,7 +170,10 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 	/** Has ANYTHING been sent to the machine? A refusal sends nothing, and the
 	 *  report must not discuss the machine's shaper after one. */
 	let touched = false;
-	let restored = false;
+	/** What the LAST leg that sent anything did about the shaper. It starts,
+	 *  and restarts at every step, as "not put back": a leg owes its own
+	 *  `restored` event, and the one before it does not vouch for this one. */
+	let shaper: ShaperLeft = "not-put-back";
 	let outcome: MotionOutcome = { kind: "done" };
 	let expected = 0;
 	let stepsDone = 0;
@@ -273,7 +291,7 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 
 	/** The ONE exit. Every return above goes through here, so no path can end a
 	 *  run without reporting the tally, whether the machine was touched, and
-	 *  whether the shaper went back. */
+	 *  what the shaper was left as. */
 	function finish(how: MotionOutcome): RunResult {
 		outcome = how;
 		deps.report({
@@ -283,9 +301,9 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 			captured: captures.length,
 			expected,
 			touched,
-			restored,
+			shaper,
 		});
-		return { kind, captures, outcome, conditions, touched, restored };
+		return { kind, captures, outcome, conditions, touched, shaper };
 	}
 
 	/** One event. Returns the failure sentence when this was one, else null. */
@@ -293,6 +311,10 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 		switch (ev.kind) {
 			case "step":
 				touched = true;
+				shaper = "not-put-back";
+				// Told as the step is about to go out, not when it lands: see
+				// `ProcEvent` for why early is the cheaper mistake.
+				if (ev.shaper !== undefined) deps.shaperStated(ev.shaper.through);
 				stepsDone += 1;
 				deps.report({
 					kind: "running",
@@ -317,7 +339,7 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 				});
 				return null;
 			case "restored":
-				restored = true;
+				shaper = ev.shaper;
 				return null;
 			case "done":
 				deps.report({ kind: "restoring", run: kind, captured: captures.length, expected });

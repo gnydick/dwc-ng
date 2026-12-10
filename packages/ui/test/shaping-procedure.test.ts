@@ -280,7 +280,19 @@ test("`preview` is the same sequence the board will hear — a preview that lied
 	assert.equal(r.ok, true);
 	if (!r.ok) return;
 	assert.deepEqual(r.proc.preview, await sentBy(r.proc, model));
-	assert.equal(r.proc.preview[r.proc.preview.length - 1], 'M593 P"none"', "the restore is part of what the run will do");
+	// A ring's restore holds no shaper (#258), so the one M593 is the opening
+	// disable and the preview ends on the last capture step.
+	assert.deepEqual(r.proc.preview.filter(c => c.startsWith("M593")), ['M593 P"none"']);
+});
+
+test("a verify's `preview` ends on the restore — it is part of what the run will do", async () => {
+	const model = modelWith({ shaping: EI2_PRIOR });
+	const verify: VerifyPlan = { kind: "verify", spec: RESTORE_CANDIDATE, ring: ringPlan({ repeats: 1 }) };
+	const r = planProcedure(verify, freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
+	assert.equal(r.ok, true);
+	if (!r.ok) return;
+	assert.deepEqual(r.proc.preview, await sentBy(r.proc, model));
+	assert.equal(r.proc.preview[r.proc.preview.length - 1], 'M593 P"ei2" F52 S0.075');
 });
 
 test("the steps chain: each one starts where the last left the carriage", async () => {
@@ -336,6 +348,13 @@ test("the procedure keeps the Preconditions it was planned from", () => {
 //
 // Observed on the wire, not read off a field: the restore is `#`-private now,
 // and "what does the board hear last?" is the question that actually matters.
+//
+// A VERIFY's restore: it is the one run that puts a shaper back. A ring and a
+// sweep leave shaping off (#258, test/shaping-measure-leaves-off.test.ts).
+
+/** Unlike every prior in the table, so the candidate and the restore are never
+ *  spelled the same way on the wire. */
+const RESTORE_CANDIDATE: ShaperSpec = { type: "mzv", F: hz(40), S: 0.1 };
 
 const RESTORES: ReadonlyArray<{ name: string; prior: Shaping; want: string }> = [
 	{ name: "no shaper: shaping is switched off", prior: NO_SHAPER, want: 'M593 P"none"' },
@@ -360,16 +379,26 @@ const RESTORES: ReadonlyArray<{ name: string; prior: Shaping; want: string }> = 
 for (const row of RESTORES) {
 	test(`restore — ${row.name}`, async () => {
 		const model = modelWith({ shaping: row.prior });
-		const r = planProcedure(ringPlan({ repeats: 1 }), freshPre({ shaping: row.prior }), config(), NOW, RATE, priorOf(row.prior));
+		const verify: VerifyPlan = { kind: "verify", spec: RESTORE_CANDIDATE, ring: ringPlan({ repeats: 1 }) };
+		const r = planProcedure(verify, freshPre({ shaping: row.prior }), config(), NOW, RATE, priorOf(row.prior));
 		assert.equal(r.ok, true);
 		if (!r.ok) return;
 		const sent = await sentBy(r.proc, model);
 		assert.equal(sent[sent.length - 1], row.want, "the last thing the board hears");
 		assert.deepEqual(
 			sent.filter((c) => c.startsWith("M593")),
-			['M593 P"none"', row.want],
-			"and the only two M593s a ring sends: the baseline it measures through, then the operator's own back",
+			['M593 P"mzv" F40 S0.1', row.want],
+			"and the only two M593s a verify sends: the candidate it measures through, then the operator's own back",
 		);
+	});
+
+	test(`no restore after a ring — ${row.name}`, async () => {
+		const model = modelWith({ shaping: row.prior });
+		const r = planProcedure(ringPlan({ repeats: 1 }), freshPre({ shaping: row.prior }), config(), NOW, RATE, priorOf(row.prior));
+		assert.equal(r.ok, true);
+		if (!r.ok) return;
+		const sent = await sentBy(r.proc, model);
+		assert.deepEqual(sent.filter((c) => c.startsWith("M593")), ['M593 P"none"'], "the disable it measures through, and nothing after");
 	});
 }
 

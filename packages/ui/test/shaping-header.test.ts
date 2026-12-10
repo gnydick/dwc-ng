@@ -129,7 +129,7 @@ const EVERY_STATE: readonly MotionState[] = [
 	RUNNING,
 	{ kind: "restoring", run: "measure", captured: 4, expected: 4 },
 	{ kind: "fitting", run: "measure", done: 3, total: 4 },
-	{ kind: "ended", run: "measure", outcome: { kind: "failed", why: "no capture appeared" }, captured: 2, expected: 4, touched: true, restored: true },
+	{ kind: "ended", run: "measure", outcome: { kind: "failed", why: "no capture appeared" }, captured: 2, expected: 4, touched: true, shaper: "left-off" },
 ];
 
 /** A header over the REAL service, as compose/cards.tsx wires it once the chunk has landed. */
