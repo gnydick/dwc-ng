@@ -1732,7 +1732,7 @@ type Restore = {
  *  - `ring`, `sweep` — NOTHING is sent, so shaping stays off. Owner ruling
  *    (Gabe, 2026-12-09, #258): the workflow's next act is applying a contender
  *    and verifying it, so putting the old shaper back is not wanted; the
- *    screen warns for as long as shaping is off with nothing applied
+ *    Applied row reads "none" for as long as the board reports shaping off
  *    (shaping/shapingOff.ts). The codes and the word are one arm, so a restore
  *    that reports "left off" cannot also carry an `M593`.
  *  - `verify` — the PRIOR shaper goes back. A verify installs an unproven
@@ -1764,7 +1764,7 @@ function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point
 		// it, leaving the machine on the head's own installed shaper under a
 		// screen that says the operator's was put back. For a ring or a sweep
 		// that same `tpost` line is the one thing that can turn shaping back on
-		// here, and the screen's warning reads the board, so it clears itself.
+		// here, and the screen's Applied row reads the board, so it follows by itself.
 		change.restore < 0 ? cmd.deselectTool() : cmd.selectTool(change.restore),
 		// And back to where the carriage was FOUND. Motion in a restore is only
 		// here because the restore's own tool change is motion: giving the tool

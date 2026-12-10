@@ -52,8 +52,8 @@ import { For, type JSX, Match, Show, Switch, children, createEffect, createMemo,
 import { cmd } from "../control/commands.ts";
 import { copyText } from "../shell/copyText.ts";
 import { createArmed } from "../control/armed.ts";
-import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, shapingOffText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
-import { appliedText, configuredText, toolProgressText } from "../shaping/copy.ts";
+import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
+import { appliedText, configuredText, configuredTone, toolProgressText } from "../shaping/copy.ts";
 import type { CardCtx } from "../compose/ctx.ts";
 /**
  * The Lab's service, re-exported so it travels in THIS chunk.
@@ -97,7 +97,7 @@ import { longestCapture, plannedSegments, type CaptureWindow, type Plan, type Pl
 import { captureNameRange, defaultPrefix, envelopeText, plannedCaptureCount, RUN_KINDS, runOrigin, runPlans, safePrefix, type RunKind, type RunRequest } from "../shaping/runPlan.ts";
 import { commitMotionField, MOTION_FIELDS } from "../shaping/motionFields.ts";
 import { motionBad, motionBusy, motionProgress } from "../shaping/motionRun.ts";
-import { type Applied, appliedTo, shapingIsOff } from "../shaping/shapingOff.ts";
+import { type Applied, appliedTo } from "../shaping/shapingOff.ts";
 import { fitCapturesOf, runMotion } from "../shaping/runner.ts";
 import { planarPosition, travelAcceleration } from "../shaping/preconditions.ts";
 import { MAP_STAGE_STYLE, mapPoint, mapSummary, mapView, type MapView } from "../charts/mapData.ts";
@@ -366,13 +366,9 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 	/** What ABORT did, for the reserved slot in the Steps caption row. "" while
 	 *  there is nothing to say, which is also what RESET returns it to. */
 	const said = (): string => abortStateText(svc.abortState());
-	/** The constant warning (#258): the board reports shaping off. "" while it
-	 *  reports a shaper, and until it has reported at all. One predicate
-	 *  decides it (shaping/shapingOff.ts) from the board alone: the
-	 *  tool's results file is not the machine, and is not asked. */
-	const off = (): string => shapingOffText(shapingIsOff(shaping()));
 	/** APPLIED (#286): the shaper the board runs now, for the selected tool
-	 *  when it is the machine's current tool. From the board alone. */
+	 *  when it is the machine's current tool. From the board alone: the
+	 *  tool's results file is not the machine, and is not asked. */
 	const applied = (): Applied => appliedTo(svc.tool(), props.ctx.om.om.state.currentTool, shaping());
 	/** CONFIGURED (#286): the shaper in the selected tool's tpost file, from
 	 *  the service's read of that file. The results file is not asked. */
@@ -425,15 +421,10 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 				<span class="shp-applied" classList={{ "shp-mono": applied().kind === "shaper", "shp-nil": applied().kind !== "shaper" }}>
 					{appliedText(applied(), svc.tool())}
 				</span>
-				{/* The shaping-off warning (#258), in a slot that is ALWAYS here:
-				    no `<Show>` around it, empty while there is nothing to warn
-				    about. It is `.shp-said`, the construction #272 measured for
-				    the ABORT sentence two rows down — width from the row's free
-				    space, height declared — so the warning arriving or clearing
-				    changes the box of nothing. In THIS row because the row says
-				    what is applied on the board, and its right-hand side is empty in
-				    every state. One line, ellipsised, the whole sentence on hover. */}
-				<span class="shp-said" role="status" title={off()}>{off()}</span>
+				{/* Nothing else in this row. It carried a constant warning for an
+				    unshaped machine (#258) until the owner took it out (Gabe,
+				    2026-12-10, #286; the ruling is quoted in shaping/shapingOff.ts):
+				    the reading above already says "none". */}
 			</p>
 			{/* THE tool picker: the ONLY control on the whole screen that calls
 			    `svc.setTool` (GitHub #90; verified by grep — see the fix-round-1
@@ -527,10 +518,12 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 										<td><ModeCell mode={fingerprintOf(svc.resultsFor(tool.number))?.X ?? null} /></td>
 										<td><ModeCell mode={fingerprintOf(svc.resultsFor(tool.number))?.Y ?? null} /></td>
 										{/* Two lines, like the mode cells beside it: the word, then what
-										    the tpost file configures. Both always present. */}
+										    the tpost file configures. Both always present. The second
+										    is one element in every reading: red for a tpost with no
+										    shaper is a class on it, so the colour moves nothing. */}
 										<td class="shp-state" title={configuredHover()}>
 											{toolProgressText(svc.resultsFor(tool.number), configured())}
-											<span class="shp-sub shp-configured">{configuredText(configured())}</span>
+											<span class="shp-sub shp-configured" classList={{ "shp-configured-fault": configuredTone(configured()) === "fault" }}>{configuredText(configured())}</span>
 										</td>
 									</tr>
 									<Show when={svc.macroOpen(tool.number)}>

@@ -102,15 +102,22 @@
    Body type, not the state word's spaced capitals, so the longest sentence
    ("not configured") fits the 26u track. The line box is DECLARED: the cell is
    11u tall with or without it, and a sentence that does not fit ends in an
-   ellipsis (the td's own rule) rather than a second line. */
+   ellipsis (the td's own rule) rather than a second line.
+   The colour is the card's normal text, not `.shp-sub`'s dimmed one: this line
+   is a reading, not a caption (Gabe, 2026-12-10). */
 .shp-configured {
 	margin-top: calc(1 * var(--u));
 	font: 400 calc(3.125 * var(--u))/calc(4 * var(--u)) var(--font-body);
 	letter-spacing: 0;
 	text-transform: none;
+	color: var(--silk);
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* A tpost file with no shaper in it (shaping/copy.ts `configuredTone`). Colour
+   and nothing else: the same element carries it, so the line's box is the same
+   in both tones. */
+.shp-configured.shp-configured-fault { color: var(--fault); }
 
 /* Row selection is a real button, not a click handler on the <tr>: the tool
    this picks is what the other seven cards render, so it has to be reachable

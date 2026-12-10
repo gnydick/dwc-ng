@@ -169,7 +169,7 @@ export function verifyAnalysis(baseline: Fingerprint, candidate: Candidate, meas
  * What is applied to a tool, as far as this page can know.
  *
  * This is the results file's RECORD, not the machine. The shaper the board is
- * running now is the board's own `move.shaping`, and the shaping-off warning
+ * running now is the board's own `move.shaping`, and the status card's Applied row
  * reads that alone (shaping/shapingOff.ts; Gabe, 2026-12-09: "the file
  * shouldn't be the source, the state of the machine should be the source").
  *
@@ -272,7 +272,7 @@ export type ShapingStore = {
 	 *
 	 * For a fact whose own save did not land: `load` calls this when it
 	 * finds one still recorded. No run calls it — a Measure or a Sweep that
-	 * switches shaping off writes nothing here, because the warning for that
+	 * switches shaping off writes nothing here, because the Applied row for that
 	 * reads the board (#258).
 	 * Rejects with `ResultsWriteRefused`, having written nothing, when the
 	 * file could not be read first, and rejects when the upload did. Either

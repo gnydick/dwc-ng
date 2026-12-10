@@ -450,7 +450,7 @@ export function emptyModel(): ObjectModel {
 			compensation: { type: "none", file: null, meshDeviation: null, fadeHeight: null },
 			// "" and not "none": the board has not reported its shaper yet, and
 			// "none" is the board's own word for off (shaping/shapingOff.ts
-			// reads "" as unreported, so nothing warns of an unshaped machine
+			// reads "" as unreported, so nothing says "none" of an unshaped machine
 			// on no evidence).
 			shaping: { type: "", frequency: 0, damping: 0, amplitudes: [], delays: [] },
 			travelAcceleration: null,

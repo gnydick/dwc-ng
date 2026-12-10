@@ -593,19 +593,6 @@ function restoreClause(shaper: ShaperLeft): string {
 	}
 }
 
-/**
- * The status card's constant warning (#258), or "" while there is none.
- *
- * Takes the verdict of `shapingIsOff` (shaping/shapingOff.ts) and
- * nothing else, so the words cannot be shown for a condition that predicate
- * did not decide. "" and not a dash: the slot it is shown in is always in the
- * tree and declares its own box, so an empty string changes nothing's size.
- */
-export function shapingOffText(warn: boolean): string {
-	// Gabe, 2026-12-10: "the warning doesn't need -- apply a shaper ...."
-	return warn ? "SHAPING IS OFF" : "";
-}
-
 function abortedLead(by: StoppedBy): string {
 	switch (by) {
 		case "abort":
@@ -925,6 +912,46 @@ export function configuredText(configured: Configured): string {
 			return "tpost unknown";
 		case "shaper":
 			return configured.F === null ? configured.type.toUpperCase() : `${configured.type.toUpperCase()} F${configured.F.toFixed(1)}`;
+		default: {
+			const unhandled: never = configured;
+			throw new Error(`unknown configured reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/** How the Configured line is coloured: the card's normal text, or its fault red. */
+export type ConfiguredTone = "normal" | "fault";
+
+/**
+ * The colour of the tools table's Configured line.
+ *
+ * Owner ruling (Gabe, 2026-12-10: "just make "no shaper configured" red and
+ * the other values the normal color"). A tpost file with no shaper in it is
+ * the fault. A file that could not be read, or is still being read, is not
+ * known to hold no shaper, so it is not red.
+ *
+ * @invariant every-configured-reading-has-a-tone
+ * @rung 7  totality — `configuredTone` switches on the `Configured`
+ *          discriminant with a `never` arm and no default, so a reading added
+ *          to `Configured` (shaping/toolMacro.ts) stops compilation here until
+ *          its colour is decided. The tone is decided from the reading's kind,
+ *          not from the words `configuredText` gives it, so a change of words
+ *          cannot change the colour
+ * @why red on this line tells the operator the tool's tpost file sets no
+ *      shaper. A new reading that fell through to red, or to normal, by
+ *      default would say that, or fail to, with nobody having decided it
+ * @limit this covers the decision only. That the card puts the tone on ONE
+ *        element as a class, and that the class changes colour alone, are
+ *        source assertions in test/shaping-applied-configured.test.ts (rung 3)
+ */
+export function configuredTone(configured: Configured): ConfiguredTone {
+	switch (configured.kind) {
+		case "none":
+			return "fault";
+		case "pending":
+		case "unknown":
+		case "shaper":
+			return "normal";
 		default: {
 			const unhandled: never = configured;
 			throw new Error(`unknown configured reading: ${String((unhandled as { kind: unknown }).kind)}`);

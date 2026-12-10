@@ -14,7 +14,8 @@
  *   2. the load — until the card has been read for a tool, its record is
  *      UNREAD, which is not "nothing".
  *
- * The warning itself is test/shaping-off-follows-the-machine.test.ts.
+ * That warning is gone since (Gabe, 2026-12-10). What the screen says of the
+ * board's shaper is test/shaping-off-follows-the-machine.test.ts.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -232,8 +233,9 @@ test("the record the screen shows and the reading the warning takes are one fact
 
 /* ------------------------------------------------------------------ the card */
 
-test("the status card's warning takes the board and nothing from the store", () => {
+test("the status card's Applied row takes the board and nothing from the store", () => {
 	const cards = readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8");
-	assert.match(cards, /const off = \(\): string => shapingOffText\(shapingIsOff\(shaping\(\)\)\);/);
-	assert.doesNotMatch(cards, /svc\.applied\(/, "the service no longer offers the record as a warning input");
+	assert.match(cards, /const applied = \(\): Applied => appliedTo\(svc\.tool\(\), props\.ctx\.om\.om\.state\.currentTool, shaping\(\)\);/);
+	assert.doesNotMatch(cards, /shapingOffText|shapingIsOff/, "the shaping-off warning is gone (Gabe, 2026-12-10)");
+	assert.doesNotMatch(cards, /svc\.applied\(/, "the service does not offer the record to the card");
 });

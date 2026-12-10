@@ -1082,8 +1082,8 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * @note a RUN is the fourth thing that changes the board's shaper, and it
 	 *       is not one of these flows: it is `Procedure.run`, which has no
 	 *       lease at all. What it changes is NOT written down anywhere: the
-	 *       board reports its own shaper, and the screen's warning reads that
-	 *       and nothing else (#258, shaping/shapingOff.ts)
+	 *       board reports its own shaper, and the screen's Applied row reads that
+	 *       and nothing else (#258, #286, shaping/shapingOff.ts)
 	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
 	 *       `task` — a new bypass route, which is what rung 6 fails to.
 	 *       Promote to 7 by handing the connector's write methods to this
