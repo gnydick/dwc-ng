@@ -226,8 +226,8 @@ test("three readings of the board: not reported is neither off nor running, and 
 });
 
 test("the warning has words when it is on and none when it is off", () => {
-	assert.match(shapingOffText(true), /SHAPING IS OFF/);
-	assert.match(shapingOffText(true), /[Aa]pply/);
+	// Gabe, 2026-12-10: "the warning doesn't need -- apply a shaper ...."
+	assert.equal(shapingOffText(true), "SHAPING IS OFF");
 	assert.equal(shapingOffText(false), "");
 });
 

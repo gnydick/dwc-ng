@@ -602,7 +602,8 @@ function restoreClause(shaper: ShaperLeft): string {
  * tree and declares its own box, so an empty string changes nothing's size.
  */
 export function shapingOffText(warn: boolean): string {
-	return warn ? "SHAPING IS OFF — apply a shaper before printing." : "";
+	// Gabe, 2026-12-10: "the warning doesn't need -- apply a shaper ...."
+	return warn ? "SHAPING IS OFF" : "";
 }
 
 function abortedLead(by: StoppedBy): string {
