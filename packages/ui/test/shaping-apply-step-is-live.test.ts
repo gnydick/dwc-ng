@@ -7,14 +7,14 @@
  * writes to tpost, it should save SAVE".
  *
  * So the tick is the reading the RUNNING line shows (`appliedTo`, for the
- * selected tool when it is the machine's current tool). The results file's
- * `applied` record does not tick it, and neither does the tpost file.
+ * selected tool when it is the machine's current tool). Nothing in the
+ * results file ticks it (the file holds no applied record), and neither does
+ * the tpost file.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { hz } from "../src/shaping/engine/units.ts";
 import type { MachineNow } from "../src/shaping/evidence/evidence.ts";
 import * as productsModule from "../src/shaping/evidence/products.ts";
 import { emptyResults, type ToolResults } from "../src/shaping/results.ts";
@@ -28,7 +28,10 @@ const { nextStep } = steps;
 
 const board = (type: string, frequency = 0, damping = 0.1): Shaping => ({ type, frequency, damping, amplitudes: [], delays: [] });
 const NOW: MachineNow = { tool: 0, accelMmPerS2: 6000 };
-const RECORDED: ToolResults = { ...emptyResults(0), applied: { type: "ei2", F: hz(52), S: 0.075 } };
+/** A tool's results. They hold no applied record (#286; shaping/results.ts
+ *  `the-results-file-holds-no-applied-record`), so the tick has the board
+ *  alone to follow. */
+const RECORDED: ToolResults = emptyResults(0);
 
 type Assemble = (file: unknown, running: Applied) => steps.WorkflowProducts;
 /** The one assembler of the five products, looked up by name so a missing one
@@ -50,7 +53,7 @@ test("a shaper running on the board for the selected, current tool ticks Apply, 
 	assert.equal(applyTicked(emptyResults(0), appliedTo(0, 0, board("zvd", 40))), true);
 });
 
-test("the results file's applied record does not tick Apply: the board says none", () => {
+test("nothing in the results file ticks Apply: the board says none", () => {
 	assert.equal(applyTicked(RECORDED, appliedTo(0, 0, board("none"))), false);
 });
 

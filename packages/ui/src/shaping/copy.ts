@@ -27,7 +27,7 @@
 import { ACCEL_DIR } from "./captures.ts";
 import { RESULTS_PATH } from "./results.ts";
 import { cmd } from "../control/commands.ts";
-import { type Configured, toolMacroPath } from "./toolMacro.ts";
+import { type Configured, type MeasuredAxis, toolMacroPath, type ToolRow } from "./toolMacro.ts";
 import type { Applied } from "./shapingOff.ts";
 import type { Liveness, Rescan } from "./captures.ts";
 import type { Fingerprint } from "./engine/fit.ts";
@@ -956,4 +956,46 @@ export function savedTone(saved: Configured): SavedTone {
 			throw new Error(`unknown saved reading: ${String((unhandled as { kind: unknown }).kind)}`);
 		}
 	}
+}
+
+/** The five value cells of one row of the status card's tools table. */
+export type ToolRowText = { readonly shaper: string; readonly f: string; readonly s: string; readonly x: string; readonly y: string };
+
+/** One measured axis in a cell: frequency in Hz, then damping. */
+const axisText = (axis: MeasuredAxis | null): string => (axis === null ? "" : `${axis.f.toFixed(1)} / ${axis.zeta.toFixed(3)}`);
+
+/**
+ * The words of one tools-table row (shaping/toolMacro.ts `toolRowOf`).
+ *
+ * A row that is not a shaper says, in its Shaper cell, exactly what the SAVED
+ * line says of the same file (`savedText`), and its other cells are empty. A
+ * value the file does not give is an empty cell, never a dash or a zero.
+ */
+export function toolRowText(row: ToolRow): ToolRowText {
+	if (row.kind !== "shaper") return { shaper: savedText(row), f: "", s: "", x: "", y: "" };
+	return {
+		shaper: row.type.toUpperCase(),
+		f: row.F === null ? "" : row.F.toFixed(1),
+		s: row.S === null ? "" : row.S.toFixed(3),
+		x: axisText(row.X),
+		y: axisText(row.Y),
+	};
+}
+
+/** The colour of a row's Shaper cell: `savedTone`'s answer for the same kind,
+ *  so the table and the SAVED line colour one file one way. */
+export function toolRowTone(row: ToolRow): SavedTone {
+	return savedTone(row.kind === "shaper" ? { kind: "shaper", type: row.type, F: row.F } : row);
+}
+
+/** The hover on a row's measured cells: what the comment line states, in
+ *  words, or "" when it states nothing. */
+export function toolRowMeasuredText(row: ToolRow): string {
+	if (row.kind !== "shaper" || (row.X === null && row.Y === null)) return "";
+	const parts: string[] = [];
+	for (const axis of ["X", "Y"] as const) {
+		const mode = row[axis];
+		if (mode !== null) parts.push(`${axis} ${mode.f.toFixed(1)} Hz, damping ${mode.zeta.toFixed(3)}`);
+	}
+	return `${parts.join("; ")}${row.measured === null ? "" : `; measured ${row.measured}`}`;
 }

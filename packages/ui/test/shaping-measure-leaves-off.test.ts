@@ -240,21 +240,20 @@ function liveService() {
 	return { calls, base: { ...base, connector, om } };
 }
 
-test("the board reports none and the tool's record says a shaper is applied -> the RUNNING row says none", async () => {
+test("the board reports none after a shaper was sent -> the RUNNING row says none", async () => {
 	await createRoot(async dispose => {
 		const { base } = liveService();
 		const svc = shapingService(base);
 		await svc.applyShaper(0, SPEC, "send");
-		assert.deepEqual(svc.store.applied(0), { kind: "known", applied: SPEC }, "the fixture: the record says a shaper is applied");
-		// The operator sends M593 P"none" from the console. The record does not
-		// know, and is not asked.
+		// The operator sends M593 P"none" from the console. Nothing on this
+		// page recorded the send, so there is nothing to disagree with the board.
 		assert.equal(runningText(appliedTo(0, 0, NO_SHAPER), 0), "none");
 		assert.notEqual(runningText(appliedTo(0, 0, EI2_PRIOR), 0), "none", "the control: the same record, a shaped board");
 		dispose();
 	});
 });
 
-test("a run does not touch the applied record, and has no route to: the slot has no such member", async () => {
+test("a run that ended writes nothing to the card, and its slot has no shaper member", async () => {
 	await createRoot(async dispose => {
 		const { base, calls } = liveService();
 		const svc = shapingService(base);
@@ -263,8 +262,7 @@ test("a run does not touch the applied record, and has no route to: the slot has
 		const slot = svc.beginMotion()!;
 		assert.equal("shaperStated" in slot, false);
 		slot.report(ended({}));
-		assert.deepEqual(svc.resultsFor(0).applied, SPEC, "the record is the results file's, and a Measure does not write it");
-		assert.deepEqual(calls, [], "and a run that ended wrote nothing to the card");
+		assert.deepEqual(calls, [], "a run that ended wrote nothing to the card");
 		dispose();
 	});
 });

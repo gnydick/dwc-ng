@@ -24,7 +24,7 @@ import type { SweepMatrix } from "../src/shaping/engine/sweep.ts";
 import { emptyResults, RESULTS_PATH, type ToolResults } from "../src/shaping/results.ts";
 import { serializeResults } from "../src/shaping/resultsCodec.ts";
 import { createShapingStore } from "../src/shaping/store.ts";
-import { prototypeFingerprint, stubShapingBase } from "./helpers/shaping.ts";
+import { measuredUnder, prototypeFingerprint, stubShapingBase } from "./helpers/shaping.ts";
 
 const src = (rel: string): string => readFileSync(new URL(`../src/${rel}`, import.meta.url), "utf8");
 
@@ -44,9 +44,9 @@ function sweepFixture(): SweepMatrix {
 	};
 }
 
-/** What the card holds for T0: an applied shaper, saved. */
+/** What the card holds for T0: a measurement, saved. */
 function savedResults(): ToolResults {
-	return { ...emptyResults(0), applied: EI2 };
+	return { ...emptyResults(0), measurement: { fingerprint: prototypeFingerprint(), captures: [], provenance: measuredUnder() } };
 }
 
 /** #286: a RESET is followed by one read of the selected tool's macro, so the
@@ -91,7 +91,7 @@ async function loadedService() {
 	const m = machine();
 	const svc = shapingService(m.base);
 	await settle();
-	assert.notEqual(svc.results().applied, null, "the fixture must have read the card before any assertion means anything");
+	assert.notEqual(svc.results().measurement, null, "the fixture must have read the card before any assertion means anything");
 	return { ...m, svc };
 }
 
@@ -124,7 +124,7 @@ test("RESET drops a built sweep and a ranking nobody saved, keeps what the card'
 		assert.equal(svc.store.unsaved(0), false);
 		assert.equal(svc.sweepHeld(), null, "the sweep was never on the card");
 		assert.equal(svc.results().candidates.length, 0, "nor was the ranking");
-		assert.deepEqual(svc.results().applied, EI2, "the card's applied shaper is what a fresh load shows: that step's checkmark comes from the file");
+		assert.deepEqual(svc.results().measurement, savedResults().measurement, "the card's saved measurement is what a fresh load shows");
 		assert.deepEqual(calls, [TPOST_CHECK], "no send, no write: the one request is the check of the tool's macro (#286)");
 		dispose();
 	});
@@ -146,7 +146,7 @@ test("the store drops unsaved work for every tool and leaves the card's copy alo
 
 	assert.deepEqual([store.unsaved(0), store.unsaved(1)], [false, false]);
 	assert.equal(store.resultsFor(0).sweep, null);
-	assert.deepEqual(store.resultsFor(1).applied, EI2);
+	assert.deepEqual(store.resultsFor(1).measurement, savedResults().measurement);
 	assert.deepEqual(downloads, []);
 });
 

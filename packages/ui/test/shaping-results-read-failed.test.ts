@@ -7,16 +7,16 @@
  * fact that a Measure switched shaping off). A dropped request followed by a
  * Measure then replaced a real file with an empty one.
  *
- * Round 5 took that write out of the run (the warning reads the board). The
- * fact-only write stays for a record whose save did not land, and so do these
- * rules, for it and for the operator's save.
+ * Round 5 took that write out of the run (the warning reads the board), and
+ * #286 took the record off the file, so no write goes out unasked now. The
+ * rules stay for the operator's save.
  *
  * The rule, and each line of it has a check here that is shown able to fail:
  *   1. a write goes out only over a file this page has read: a real "not
  *      found" is a read (there is nothing to lose), a failed transfer is not;
- *   2. that holds for the automatic fact write AND for the operator's save;
- *   3. a refused write is said on the screen, and the fact it carried still
- *      stands in the store;
+ *   2. an apply writes nothing to the results file, and the operator's save
+ *      is refused over an unread one;
+ *   3. a refused write is said on the screen;
  *   4. once the file can be read again, what was built meanwhile is laid over
  *      the REAL file, not over the empty one this page had assumed.
  */
@@ -46,15 +46,14 @@ const sweepFixture = (): SweepMatrix => ({
 	maxHz: 2,
 });
 
-/** What the card holds for T0: a measurement, its ranking and an applied
- *  shaper, all saved. No sweep: that is what these tests build and save. */
+/** What the card holds for T0: a measurement and its ranking, both saved.
+ *  No sweep: that is what these tests build and save. */
 const saved = (): ToolResults => {
 	const fingerprint = prototypeFingerprint();
 	return {
 		...emptyResults(0),
 		measurement: { fingerprint, captures: [], provenance: measuredUnder() },
 		candidates: [candidateFor(SPEC, fingerprint)],
-		applied: SPEC,
 	};
 };
 
@@ -101,21 +100,13 @@ async function turns(n = 200): Promise<void> {
 	for (let i = 0; i < n; i++) await new Promise<void>(resolve => { setImmediate(resolve); });
 }
 
-/**
- * Record that the tool's results record holds no shaper, and ask for the
- * fact-only write — what the store's `load` does for a record whose own save
- * did not land. No run does this any more (#258 round 5: the warning reads the
- * board), so the test states it directly: the subject here is the WRITE's
- * rules.
- */
-const factWrite = (svc: ReturnType<typeof shapingService>): void => {
-	svc.store.setApplied(0, null);
-	void svc.store.saveApplied(0).catch(() => undefined);
-};
-
 /* ------------------------------------------------- 1. the automatic write */
 
-test("a failed read, then a fact write: the results file is NOT written, the screen says so, and the fact stands", async () => {
+// There is none. The store wrote one fact without being asked (the `applied`
+// record) until the record came off the file (#286; Gabe, 2026-12-10: "remove
+// it, the machine is the source."). What is left of that rule is the apply:
+// it writes nothing to a results file, read or unread.
+test("a failed read, then an apply: the results file is NOT written", async () => {
 	await createRoot(async dispose => {
 		const c = cardWithFile();
 		const before = c.files.get(PATH);
@@ -123,30 +114,13 @@ test("a failed read, then a fact write: the results file is NOT written, the scr
 		const svc = shapingService({ ...stubShapingBase(), connector: c.connector });
 		await svc.store.load(0);
 
-		factWrite(svc);
+		await svc.applyShaper(0, SPEC, "send");
 		await turns();
 
 		assert.deepEqual(c.uploads, [], "nothing may be written over a file this page could not read");
 		assert.equal(c.files.get(PATH), before);
-		assert.deepEqual(svc.store.applied(0), { kind: "known", applied: null }, "the fact is known whatever the card said");
 		assert.match(svc.store.error(), /tool0\.json/, "the operator is told which file");
 		assert.match(svc.store.error(), /not written|could not be read/i);
-		dispose();
-	});
-});
-
-test("positive control: a real 'not found', then a fact write on a tool this page recorded a shaper for, DOES write", async () => {
-	await createRoot(async dispose => {
-		const c = card();
-		const svc = shapingService({ ...stubShapingBase(), connector: c.connector });
-		await svc.store.load(0);
-		await svc.applyShaper(0, SPEC, "send");
-		c.uploads.length = 0;
-		factWrite(svc);
-		await turns();
-		assert.deepEqual(c.uploads, [PATH], "this fixture sees a write when one is allowed");
-		assert.equal(c.on().applied, null);
-		assert.equal(svc.store.error(), "");
 		dispose();
 	});
 });
@@ -186,8 +160,7 @@ test("a save on a tool this page never read reads the file first, and lays the w
 	await store.save(0);
 	const after = c.on();
 	assert.notEqual(after.sweep, null, "the work was written");
-	assert.deepEqual(after.applied, SPEC, "over the file that was there");
-	assert.equal(after.candidates.length, 1, "whose ranking nobody asked to remove");
+	assert.equal(after.candidates.length, 1, "over the file that was there, whose ranking nobody asked to remove");
 	assert.notEqual(after.measurement, null, "nor its measurement");
 });
 
@@ -198,7 +171,7 @@ test("a failed read is not an empty record, and the screen says the file could n
 	c.breakReads(true);
 	const store = createShapingStore(c.connector);
 	await store.load(0);
-	assert.deepEqual(store.applied(0), { kind: "unread" });
+	assert.equal(store.resultsFor(0).measurement, null, "the fixture: nothing of the file reached this page");
 	assert.match(store.error(), /tool0\.json could not be read/);
 });
 
@@ -214,23 +187,20 @@ test("the sentence for one tool's failed read is still there after another tool 
 
 /* --------------------------------------------------------- 4. the recovery */
 
-test("the file reads again: the owed fact goes onto the REAL file, and the sentence clears", async () => {
+test("the file reads again: nothing is written by the read, and the sentence clears", async () => {
 	await createRoot(async dispose => {
 		const c = cardWithFile();
 		c.breakReads(true);
 		const svc = shapingService({ ...stubShapingBase(), connector: c.connector });
 		await svc.store.load(0);
-		factWrite(svc);
-		await turns();
-		assert.deepEqual(c.uploads, [], "the fixture: refused while unread");
+		assert.notEqual(svc.store.error(), "", "the fixture: the failed read is said");
 
 		c.breakReads(false);
 		await svc.store.load(0);
 		await turns();
 
-		assert.deepEqual(c.uploads, [PATH]);
-		assert.equal(c.on().applied, null, "the fact is on the card");
-		assert.equal(c.on().candidates.length, 1, "and the saved ranking is still in the file");
+		assert.deepEqual(c.uploads, [], "a load owes the card nothing");
+		assert.equal(svc.resultsFor(0).candidates.length, 1, "and the saved ranking is on the screen");
 		assert.equal(svc.store.error(), "");
 		dispose();
 	});
@@ -250,7 +220,6 @@ test("work built while the file was unreadable is saved over the real file once 
 	const after = c.on();
 	assert.notEqual(after.sweep, null);
 	assert.equal(after.candidates.length, 1, "the save read the file and kept what it did not change");
-	assert.deepEqual(after.applied, SPEC);
 	assert.equal(store.resultsFor(0).candidates.length, 1, "and this page now shows it");
 	assert.equal(store.unsaved(0), false);
 });

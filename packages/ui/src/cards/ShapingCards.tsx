@@ -53,7 +53,7 @@ import { cmd } from "../control/commands.ts";
 import { copyText } from "../shell/copyText.ts";
 import { createArmed } from "../control/armed.ts";
 import { abortStateText, armedRunText, armedSaveText, batchSummaryText, type CaptureSource, captureSourceLabel, captureWhenText, livenessNote, motionStateText, refusalText, rescanNoteText, runKindText, statusMessageText, stepStatusText, sweepStateText } from "../shaping/copy.ts";
-import { runningText, savedText, savedTone } from "../shaping/copy.ts";
+import { runningText, savedText, savedTone, toolRowMeasuredText, toolRowText, toolRowTone } from "../shaping/copy.ts";
 import type { CardCtx } from "../compose/ctx.ts";
 /**
  * The Lab's service, re-exported so it travels in THIS chunk.
@@ -85,7 +85,7 @@ import { applyStateText, armedApplyText } from "../shaping/copy.ts";
 import type { Evidence } from "../shaping/evidence/evidence.ts";
 import type { Caveat } from "../shaping/evidence/caveat.ts";
 import { caveatText } from "../shaping/copy.ts";
-import { configuredOf, toolMacroPath } from "../shaping/toolMacro.ts";
+import { configuredOf, toolMacroPath, type ToolRow, toolRowOf } from "../shaping/toolMacro.ts";
 import type { Envelope, ShapingConfig, ShapingDefaults } from "../config/types.ts";
 import type { Shaping } from "../om/types.ts";
 import type { Artefact } from "../shaping/engine/artefact.ts";
@@ -269,23 +269,27 @@ export function ShapingSessionScope(props: { ctx: CardCtx; body: (props: { ctx: 
  * height depends on how many tools the machine happens to report (Gabe,
  * 2026-08-26).
  *
- * There is NO per-tool table. One sat under the picker (X and Y modes, a
- * state word, a ▾ row showing the tpost line) until the owner took it off the
- * card (Gabe, 2026-12-10, #286: "that table we were just discussing should be
- * removed from the card"). A reader who finds this paragraph via `git blame`
- * is looking at a removal, not a regression.
+ * The per-tool TABLE under the picker has one row per tool, and every cell of
+ * a row is what THAT tool's `tpost<N>.g` holds (Gabe, 2026-12-10, #286: "back
+ * in the table should be values written to the tpost file. if you need extra
+ * info to populate it, put it in the tpost file as a comment"). Shaper, F and
+ * S are the file's M593 line; X and Y are the comment line SAVE writes beside
+ * it (shaping/toolMacro.ts `toolRowOf`, `writeShaping`). Nothing in it comes
+ * from a results file, the board or the selection. It has no disclosure and
+ * is not a picker.
  *
- * `tpost<N>.g` is read for the SELECTED tool only, by the service, at load and
- * after every action that can change it (#286; compose/shapingService.ts
- * `the-tpost-file-is-checked-after-every-action`). A four-tool machine would
- * otherwise cost four downloads a check, against a board whose HTTP server
- * tolerates very few.
+ * Every tool's `tpost<N>.g` is read by the service on load, on a connection
+ * and on Reload; after an action only the selected tool's file, or one this
+ * app wrote, is read again (compose/shapingService.ts
+ * `the-tpost-file-is-checked-after-every-action`,
+ * `every-tools-tpost-is-read-into-the-one-copy`). The board's HTTP server
+ * tolerates very few requests.
  *
  * RUNNING and SAVED are two facts from two sources, on two lines (Gabe,
  * 2026-12-10: "a simple two line status / RUNNING: <running in memory for
  * current tool> / SAVED: <value from tpost>"). RUNNING is the board's
  * `move.shaping`; SAVED is the tpost file, and its hover is the file's own
- * M593 line. The results file's `applied` record feeds neither.
+ * M593 line. The results file feeds neither: it holds no applied record.
  *
  * The step list REPORTS; it does not decide. One `nextStep` call per render
  * produces every row's enabled state, its sentence, its chip and which step
@@ -324,6 +328,9 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 		const read = svc.macroFor(svc.tool());
 		return read.kind === "line" ? `${toolMacroPath(svc.tool())}: ${read.line}` : `${toolMacroPath(svc.tool())}: ${savedText(saved())}`;
 	};
+	/** One tool's row of the table: that tool's tpost file, as the service
+	 *  last read it, and nothing else. */
+	const rowFor = (n: number): ToolRow => toolRowOf(svc.macroFor(n));
 
 	const inputsFor = (spec: StepSpec): StepInputs => ({
 		refusal: svc.gate(),
@@ -368,10 +375,12 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 			    (`.shp-reading`). Nothing else is in either row: the first carried
 			    a constant warning for an unshaped machine (#258) until the owner
 			    took it out (the ruling is quoted in shaping/shapingOff.ts). The
-			    hover on the SAVED value is the tpost file's own M593 line. */}
+			    hover on the SAVED value is the tpost file's own M593 line.
+			    RUNNING carries no tone class: every reading, "none" included, is
+			    the normal text colour (Gabe, 2026-12-10: "yes normal color"). */}
 			<p class="shp-active shp-reading">
 				<span class="shp-cap shp-reading-cap">RUNNING</span>
-				<span class="shp-running" classList={{ "shp-mono": running().kind === "shaper", "shp-nil": running().kind !== "shaper" }}>{runningText(running(), svc.tool())}</span>
+				<span class="shp-running" classList={{ "shp-mono": running().kind === "shaper" }}>{runningText(running(), svc.tool())}</span>
 			</p>
 			<p class="shp-active shp-reading">
 				<span class="shp-cap shp-reading-cap">SAVED</span>
@@ -409,11 +418,45 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 					</For>
 				</div>
 			</div>
-			{/* Nothing between the picker and the Steps list. A tools table sat here
-			    (one row: X and Y modes, a state word, a ▾ row showing the tpost
-			    line) until the owner took it off the card (Gabe, 2026-12-10, #286:
-			    "that table we were just discussing should be removed from the
-			    card"). */}
+			{/* The tools table: one row per tool, every cell from THAT tool's tpost
+			    file (Gabe, 2026-12-10, #286: "back in the table should be values
+			    written to the tpost file. if you need extra info to populate it,
+			    put it in the tpost file as a comment"). Shaper, F and S are the
+			    M593 line; X and Y are the comment SAVE writes beside it. A file
+			    with no shaper says "none" in red and its other cells are empty;
+			    a file not read, or not readable, says so as the SAVED line does.
+			    Each cell is ONE element in every state, each row's height is
+			    declared (`.shp-tools td`), and the region's is too
+			    (`.shp-tools-region`, 28u), so a file arriving moves nothing. */}
+			<div class="shp-tools-region">
+				<table class="shp-table shp-tools">
+					<colgroup>
+						<col class="shp-c-tool" />
+						<col class="shp-c-saved" />
+						<col class="shp-c-param" />
+						<col class="shp-c-param" />
+						<col class="shp-c-axis" />
+						<col class="shp-c-axis" />
+					</colgroup>
+					<thead>
+						<tr><th>Tool</th><th>Shaper</th><th class="shp-num">F</th><th class="shp-num">S</th><th>X</th><th>Y</th></tr>
+					</thead>
+					<tbody>
+						<For each={tools()}>
+							{t => (
+								<tr>
+									<td>T{t.number}</td>
+									<td class="shp-tools-shaper" classList={{ "shp-saved-fault": toolRowTone(rowFor(t.number)) === "fault" }}>{toolRowText(rowFor(t.number)).shaper}</td>
+									<td class="shp-num">{toolRowText(rowFor(t.number)).f}</td>
+									<td class="shp-num">{toolRowText(rowFor(t.number)).s}</td>
+									<td title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).x}</td>
+									<td title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).y}</td>
+								</tr>
+							)}
+						</For>
+					</tbody>
+				</table>
+			</div>
 			{/* The last item of this row is what ABORT did (#272), in a slot that is
 			    ALWAYS here: no `<Show>` around it, empty while there is nothing to
 			    say. `.shp-said` takes its width from the row's free space and

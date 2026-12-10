@@ -212,7 +212,10 @@ test("an ABORT that answers after a RESET does not bring its line back", async (
 
 /* --------------------------------- 3. RESET over a pending apply, save, fit */
 
-test("an apply the board accepts after a RESET writes nothing on the reset screen, and IS recorded in the store and the file", async () => {
+// #286 (Gabe, 2026-12-10: "remove it, the machine is the source."): an apply
+// is written down nowhere on this page. The board has the shaper, and the
+// RUNNING line reads the board. So an apply ends at its one send or upload.
+test("an apply the board accepts after a RESET writes nothing on the reset screen, and nothing to the results file", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
@@ -224,22 +227,17 @@ test("an apply the board accepts after a RESET writes nothing on the reset scree
 		svc.reset();
 		assert.equal(svc.applyState().kind, "idle");
 		held[0]!.release();
+		await applying;
 		await settle();
 
 		assert.equal(svc.applyState().kind, "idle", "neither done nor failed: the screen was reset");
-		// But the board TOOK the M593. That happened whatever the screen was
-		// doing, so it is recorded: in the store, and in the results file.
-		assert.deepEqual(svc.resultsFor(0).applied, ZVD, "the store records the shaper the machine now has");
-		assert.equal(held.length, 2, "and the results file is written to match");
-		assert.match(held[1]!.what, /^upload /);
-		held[1]!.release();
-		await applying;
-		assert.equal(svc.applyState().kind, "idle", "the record being written does not bring `done` back");
+		assert.equal(held.length, 1, "the M593 is the whole apply: no results upload follows it");
+		assert.equal(svc.store.unsaved(0), false, "and nothing is owed to the card");
 		dispose();
 	});
 });
 
-test("an apply the board REFUSED after a RESET records nothing: there is no effect to record", async () => {
+test("an apply the board REFUSED after a RESET writes nothing either", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		const svc = shapingService(base);
@@ -249,13 +247,12 @@ test("an apply the board REFUSED after a RESET records nothing: there is no effe
 		held[0]!.fail("HTTP 503");
 		await applying;
 		await settle();
-		assert.equal(svc.resultsFor(0).applied, null);
-		assert.equal(held.length, 1, "no results upload for a shaper that never reached the machine");
+		assert.equal(held.length, 1, "no upload for a shaper that never reached the machine");
 		dispose();
 	});
 });
 
-test("a macro apply: RESET after the tpost upload is accepted — the store matches the file, and the screen holds a read made after the upload", async () => {
+test("a macro apply: RESET after the tpost upload is accepted — the screen holds a read made after the upload, and the results file is not written", async () => {
 	await createRoot(async dispose => {
 		const { held, base } = heldService();
 		// Connected: the file is read on load, and again whenever it may have
@@ -289,13 +286,11 @@ test("a macro apply: RESET after the tpost upload is accepted — the store matc
 		held[4]!.release('; tpost0\nM593 P"zvd" F40 S0.1\n');
 		await settle();
 		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"zvd" F40 S0.1' });
-		assert.deepEqual(svc.resultsFor(0).applied, ZVD);
-		assert.match(held[5]!.what, /^upload .*tool0\.json/, "and the results file is written to match");
-		held[5]!.release();
 		await applying;
 		await settle();
 		assert.equal(svc.applyState().kind, "idle", "the screen stays reset");
-		assert.equal(held.length, 6, "and nothing more is asked of the board");
+		assert.equal(held.length, 5, "and nothing more is asked of the board: no results upload");
+		assert.equal(held.some(h => /tool0\.json/.test(h.what) && h.what.startsWith("upload")), false);
 		dispose();
 	});
 });
@@ -311,29 +306,13 @@ test("positive control: a macro apply nobody reset does correct the tpost readin
 		held[1]!.release('; tpost0\nM593 P"none"\n');
 		await settle();
 		held[2]!.release();
-		await settle();
-		assert.match(held[3]!.what, /^upload .*tool0\.json/);
-		held[3]!.release();
 		await applying;
 		await settle();
-		assert.match(held[4]!.what, /^download .*tpost0\.g/, "the file is read once the apply has ended");
-		held[4]!.release('; tpost0\nM593 P"zvd" F40 S0.1\n');
+		assert.match(held[3]!.what, /^download .*tpost0\.g/, "the file is read once the apply has ended");
+		held[3]!.release('; tpost0\nM593 P"zvd" F40 S0.1\n');
 		await settle();
 		const line = svc.macroFor(0);
 		assert.match(line.kind === "line" ? line.line : "", /^M593 P"zvd" F40/, "the row says what the file now says");
-		dispose();
-	});
-});
-
-test("positive control: with no apply, a RESET records nothing", async () => {
-	await createRoot(async dispose => {
-		const { held, base } = heldService();
-		const svc = shapingService(connected(base));
-		await settle();
-		held[0]!.release('M593 P"none"\n');
-		await settle();
-		svc.reset();
-		assert.equal(svc.resultsFor(0).applied, null);
 		dispose();
 	});
 });
@@ -360,12 +339,9 @@ test("positive control: an apply nobody reset does write how it ended", async ()
 		const applying = svc.applyShaper(0, ZVD, "send");
 		await settle();
 		held[0]!.release();
-		await settle();
-		assert.equal(held.length, 2, "the results upload follows the send");
-		held[1]!.release();
 		await applying;
 		assert.equal(svc.applyState().kind, "done");
-		assert.notEqual(svc.resultsFor(0).applied, null);
+		assert.equal(held.length, 1, "the send is the whole apply");
 		dispose();
 	});
 });
@@ -388,10 +364,9 @@ test("a second apply after a RESET is the only one that goes on: the first sends
 		assert.equal(held.length, 2, "the first apply's upload never goes out");
 		assert.equal(svc.applyState().kind, "working", "and the second apply's state is its own");
 		held[1]!.release();
-		await settle();
-		held[2]!.release();
 		await second;
 		assert.equal(svc.applyState().kind, "done");
+		assert.equal(held.length, 2, "the send is the whole of the second apply");
 		dispose();
 	});
 });

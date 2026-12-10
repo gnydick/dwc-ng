@@ -104,6 +104,111 @@ export function replaceShapingLine(text: string, line: string): string {
 	return rows.join(crlf ? "\r\n" : "\n");
 }
 
+/* --------------------------------------------- the comment beside the line */
+
+/** One axis as the comment holds it: the measured frequency and damping. */
+export type MeasuredAxis = { readonly f: number; readonly zeta: number };
+
+/** What the comment line says. An axis it does not state, or states in a
+ *  form this cannot read, is null. `measured` is the date, or null. */
+export type ShapingNote = { readonly X: MeasuredAxis | null; readonly Y: MeasuredAxis | null; readonly measured: string | null };
+
+const NO_NOTE: ShapingNote = { X: null, Y: null, measured: null };
+
+/** How the comment line starts. A person may respace it or change its case. */
+const NOTE_START = /^\s*;\s*dwc-ng shaping:/i;
+
+/**
+ * The comment line SAVE writes beside the `M593` line, or null when there is
+ * nothing measured to state.
+ *
+ * It is what lets the status card's tools table show a tool's measured X and
+ * Y from the tpost file alone (Gabe, 2026-12-10, #286: "back in the table
+ * should be values written to the tpost file. if you need extra info to
+ * populate it, put it in the tpost file as a comment"). A comment, so the
+ * firmware runs the file exactly as before.
+ *
+ * `at` is the measurement's own date. Only a leading `YYYY-MM-DD` is written:
+ * anything else is left out, not guessed.
+ */
+export function shapingNoteLine(measured: { readonly X: MeasuredAxis | null; readonly Y: MeasuredAxis | null } | null, at: string | null): string | null {
+	if (measured === null) return null;
+	const parts: string[] = [];
+	for (const axis of ["X", "Y"] as const) {
+		const mode = measured[axis];
+		if (mode !== null) parts.push(`${axis} ${mode.f.toFixed(1)}Hz z${mode.zeta.toFixed(3)}`);
+	}
+	if (parts.length === 0) return null;
+	const date = at === null ? null : /^\d{4}-\d{2}-\d{2}/.exec(at)?.[0] ?? null;
+	if (date !== null) parts.push(`measured ${date}`);
+	return `; dwc-ng shaping: ${parts.join(", ")}`;
+}
+
+/**
+ * What a comment line says. Total and tolerant: the file is one a person
+ * edits, so a line that is not the comment, or is one in a form this cannot
+ * read, gives empty axes and never throws.
+ */
+export function parseShapingNote(line: string): ShapingNote {
+	if (!NOTE_START.test(line)) return NO_NOTE;
+	const axis = (letter: "X" | "Y"): MeasuredAxis | null => {
+		const found = new RegExp(`(?:^|[\\s,:])${letter}\\s+(\\d+(?:\\.\\d+)?)\\s*Hz\\s+z(\\d+(?:\\.\\d+)?)(?=[\\s,]|$)`, "i").exec(line);
+		if (found === null) return null;
+		const f = Number(found[1]);
+		const zeta = Number(found[2]);
+		return Number.isFinite(f) && f > 0 && Number.isFinite(zeta) ? { f, zeta } : null;
+	};
+	return { X: axis("X"), Y: axis("Y"), measured: /\bmeasured\s+(\d{4}-\d{2}-\d{2})(?=[\s,]|$)/i.exec(line)?.[1] ?? null };
+}
+
+/** The file's comment line, verbatim, or null. The LAST one, as for the
+ *  shaping line: SAVE leaves exactly one, and a hand-made second is read the
+ *  way the first is. */
+export function findShapingNote(text: string): string | null {
+	let found: string | null = null;
+	for (const raw of text.split("\n")) {
+		if (NOTE_START.test(raw)) found = raw.trim();
+	}
+	return found;
+}
+
+/**
+ * The file as SAVE leaves it: the shaping line replaced or appended
+ * (`replaceShapingLine`), every comment line of ours removed, and `note`
+ * written directly above the shaping line, at its indent, when there is one.
+ *
+ * @invariant save-writes-the-line-and-its-comment-in-one-act
+ * @rung 6  choke-point — this is the one function that writes the comment,
+ *          and it places it from the same "last active M593" answer the
+ *          reader uses, after `replaceShapingLine` has made that line.
+ *          The service's SAVE calls this and nothing else to build the file
+ *          (compose/shapingService.ts `applyShaper`). Every old comment line
+ *          goes before the new one is written, so there is at most one, and a
+ *          null `note` leaves none. test/shaping-tpost-table.test.ts walks
+ *          replace, append, an `if` block, CRLF, a stale comment and two
+ * @why the table's X and Y come from the comment and its Shaper, F and S from
+ *      the line. Written by two calls, a file could keep the comment of the
+ *      shaper before this one, and the row would show a measurement beside a
+ *      shaper it was not saved with
+ * @debt a second writer of `tpost<N>.g` could still write the line without
+ *       the comment. Promote with `one-answer-to-which-line-is-the-shaper`:
+ *       a type for the file's next text that only this function makes
+ */
+export function writeShaping(text: string, line: string, note: string | null): string {
+	const crlf = text.includes("\r\n");
+	const rows = replaceShapingLine(text, line).split(/\r?\n/).filter(row => !NOTE_START.test(row));
+	if (note !== null) {
+		let target = -1;
+		for (let i = 0; i < rows.length; i++) {
+			const t = rows[i]!.trim();
+			if (!t.startsWith(";") && /^M593\b/i.test(t)) target = i;
+		}
+		// `replaceShapingLine` has just made sure there is one.
+		if (target >= 0) rows.splice(target, 0, `${/^\s*/.exec(rows[target]!)?.[0] ?? ""}${note}`);
+	}
+	return rows.join(crlf ? "\r\n" : "\n");
+}
+
 /**
  * What a read of a tool's `tpost<N>.g` came back with.
  *
@@ -111,14 +216,26 @@ export function replaceShapingLine(text: string, line: string): string {
  * macro is an ordinary machine, and a download that failed is a transfer to
  * retry. Collapsing them would tell an operator to create a file that already
  * exists. `unread` is the state before anybody has asked the card.
+ *
+ * `note` is the file's comment line (`findShapingNote`), verbatim, and is
+ * there only when the file has one.
  */
 export type MacroRead =
 	| { readonly kind: "unread" }
 	| { readonly kind: "reading" }
-	| { readonly kind: "line"; readonly line: string }
+	| { readonly kind: "line"; readonly line: string; readonly note?: string }
 	| { readonly kind: "no-line" }
 	| { readonly kind: "absent" }
 	| { readonly kind: "unreadable" };
+
+/** What a file's text says, as a read. The one place text becomes a
+ *  `MacroRead`: the line and its comment are taken from the same text. */
+export function macroReadOf(text: string): Extract<MacroRead, { kind: "line" | "no-line" }> {
+	const line = findShapingLine(text);
+	if (line === null) return { kind: "no-line" };
+	const note = findShapingNote(text);
+	return note === null ? { kind: "line", line } : { kind: "line", line, note };
+}
 
 /** What one `M593` line sets, as far as its text can be read for certain. */
 export type MacroShaper =
@@ -145,8 +262,14 @@ export function shaperOfLine(line: string): MacroShaper {
 	if (type === undefined) return { kind: "unknown" };
 	if (type === "none") return { kind: "off" };
 	if (!SHAPER_TYPES.includes(type)) return { kind: "unknown" };
-	const f = /\sF(\d+(?:\.\d+)?)(?=\s|$)/i.exec(code)?.[1];
-	return { kind: "shaper", type, F: f === undefined ? null : Number(f) };
+	return { kind: "shaper", type, F: literalParam(code, "F") };
+}
+
+/** A parameter's value where the line gives it as a plain number, else null:
+ *  an expression (`F{global.hz}`) is something this cannot evaluate. */
+function literalParam(code: string, letter: "F" | "S"): number | null {
+	const found = new RegExp(`\\s${letter}(\\d+(?:\\.\\d+)?)(?=\\s|$)`, "i").exec(code)?.[1];
+	return found === undefined ? null : Number(found);
 }
 
 /**
@@ -200,4 +323,65 @@ export function configuredOf(read: MacroRead): Configured {
 			throw new Error(`unknown macro read: ${String((unhandled as { kind: unknown }).kind)}`);
 		}
 	}
+}
+
+/* ------------------------------------------------------ the table's row */
+
+/**
+ * One row of the status card's tools table: what ONE tool's `tpost<N>.g`
+ * holds.
+ *
+ * A row that is not a shaper has no other field. So a file with no shaper, a
+ * file not read yet and a file that could not be read have no F, S, X or Y to
+ * show, whatever comment the file holds.
+ */
+export type ToolRow =
+	| { readonly kind: "pending" }
+	| { readonly kind: "none" }
+	| { readonly kind: "unknown" }
+	| {
+		readonly kind: "shaper";
+		readonly type: string;
+		readonly F: number | null;
+		readonly S: number | null;
+		readonly X: MeasuredAxis | null;
+		readonly Y: MeasuredAxis | null;
+		readonly measured: string | null;
+	};
+
+/**
+ * A tool's row, from a read of its macro and from nothing else.
+ *
+ * @invariant a-table-row-comes-from-that-tools-tpost-file
+ * @rung 7  sole-constructor by signature — the one parameter is a
+ *          `MacroRead`, as for `configuredOf`, and the row's kind IS
+ *          `configuredOf`'s answer for the same read: this function adds S
+ *          and the comment's axes to the shaper arm and decides nothing else.
+ *          So the table and the SAVED line cannot say different things of one
+ *          file. A results record, the board's shaper and the selected tool
+ *          are not a `MacroRead` and cannot be handed in.
+ *          test/shaping-tpost-table.test.ts compares the two for every arm
+ * @why the table showed a tool's X and Y from its results file and a state
+ *      word from this app's record (#286). Gabe, 2026-12-10: "back in the
+ *      table should be values written to the tpost file"
+ * @limit the card must call this with `svc.macroFor(n)` for the row's own
+ *        tool. That is a source assertion in the same test (rung 3)
+ */
+export function toolRowOf(read: MacroRead): ToolRow {
+	const configured = configuredOf(read);
+	if (configured.kind !== "shaper" || read.kind !== "line") {
+		// `configuredOf` gives a shaper for a `line` read alone; the second
+		// test is for the compiler, which cannot see that.
+		return configured.kind === "shaper" ? { kind: "unknown" } : configured;
+	}
+	const note = read.note === undefined ? NO_NOTE : parseShapingNote(read.note);
+	return {
+		kind: "shaper",
+		type: configured.type,
+		F: configured.F,
+		S: literalParam(read.line.split(";")[0]!, "S"),
+		X: note.X,
+		Y: note.Y,
+		measured: note.measured,
+	};
 }

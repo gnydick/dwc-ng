@@ -72,9 +72,34 @@
 /* The selected row — the one every other card on the screen is about. */
 .shp-table tr.shp-on td { background: var(--mask-700); }
 
-/* Column tracks by role. Sums: captures 7+40+22+12+14+14+14 = 123u (the Decay
-   list gained a tick column and a date when it grew a 276-file board source);
-   candidates 20+12+12+12+12+14+11 = 93u; impulses 8+20+20 = 48u. */
+/* Column tracks by role. Sums: tools 9+30+11+11+27+27 = 115u; captures
+   7+40+22+12+14+14+14 = 123u (the Decay list gained a tick column and a date
+   when it grew a 276-file board source); candidates 20+12+12+12+12+14+11 = 93u;
+   impulses 8+20+20 = 48u.
+   The tools table is what each tool's tpost file holds (#286; Gabe,
+   2026-12-10: "back in the table should be values written to the tpost
+   file"): Tool, Shaper, F, S, X, Y. The sum is the 115u the table's tracks
+   had before, so the card's column floor does not move. The Shaper track is
+   the wide one: it also holds "reading tpost…" and "tpost unknown". */
+.shp-c-tool { width: calc(9 * var(--u)); }
+.shp-c-saved { width: calc(30 * var(--u)); }
+.shp-c-param { width: calc(11 * var(--u)); }
+.shp-c-axis { width: calc(27 * var(--u)); }
+/* A tools row is 5.5u whatever its cells hold: the height and the line box
+   are declared and the cell's vertical padding is zero, so a row whose file
+   has just been read is the same box as one still empty. Four rows and the
+   header are 27.75u, inside the region's declared 28u; a fifth tool scrolls
+   inside the region. */
+.shp-tools td {
+	height: calc(5.5 * var(--u));
+	line-height: calc(5.5 * var(--u));
+	padding-top: 0;
+	padding-bottom: 0;
+}
+/* A tpost file with no shaper in it: the Shaper cell is red, as the SAVED
+   line is for the same file (shaping/copy.ts `toolRowTone`). Colour and
+   nothing else, on the same element. */
+.shp-tools td.shp-saved-fault { color: var(--fault); }
 .shp-c-file { width: calc(40 * var(--u)); }
 .shp-c-ax { width: calc(12 * var(--u)); }
 .shp-c-num { width: calc(12 * var(--u)); }
@@ -122,16 +147,32 @@
    the rule: Decay and Candidates each reported a column floor two stored cells
    wider at 0.75 than at 1.5, failing card-floor-scale-invariant on the one
    axis their content is otherwise entirely declared in u. */
-/* The one fixed region. A second one wrapped the Shaping card's tools table
-   and shared this block, until the table came off the card (#286). */
-.shp-scroll {
+/* ONE declaration block for both fixed regions, so the rules above cannot
+   drift apart between two boxes that are supposed to behave identically. Only
+   the declared bound differs, and it differs per region below.
+
+   `.shp-tools-region` wraps the Shaping card's tools table (ShapingCards.tsx). */
+.shp-scroll,
+.shp-tools-region {
 	flex: 0 0 auto;
 	overflow-y: auto;
 	scrollbar-width: none;
 }
-.shp-scroll::-webkit-scrollbar { display: none; }
+.shp-scroll::-webkit-scrollbar,
+.shp-tools-region::-webkit-scrollbar { display: none; }
 
 .shp-scroll { max-height: calc(60 * var(--u)); }
+
+/* 28u: the height this region declared before the table came off the card
+   (measured then, 2026-08-28: a header, one tool row and its open tpost row,
+   27.75u). The owner put the table back at that size (#286; Gabe, 2026-12-10:
+   "no put the table back"), and it now holds one declared 5.5u row per tool
+   (`.shp-tools td`, above): rows filling in as each tpost file is read change
+   the size of nothing.
+
+   `height`, not `max-height`: the region is the SAME box whatever is in it.
+   ONE bound, in one place. */
+.shp-tools-region { height: calc(28 * var(--u)); }
 
 /* One row of a card: a caption and what it captions. Its minimum height is
    declared, so a row whose content is absent does not collapse. */
@@ -171,6 +212,10 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* RUNNING is the card's normal text in every reading, "none" and "—" included
+   (Gabe, 2026-12-10, #286: "yes normal color"). It has no red state, so there
+   is one colour rule and no tone class to get wrong. */
+.shp-running { color: var(--silk); }
 /* SAVED is the card's normal text. A tpost file with no shaper in it is red
    (shaping/copy.ts `savedTone`). Colour and nothing else: the same element
    carries it, so the line's box is the same in both tones. */
@@ -486,8 +531,7 @@
    tool - pick one in Settings > Input shaping", 454px at unit 4) into the
    card's minimum width. Measured in the Card Lab: column floor 171 cells on a
    156-cell card - a card that can be dragged narrower than its own contents -
-   and 125 with the declared width, which was the tools table's tracks alone
-   (the table has since come off the card, #286).
+   and 125 with the declared width, which is the tools table's tracks alone.
    A definite width is used in place of the content's; grow puts the row back,
    so nothing renders differently. */
 .shp-step-note {

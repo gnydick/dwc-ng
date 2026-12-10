@@ -142,9 +142,10 @@ export type LiveApplied = Evidence<unknown> & { readonly [live]: true };
  *          `LiveApplied`, whose brand is a symbol this module does not
  *          export, and this function is the one place that makes one. Its
  *          one parameter is an `Applied`, the board's reading. The results
- *          file's `applied` record is a shaper spec and the tpost read is a
- *          `MacroRead`: neither is an `Applied`, so neither can be handed in,
- *          and a product built from either does not compile as
+ *          file holds no applied record at all (shaping/results.ts
+ *          `the-results-file-holds-no-applied-record`) and the tpost read is
+ *          a `MacroRead`, which is not an `Applied`: it cannot be handed in,
+ *          and a product built from it does not compile as
  *          `WorkflowProducts.applied`
  * @why the Apply tick came from the results file's record (#286). A shaper
  *      switched off at the console, or lost at a reset, left the step ticked

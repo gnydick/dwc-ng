@@ -158,7 +158,10 @@ test("the SAVED tone: no shaper in the tpost file is a fault, every other readin
 const cards = readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const body = statusBodySource(cards);
 
-const RUNNING_VALUE = '<span class="shp-running" classList={{ "shp-mono": running().kind === "shaper", "shp-nil": running().kind !== "shaper" }}>{runningText(running(), svc.tool())}</span>';
+// No tone class on RUNNING: it has no red state and no dimmed one (Gabe,
+// 2026-12-10: "yes normal color"). The one class that follows the reading is
+// the typeface.
+const RUNNING_VALUE = '<span class="shp-running" classList={{ "shp-mono": running().kind === "shaper" }}>{runningText(running(), svc.tool())}</span>';
 const SAVED_VALUE = '<span class="shp-saved" classList={{ "shp-mono": saved().kind === "shaper", "shp-saved-fault": savedTone(saved()) === "fault" }} title={savedHover()}>{savedText(saved())}</span>';
 const row = (caption: string, value: string): string => `<p class="shp-active shp-reading">\n\t\t\t\t<span class="shp-cap shp-reading-cap">${caption}</span>\n\t\t\t\t${value}\n\t\t\t</p>`;
 const RUNNING_ROW = row("RUNNING", RUNNING_VALUE);
@@ -224,9 +227,14 @@ test("red check: the same reading of the source sees a caption and a string that
 	assert.doesNotMatch(shownText(wrap("{/* applied */}<b>{appliedTo(x)}</b>")), OLD_WORDS, "the control: a comment and an identifier are not text");
 });
 
-test("the tools table is gone, with its disclosure and everything only it used", () => {
-	assert.doesNotMatch(body, /<table|aria-expanded/, "the status card holds no table and no disclosure");
-	for (const gone of ["shp-tools", "MacroLine", "ModeCell", "macroOpen", "toggleMacro", "toolProgressText", "shp-macro-row", "shp-state", "shp-configured", "shp-applied"]) {
+// The tools table. Three rulings in one day (Gabe, 2026-12-10): off the card;
+// then "no put the table back, but don't populate it we need to chat about
+// it"; then "back in the table should be values written to the tpost file".
+// What it holds now is pinned in test/shaping-tpost-table.test.ts. What stays
+// here is that nothing the FIRST table used came back with it.
+test("nothing the old table used is back: no results read, no disclosure, no state word", () => {
+	assert.doesNotMatch(body, /aria-expanded/, "the status card holds no disclosure");
+	for (const gone of ["MacroLine", "ModeCell", "macroOpen", "toggleMacro", "toolProgressText", "shownTool", "shownRows", "resultsFor", "shp-macro-row", "shp-state", "shp-configured", "shp-applied", "shp-nil\": running"]) {
 		assert.equal(cards.includes(gone), false, gone);
 	}
 	assert.match(body, /class="shp-tool-pick" role="group"/, "the tool picker stays");
@@ -301,8 +309,30 @@ test("red check: the same predicate refuses a fault rule that also changes the t
 	assert.equal(whyToneMovesTheBox(["color: var(--fault)"]), "", "the control");
 });
 
-test("the sheet holds no rule for the table that is gone", () => {
-	for (const gone of [".shp-tools", ".shp-configured", ".shp-applied", ".shp-macro-row", ".shp-open", ".shp-c-open", ".shp-c-tool", ".shp-c-mode", ".shp-c-state", ".shp-state", ".shp-mode-f", ".shp-sub"]) {
+// Gabe, 2026-12-10, asked "Should RUNNING show "none" in the normal colour,
+// like SAVED?": "yes normal color".
+test("the RUNNING line is the normal text colour in every reading: one colour rule, and no tone rule", () => {
+	assert.deepEqual(rule(sheet, ".shp-running"), ["color: var(--silk)"]);
+	assert.doesNotMatch(sheet, /\.shp-running[.:\[]/, "no second rule can recolour the line by class or state");
+});
+
+test("red check: the same pattern sees a tone rule on a line that has one", () => {
+	assert.match(sheet, /\.shp-saved[.:\[]/, "SAVED does have a fault tone");
+});
+
+test("the table keeps the region and the track sum it had: 28u tall, 9+30+11+11+27+27 = 115u of columns", () => {
+	assert.deepEqual(rule(sheet, ".shp-tools-region"), ["height: calc(28 * var(--u))"]);
+	const widths = [".shp-c-tool", ".shp-c-saved", ".shp-c-param", ".shp-c-param", ".shp-c-axis", ".shp-c-axis"].map(sel => {
+		const found = /^width: calc\(([\d.]+) \* var\(--u\)\)$/.exec(rule(sheet, sel).join(";"));
+		assert.notEqual(found, null, `${sel} declares one width in u`);
+		return Number(found![1]);
+	});
+	assert.deepEqual(widths, [9, 30, 11, 11, 27, 27]);
+	assert.equal(widths.reduce((a, b) => a + b, 0), 115, "the card's column floor was these tracks: the sum does not move");
+});
+
+test("the sheet holds no rule for the disclosure and the state cell the table does not have", () => {
+	for (const gone of [".shp-configured", ".shp-applied", ".shp-macro-row", ".shp-open", ".shp-c-open", ".shp-c-mode", ".shp-c-state", ".shp-state", ".shp-mode-f", ".shp-sub"]) {
 		assert.doesNotMatch(sheet, new RegExp(`\\${gone}(?![\\w-])`), gone);
 	}
 	assert.match(sheet, /\.shp-scroll(?![\w-])/, "the control: the same pattern sees a class that is there");

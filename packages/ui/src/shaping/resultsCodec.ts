@@ -154,7 +154,7 @@ function parseCaptures(raw: unknown): CaptureRecord[] | null {
  * acceleration would supersede every real one it was checked against.
  *
  * `shaper` is `null` or a spec, and it goes through `parseSpec`, the same gate
- * `applied` and every candidate uses. A hand-written shaper here cannot be a
+ * every candidate uses. A hand-written shaper here cannot be a
  * shape the ranking would throw on.
  */
 function parseConditions(raw: unknown): Conditions | null {
@@ -304,7 +304,6 @@ export function serializeResults(results: ToolResults): string {
 					},
 		candidates: results.candidates.map((c) => c.spec),
 		verified: results.verified.map((v) => ({ spec: v.spec, fingerprint: v.fingerprint })),
-		applied: results.applied,
 	});
 }
 
@@ -341,9 +340,9 @@ export function parseResults(text: string): ToolResults | null {
 	const verified = parseVerified(raw.verified, fingerprint);
 	if (verified === null) return null;
 
-	const applied = raw.applied === null ? null : parseSpec(raw.applied);
-	if (raw.applied !== null && applied === null) return null;
-	if (raw.applied === undefined) return null;
-
-	return { tool: raw.tool, measurement, sweep, candidates, verified, applied };
+	// `raw.applied` is NOT read. A file an older build wrote has the key; this
+	// build has no such fact (shaping/results.ts
+	// `the-results-file-holds-no-applied-record`), so whatever the key holds,
+	// it cannot make the file unreadable and it reaches nothing.
+	return { tool: raw.tool, measurement, sweep, candidates, verified };
 }

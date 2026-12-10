@@ -65,13 +65,16 @@ function machine(files: Record<string, string>, opts: { readOnly?: boolean } = {
 const macroReads = (calls: readonly string[], tool: number): number =>
 	calls.filter(c => c === `download ${toolMacroPath(tool)}`).length;
 
-test("on load the selected tool's tpost is read once, and no other tool's", async () => {
+// The other tool's file is read once on load as well, for the status card's
+// table (Gabe, 2026-12-10; test/shaping-tpost-table-reads.test.ts). Until that
+// ruling a tool nobody selected cost the board no request.
+test("on load each tool's tpost is read once", async () => {
 	await createRoot(async dispose => {
 		const m = machine({ [toolMacroPath(0)]: `M116 P0\n${EI2_LINE}\n`, [toolMacroPath(1)]: `${ZVD_LINE}\n` });
 		const svc = shapingService(m.base);
 		await settle();
 		assert.equal(macroReads(m.calls, 0), 1);
-		assert.equal(macroReads(m.calls, 1), 0, "a tool nobody selected costs the board no request");
+		assert.equal(macroReads(m.calls, 1), 1);
 		assert.deepEqual(svc.macroFor(0), { kind: "line", line: EI2_LINE });
 		assert.deepEqual(configuredOf(svc.macroFor(0)), { kind: "shaper", type: "ei2", F: 52 });
 		dispose();
@@ -96,9 +99,11 @@ test("selecting another tool reads that tool's tpost", async () => {
 		const svc = shapingService(m.base);
 		await settle();
 		assert.deepEqual(svc.macroFor(0), { kind: "absent" }, "T0 has no macro on this card");
+		m.calls.length = 0;
 		svc.setTool(1);
 		await settle();
-		assert.equal(macroReads(m.calls, 1), 1);
+		assert.equal(macroReads(m.calls, 1), 1, "selecting a tool checks its file again");
+		assert.equal(macroReads(m.calls, 0), 0);
 		assert.deepEqual(svc.macroFor(1), { kind: "line", line: ZVD_LINE });
 		dispose();
 	});
@@ -145,7 +150,6 @@ test("Apply -> Send now: the file is read again, and configured does not change"
 		assert.equal(macroReads(m.calls, 0), 1, "one check of the file after the send");
 		assert.deepEqual(svc.macroFor(0), { kind: "absent" });
 		assert.deepEqual(configuredOf(svc.macroFor(0)), { kind: "none" }, "a sent shaper is applied, never configured");
-		assert.deepEqual(svc.resultsFor(0).applied, ZVD, "the fixture: the results record has it, and is not what configured reads");
 		dispose();
 	});
 });

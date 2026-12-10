@@ -53,7 +53,6 @@ function fullResults(tool = 0): ToolResults {
 		sweep: sweepFixture(),
 		candidates: [best, custom],
 		verified: [verifyAnalysis(fp, best, verifyFp)],
-		applied: { type: "ei2", F: hz(52), S: 0.075 },
 	};
 }
 
@@ -106,7 +105,6 @@ test("well-formed JSON with mis-typed fields is refused whole", () => {
 		["sweep", { speeds: [100], freqs: [0, 1], amps: [0.1], fullStepHz: [500], maxHz: 1 }],
 		["candidates", [{ type: "ei9", F: 52, S: 0.075 }]],
 		["candidates", [{ type: "custom", H: [0.9, 0.9], T: [0.01, 0.02] }]],
-		["applied", { type: "ei2", F: 52 }],
 		["verified", [{ spec: { type: "ei2", F: 52, S: 0.075 } }]],
 	];
 	for (const [key, value] of broken) {
@@ -191,7 +189,6 @@ test("save writes RESULTS_PATH and load brings the same results back", async () 
 	store.setSweep(1, results.sweep);
 	store.setCandidates(1, results.candidates);
 	for (const v of results.verified) store.addVerified(1, v);
-	store.setApplied(1, results.applied);
 	assert.deepEqual(unwrap(store.resultsFor(1)), results);
 
 	await store.save(1);
@@ -283,7 +280,6 @@ test("setMeasurement replaces the captures and drops what was scored against the
 	const before = fullResults(0);
 	store.setMeasurement(0, before.measurement!);
 	store.setCandidates(0, before.candidates);
-	store.setApplied(0, before.applied);
 	assert.ok(store.resultsFor(0).candidates.length > 0);
 
 	const after = fullResults(0);
@@ -291,7 +287,6 @@ test("setMeasurement replaces the captures and drops what was scored against the
 	assert.equal(store.resultsFor(0).measurement!.captures.length, 1, "captures replaced, not appended");
 	assert.deepEqual(store.resultsFor(0).candidates, [], "a ranking scored against the old baseline is gone");
 	assert.deepEqual(store.resultsFor(0).verified, []);
-	assert.deepEqual(store.resultsFor(0).applied, before.applied, "what is on the machine is unchanged by a re-measure");
 });
 
 /*
@@ -326,8 +321,8 @@ test("#100: a load that finds no file on the card leaves an unsaved sweep alone"
 
 test("#100 class: EVERY field emptyResults wipes survives a load with no file on the card", async () => {
 	// `replace(tool, emptyResults(tool))` discarded the whole entry, so the
-	// exposure was never sweep-specific. emptyResults sets five fields —
-	// measurement, sweep, candidates, verified, applied — and each is asserted
+	// exposure was never sweep-specific. emptyResults sets four fields —
+	// measurement, sweep, candidates, verified — and each is asserted
 	// here by name, because fixing the one that was reported is not the same
 	// as fixing the shape that produced it.
 	const conn = fakeConn();
@@ -337,7 +332,6 @@ test("#100 class: EVERY field emptyResults wipes survives a load with no file on
 	store.setSweep(2, staged.sweep);
 	store.setCandidates(2, staged.candidates);
 	for (const v of staged.verified) store.addVerified(2, v);
-	store.setApplied(2, staged.applied);
 
 	assert.equal(conn.files.has(RESULTS_PATH(2)), false);
 	await store.load(2);
@@ -347,7 +341,6 @@ test("#100 class: EVERY field emptyResults wipes survives a load with no file on
 	assert.deepEqual(after.sweep, staged.sweep, "sweep survives");
 	assert.deepEqual(after.candidates, staged.candidates, "candidates survive");
 	assert.deepEqual(after.verified, staged.verified, "verified survives");
-	assert.deepEqual(after.applied, staged.applied, "applied survives");
 	assert.deepEqual(after, staged, "and nothing else about the entry moved either");
 });
 

@@ -822,6 +822,20 @@ export const CARD_DEFS = {
 		// so no other card moves; the floor is owed a Card Lab re-measure
 		// before the number is lowered. Everything above that names the table
 		// is history.
+		//
+		// #286, later the same day: asked whether the card should shrink, the
+		// owner said "no put the table back, but don't populate it we need to
+		// chat about it". `.shp-tools-region` is back at its declared 28u, with
+		// an EMPTY table in it (header row only), and the size stays 116. The
+		// SAVED row (7u) is still there, so by the sheet's declared lengths the
+		// content is now about 7 rows MORE than the 116 measured in #128. That
+		// figure is computed, NOT measured: the floor is owed a Card Lab
+		// re-measure, and the size is the owner's to change.
+		//
+		// #286, a third ruling that day: "back in the table should be values
+		// written to the tpost file". The table has one declared 5.5u row per
+		// tool, inside the same 28u region, and its tracks still sum to 115u,
+		// so neither figure above moves with it.
 		size: { colSpan: 156, rowSpan: 116 },
 	}),
 	/** The test motion: the box it may move in, the sensor, the moves it will
