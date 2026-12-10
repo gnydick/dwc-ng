@@ -265,9 +265,11 @@ test("a macro apply: RESET after the tpost upload is accepted — the store matc
 		held[2]!.release();
 		await settle();
 
-		// #278: RESET closed the row, as a fresh load has it. A closed row
-		// holds no line to go stale, and opening it reads the file again.
-		assert.deepEqual(svc.macroFor(0), { kind: "closed" }, "not the old line the row showed before the reset");
+		// #278: RESET closed the row, as a fresh load has it. #286: what the
+		// file says is the card's and not the row's, so it is the line the
+		// board accepted — not the old one the row showed before the reset.
+		assert.equal(svc.macroOpen(0), false);
+		assert.deepEqual(svc.macroFor(0), { kind: "line", line: 'M593 P"zvd" F40 S0.1' }, "not the old line the row showed before the reset");
 		assert.deepEqual(svc.resultsFor(0).applied, ZVD);
 		assert.match(held[3]!.what, /^upload .*tool0\.json/, "and the results file is written to match");
 		held[3]!.release();
@@ -306,7 +308,7 @@ test("positive control: with no apply, RESET closes the row and nothing is recor
 		held[0]!.release('M593 P"none"\n');
 		await settle();
 		svc.reset();
-		assert.deepEqual(svc.macroFor(0), { kind: "closed" });
+		assert.equal(svc.macroOpen(0), false);
 		assert.equal(svc.resultsFor(0).applied, null);
 		dispose();
 	});

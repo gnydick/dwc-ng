@@ -33,7 +33,7 @@ import { planProcedure, type ProcEvent, type SweepPlan, type VerifyPlan } from "
 import { runMotion } from "../src/shaping/runner.ts";
 import { motionBad, type MotionState, stoppedShort } from "../src/shaping/motionRun.ts";
 import { armedRunText, motionStateText, shapingOffText } from "../src/shaping/copy.ts";
-import { boardShaper, shaperRunning, shapingIsOff } from "../src/shaping/shapingOff.ts";
+import { appliedTo, boardShaper, shapingIsOff } from "../src/shaping/shapingOff.ts";
 import { shapingService } from "../src/compose/shapingService.ts";
 import { SendStop } from "../src/control/machineAbort.ts";
 import { hz, mm, mmPerS } from "../src/shaping/engine/units.ts";
@@ -218,9 +218,11 @@ test("three readings of the board: not reported is neither off nor running, and 
 	assert.equal(boardShaper({ type: "none" }), "off");
 	assert.equal(boardShaper({ type: "ei2" }), "running");
 	assert.equal(shapingIsOff({ type: "" }), false, "no warning before the board has spoken");
-	assert.equal(shaperRunning({ type: "" }), false);
-	assert.equal(shaperRunning({ type: "none" }), false);
-	assert.equal(shaperRunning({ type: "ei2" }), true);
+	// #286: the Applied row reads the same three, through the same reading.
+	const on = (type: string): string => appliedTo(0, 0, { type, frequency: 52, damping: 0.075, amplitudes: [], delays: [] }).kind;
+	assert.equal(on(""), "unreported");
+	assert.equal(on("none"), "none");
+	assert.equal(on("ei2"), "shaper");
 });
 
 test("the warning has words when it is on and none when it is off", () => {
@@ -292,14 +294,14 @@ test("red check: the same predicate refuses the warning behind Show, behind &&, 
 	assert.match(whyConditional(wrap("<p />"), OFF_SLOT), /not in the returned JSX/);
 });
 
-test("the warning is the last item of the Running row, and its words come from the one predicate", () => {
+test("the warning is the last item of the Applied row, and its words come from the one predicate", () => {
 	const body = statusBodySource(cards);
 	assert.match(
 		body,
-		/<p class="shp-active">\s*<span class="shp-cap">Running<\/span>(?:(?!<\/p>)[\s\S])*<span class="shp-said" role="status" title=\{off\(\)\}>\{off\(\)\}<\/span>\s*<\/p>/,
-		"the slot must close the Running row — the row that says what the board is running",
+		/<p class="shp-active">\s*<span class="shp-cap">Applied<\/span>(?:(?!<\/p>)[\s\S])*<span class="shp-said" role="status" title=\{off\(\)\}>\{off\(\)\}<\/span>\s*<\/p>/,
+		"the slot must close the Applied row — the row that says what the board is running (#286 named it)",
 	);
 	assert.match(body, /const off = \(\): string => shapingOffText\(shapingIsOff\(shaping\(\)\)\);/);
-	assert.match(body, /when=\{shaperRunning\(shaping\(\)\)\}/, "the row and the warning read the board through the same reading");
+	assert.match(body, /appliedTo\(svc\.tool\(\), props\.ctx\.om\.om\.state\.currentTool, shaping\(\)\)/, "the row and the warning read the board through the same reading");
 	assert.doesNotMatch(body, /shaping\(\)\.type\s*[!=]==/, "and nothing in the card compares the board's type for itself");
 });

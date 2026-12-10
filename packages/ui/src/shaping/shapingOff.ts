@@ -25,8 +25,8 @@
  *
  * @invariant shaping-off-warning-has-one-predicate
  * @rung 6  choke-point — `boardShaper` is the one reading of the board's
- *          shaper, and `shapingIsOff` and `shaperRunning` are its two
- *          questions: the status card's Running row and the warning beside it
+ *          shaper, and `shapingIsOff` and `appliedTo` are its two
+ *          readers: the status card's Applied row and the warning beside it
  *          both come from it, so the row cannot show a shaper over a warning
  *          that thinks there is none. The warning's words come from
  *          `shapingOffText` (shaping/copy.ts), which takes `shapingIsOff`'s
@@ -63,11 +63,6 @@ export function boardShaper(board: Pick<Shaping, "type">): BoardShaper {
 	return board.type === "none" ? "off" : "running";
 }
 
-/** Has the board reported a shaper it is running? */
-export function shaperRunning(board: Pick<Shaping, "type">): boolean {
-	return boardShaper(board) === "running";
-}
-
 /**
  * Should the Shaping screen warn that shaping is off?
  *
@@ -76,4 +71,34 @@ export function shaperRunning(board: Pick<Shaping, "type">): boolean {
  */
 export function shapingIsOff(board: Pick<Shaping, "type">): boolean {
 	return boardShaper(board) === "off";
+}
+
+/**
+ * The shaper APPLIED to one tool: what the board runs now, when that tool is
+ * the one on the machine.
+ *
+ * The owner's word (Gabe, 2026-12-09: "applied if it is the current state of
+ * the selected tool. configured if it is what is in the tpost file. it can be
+ * neither/none"; and "yes, sent is applied."). The board has ONE shaper, and it
+ * is the current tool's. For any other tool nothing is applied, whatever the
+ * board runs.
+ */
+export type Applied =
+	| { readonly kind: "unreported" }
+	| { readonly kind: "not-current" }
+	| { readonly kind: "none" }
+	| { readonly kind: "shaper"; readonly board: Shaping };
+
+/**
+ * What is applied to `tool`, from the board and from nothing else.
+ *
+ * `currentTool` is `state.currentTool`: -1 when the machine holds no tool.
+ * The board's shaper goes through `boardShaper`, so this and the warning
+ * cannot read the board two ways (`shaping-off-warning-has-one-predicate`).
+ */
+export function appliedTo(tool: number, currentTool: number, board: Shaping): Applied {
+	const reading = boardShaper(board);
+	if (reading === "unreported") return { kind: "unreported" };
+	if (tool !== currentTool) return { kind: "not-current" };
+	return reading === "off" ? { kind: "none" } : { kind: "shaper", board };
 }

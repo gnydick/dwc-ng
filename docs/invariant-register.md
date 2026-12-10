@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 214 invariants · 187 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 217 invariants · 190 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -73,7 +73,7 @@ in the diff that drops it.
 
 **Debt — promotion.** ONLY WHAT THE STYLESHEET CAN SAY. The predicate reads stylesheet text, so it does not see a height arriving from an inline style, from a `classList` addition, or from a JS-set custom property, and it does not resolve specificity — a floor declared in a rule that loses the cascade reads as present. It also cannot distinguish a flex COLUMN item, where the collapse actually happens, from a flex ROW item, where the fixed height is the cross size and the block axis was never at risk; both are required to declare the floor, which is conservative in the right direction but is the reason `.color-clash` and `.accel-status` carry a min-height equal to their own height rather than a measured one. Promote by making the guard travel with the geometry instead of beside it: ONE shared declaration that every fixed-height clipped row extends, so the floor is not something a new row can be written without, and this scan becomes structurally unnecessary rather than merely green
 
-`packages/ui/src/cards/ShapingCards.css:424`
+`packages/ui/src/cards/ShapingCards.css:440`
 
 ## charts
 
@@ -123,7 +123,7 @@ in the diff that drops it.
 
 **Debt — promotion.** nothing makes a NEW board-changing flow use `commit` rather than `task` — a new bypass route, which is what rung 6 fails to. Promote to 7 by handing the connector's write methods to this service only inside `commit`'s `effect`, so a write outside one does not compile
 
-`packages/ui/src/compose/shapingService.ts:996`
+`packages/ui/src/compose/shapingService.ts:1030`
 
 ### `compose/a-shaped-fingerprint-cannot-become-a-baseline` — rung 8
 
@@ -131,7 +131,7 @@ in the diff that drops it.
 
 **Why.** a baseline measured through a shaper ranks against modes that are not there, applies, and re-measures — nothing downstream can detect it and the output looks clean
 
-`packages/ui/src/compose/shapingService.ts:155`
+`packages/ui/src/compose/shapingService.ts:139`
 
 ### `compose/a-superseded-write-lands-nowhere` — rung 6
 
@@ -141,7 +141,7 @@ in the diff that drops it.
 
 **Debt — promotion.** a flow that asked for a FRESH lease after an `await` would write as if it were new — a bypass route, which is what rung 6 fails to. Promote to 7 by making `Epoch.lease` private to `task` and to the synchronous `act`, so a lease cannot be taken mid-flow
 
-`packages/ui/src/compose/shapingService.ts:257`
+`packages/ui/src/compose/shapingService.ts:241`
 
 ### `compose/accel-reports-are-asked-by-the-service-not-by-a-mount` — rung 6
 
@@ -261,7 +261,7 @@ in the diff that drops it.
 
 **Why.** the run this screen starts sends a 200 mm/s G1 with nobody's hand on the jog wheel. Two of them interleaved would each be re-checking the carriage against ITS plan's expected position and finding the other one's move — every step refused, the machine moving anyway, and two restores racing at the end
 
-`packages/ui/src/compose/shapingService.ts:1202`
+`packages/ui/src/compose/shapingService.ts:1226`
 
 ### `compose/one-service-instance-per-screen` — rung 8
 
@@ -325,13 +325,33 @@ in the diff that drops it.
 
 `packages/ui/src/compose/shapingSlot.ts:17`
 
+### `compose/the-tpost-file-is-checked-after-every-action` — rung 6
+
+**Mechanism.** choke-point — the flows that change the board's shaper or the macro all show themselves in `motion`, `applyState` or `abortState`, and this effect reads all three through `acting`. test/shaping-configured-read.test.ts drives load, tool select, both applies, a run's end, Reload and RESET
+
+**Why.** the screen showed a shaper from this app's own note of what it once did (#286). A file edited by hand, a write the card did not keep, or a run that changed the board left the screen stating something the machine did not hold, with nothing to correct it until a reload
+
+**Debt — promotion.** a NEW flow that changes the macro and is not one of those three signals is not followed by a check — a new bypass route. Promote by making the check part of `Epoch.commit`'s `screen` step
+
+`packages/ui/src/compose/shapingService.ts:1563`
+
+### `compose/the-tpost-reading-is-the-latest-read` — rung 6
+
+**Mechanism.** choke-point — `checkMacro` is the one reader of a tool's macro for the screen and `putMacro` the one writer of this copy. Each read takes the tool's next ticket and its answer lands only while that ticket is still the newest, so a slow read cannot land over a later one. test/shaping-configured-read.test.ts answers two reads in the wrong order
+
+**Why.** every action that can change the file is followed by a read (#286), so two reads are often out at once. The older one landing last would put back a file the card no longer holds
+
+**Debt — promotion.** nothing stops a new flow downloading `toolMacroPath` for itself and holding a second copy. Promote to 7 by giving the macro's text a type only `checkMacro` can make
+
+`packages/ui/src/compose/shapingService.ts:948`
+
 ### `compose/tool-change-disarms` — rung 6
 
 **Mechanism.** choke point — `setTool` is the sole route to a tool change a card can reach (it is the only member of `SERVICES.shaping`'s returned object that writes `tool`; `setToolNow` itself is a closure-local `const`, never returned, so no card can call it directly — a TypeScript compile error, not a convention), and it now calls `disarmAll()` (control/armed.ts) UNCONDITIONALLY, every time, on every caller — there is no `next !== tool()` guard to word around. `disarmAll` iterates the same `disarmers` Set `createArmed` is the ONLY way to join (test/armed.test.ts walks src for a bypass), so a card that arms via `createArmed` — which is every two-step control in this codebase, by that same walk — is disarmed by construction of calling it, not by a comparison someone remembered to write. Falsified in test/tool-change-disarms.test.ts: arm, call the REAL `svc.setTool`, assert disarmed — including the same-tool case, which a conditional disarm would have missed.
 
 **Why.** before this, an arm payload carrying its OWN tool (`{ kind: "save", tool }`) was how a stale arm was DETECTED — `save()` compared `armed().tool` against `svc.tool()` on every click. The review that closed GIT_90 round 2 traced every such comparison and found no reachable mis-save, but the mismatch was still REPRESENTABLE: two copies of "which tool" existed in the running code, and only careful reading kept them from disagreeing. Gabe, invoking cant-break-by-design: "it shouldn't be possible to mismatch tool identification in the same active code." Removing the second copy (the arm payloads no longer carry a tool at all — ShapingCards.tsx's Decay/Sweep/Capture save arms) and disarming on every tool change makes a stale arm impossible to CLICK rather than merely unprofitable to click: by the time a second click could fire a write, the control has already reverted to unarmed.
 
-`packages/ui/src/compose/shapingService.ts:769`
+`packages/ui/src/compose/shapingService.ts:753`
 
 ## config
 
@@ -1465,6 +1485,14 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/captures.ts:18`
 
+### `shaping/configured-comes-from-the-tpost-file` — rung 7
+
+**Mechanism.** sole-constructor by signature — the one parameter is a `MacroRead`, and the service's read of `tpost<N>.g` is the only thing that makes one (compose/shapingService.ts `checkMacro`). A tool's results record is a `ShaperSpec`, which is not a `MacroRead`, so it cannot be handed in. The words (shaping/copy.ts `configuredText`, `toolProgressText`) take the `Configured` this returns. test/shaping-applied-configured.test.ts walks every arm
+
+**Why.** the screen said "applied" from the results file's record (#286). That record is this app's note of what it once did. A file edited by hand, a write the card did not keep, or a record a Measure left standing made the screen state a shaper that the macro did not hold @limit the line read is the module's one answer to "which line is the shaper": the last active `M593`. A line inside an `if` block reads as configured although the firmware may not run it
+
+`packages/ui/src/shaping/toolMacro.ts:168`
+
 ### `shaping/editor-adds-no-second-envelope-gate` — rung 6
 
 **Mechanism.** choke-point — `asEnvelope` is the only thing here that can say anything about a range, and it is called with the draft's own numbers rather than consulted about a rule this module re-states. A test pins the two together: over a table of drafts, `rejectedAxes` is empty exactly when `draftEnvelope(d)` — which is the gate's own return value — is non-null
@@ -1757,7 +1785,7 @@ in the diff that drops it.
 
 ### `shaping/shaping-off-warning-has-one-predicate` — rung 6
 
-**Mechanism.** choke-point — `boardShaper` is the one reading of the board's shaper, and `shapingIsOff` and `shaperRunning` are its two questions: the status card's Running row and the warning beside it both come from it, so the row cannot show a shaper over a warning that thinks there is none. The warning's words come from `shapingOffText` (shaping/copy.ts), which takes `shapingIsOff`'s boolean and nothing else. `shapingIsOff` has one parameter, the board's shaper: a results record cannot be handed to it. test/shaping-measure-leaves-off.test.ts pins the card's source to those three calls and walks the three readings; test/shaping-off-follows-the-machine.test.ts drives a real object model store from boot through off, running and off again
+**Mechanism.** choke-point — `boardShaper` is the one reading of the board's shaper, and `shapingIsOff` and `appliedTo` are its two readers: the status card's Applied row and the warning beside it both come from it, so the row cannot show a shaper over a warning that thinks there is none. The warning's words come from `shapingOffText` (shaping/copy.ts), which takes `shapingIsOff`'s boolean and nothing else. `shapingIsOff` has one parameter, the board's shaper: a results record cannot be handed to it. test/shaping-measure-leaves-off.test.ts pins the card's source to those three calls and walks the three readings; test/shaping-off-follows-the-machine.test.ts drives a real object model store from boot through off, running and off again
 
 **Why.** the run that switches shaping off is the screen's own, and the print that follows is not. An operator who measures, is called away and prints later prints unshaped unless something on the screen still says so — and a second source for "is shaping off" beside the board is how that something went quiet on a machine that was plainly unshaped
 

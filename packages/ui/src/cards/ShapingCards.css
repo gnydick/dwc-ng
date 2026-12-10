@@ -98,6 +98,19 @@
 	text-transform: uppercase;
 	color: var(--silk-dim);
 }
+/* The state cell's second line: what the tool's tpost file configures (#286).
+   Body type, not the state word's spaced capitals, so the longest sentence
+   ("not configured") fits the 26u track. The line box is DECLARED: the cell is
+   11u tall with or without it, and a sentence that does not fit ends in an
+   ellipsis (the td's own rule) rather than a second line. */
+.shp-configured {
+	margin-top: calc(1 * var(--u));
+	font: 400 calc(3.125 * var(--u))/calc(4 * var(--u)) var(--font-body);
+	letter-spacing: 0;
+	text-transform: none;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 
 /* Row selection is a real button, not a click handler on the <tr>: the tool
    this picks is what the other seven cards render, so it has to be reachable
@@ -192,7 +205,7 @@
    the height is declared and not derived. */
 .shp-tools-region { height: calc(28 * var(--u)); }
 
-/* What the machine is running now. Always present, so gaining or losing a
+/* What is applied on the machine now. Always present, so gaining or losing a
    shaper cannot reflow the table under it. */
 .shp-active {
 	display: flex;
@@ -208,6 +221,9 @@
 	color: var(--silk-dim);
 	white-space: nowrap;
 }
+/* The Applied sentence is one line in every state: the row's height is the
+   row's, not the sentence's. */
+.shp-applied { white-space: nowrap; }
 .shp-warn { margin: 0 0 calc(2 * var(--u)); color: var(--fault); font-size: calc(3.5 * var(--u)); }
 /* Rendered only when there is a message (#98); no reserved height for the
    ordinary case where there is none. Last child of the card on purpose —

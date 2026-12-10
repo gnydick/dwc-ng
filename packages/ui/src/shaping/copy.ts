@@ -27,7 +27,9 @@
 import { ACCEL_DIR } from "./captures.ts";
 import { RESULTS_PATH } from "./results.ts";
 import { cmd } from "../control/commands.ts";
-import { toolMacroPath } from "./toolMacro.ts";
+import { type Configured, toolMacroPath } from "./toolMacro.ts";
+import type { Applied } from "./shapingOff.ts";
+import type { ToolResults } from "./results.ts";
 import type { Liveness, Rescan } from "./captures.ts";
 import type { Fingerprint } from "./engine/fit.ts";
 import type { Caveat } from "./evidence/caveat.ts";
@@ -882,3 +884,64 @@ export function statusMessageText(storeError: string, problem: string): string {
 // screen's EAGER header says the same sentence when the Lab's chunk has not
 // loaded, and it may not import this module.
 export { abortStateText } from "../control/machineAbort.ts";
+
+/**
+ * The status card's Applied row: the shaper the board runs for this tool now.
+ *
+ * Takes the reading `appliedTo` made (shaping/shapingOff.ts) and nothing else.
+ * The dash is the board not having reported; "none" is a board that has.
+ */
+export function appliedText(applied: Applied, tool: number): string {
+	switch (applied.kind) {
+		case "unreported":
+			return "—";
+		case "none":
+			return "none";
+		case "not-current":
+			return `none — T${tool} is not the current tool`;
+		case "shaper":
+			return `${applied.board.type.toUpperCase()} · F${applied.board.frequency.toFixed(1)} · S${applied.board.damping.toFixed(3)}`;
+		default: {
+			const unhandled: never = applied;
+			throw new Error(`unknown applied reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/**
+ * What the tool's `tpost<N>.g` configures, in the tools table's second line.
+ *
+ * Short on purpose: the cell is 26u wide. The file's own line is one tap away,
+ * in the row that opens under it.
+ */
+export function configuredText(configured: Configured): string {
+	switch (configured.kind) {
+		case "pending":
+			return "reading tpost…";
+		case "none":
+			return "not configured";
+		case "unknown":
+			return "tpost unknown";
+		case "shaper":
+			return configured.F === null ? configured.type.toUpperCase() : `${configured.type.toUpperCase()} F${configured.F.toFixed(1)}`;
+		default: {
+			const unhandled: never = configured;
+			throw new Error(`unknown configured reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/**
+ * How far a tool has got, as the tools table's one word.
+ *
+ * The last rung is CONFIGURED, and it comes from the tpost file's reading. The
+ * parameter type leaves the results file's `applied` record out, so this
+ * cannot read it: that record is neither applied nor configured (#286).
+ */
+export function toolProgressText(r: Pick<ToolResults, "measurement" | "candidates" | "verified">, configured: Configured): string {
+	if (configured.kind === "shaper") return "configured";
+	if (r.verified.length > 0) return "verified";
+	if (r.candidates.length > 0) return "ranked";
+	if (r.measurement !== null) return "measured";
+	return "not measured";
+}

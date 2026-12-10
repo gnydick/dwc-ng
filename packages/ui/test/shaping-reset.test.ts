@@ -49,6 +49,11 @@ function savedResults(): ToolResults {
 	return { ...emptyResults(0), applied: EI2 };
 }
 
+/** #286: a RESET is followed by one read of the selected tool's macro, so the
+ *  screen says what the file holds. It is a read of the card; the machine is
+ *  still sent nothing and the card is still written nothing. */
+const TPOST_CHECK = "download 0:/sys/tpost0.g";
+
 type Held = { readonly what: string; readonly release: (reply: string) => void };
 
 /**
@@ -120,7 +125,7 @@ test("RESET drops a built sweep and a ranking nobody saved, keeps what the card'
 		assert.equal(svc.sweepHeld(), null, "the sweep was never on the card");
 		assert.equal(svc.results().candidates.length, 0, "nor was the ranking");
 		assert.deepEqual(svc.results().applied, EI2, "the card's applied shaper is what a fresh load shows: that step's checkmark comes from the file");
-		assert.deepEqual(calls, [], "no re-read, no write: RESET talks to the screen only");
+		assert.deepEqual(calls, [TPOST_CHECK], "no send, no write: the one request is the check of the tool's macro (#286)");
 		dispose();
 	});
 });
@@ -181,10 +186,10 @@ test("RESET forgets the board listing, and a listing that answers afterwards lan
 
 		assert.equal(svc.boardState(), "unread", "the answer belongs to the screen before the reset");
 		assert.equal(svc.board().length, 0);
-		assert.deepEqual(calls, []);
+		assert.deepEqual(calls, [TPOST_CHECK], "no listing was asked for again");
 		// And the next gesture really asks again, rather than believing a flag.
 		svc.wantBoard();
-		assert.deepEqual(calls.length, 1);
+		assert.deepEqual(calls.filter(c => c.startsWith("list ")).length, 1);
 		dispose();
 	});
 });
@@ -207,14 +212,18 @@ test("RESET closes an opened macro row, and a macro read that answers afterwards
 	await createRoot(async dispose => {
 		const { svc, held } = await loadedService();
 		svc.toggleMacro(0);
-		assert.equal(svc.macroFor(0).kind, "reading", "positive control: the row was open");
+		assert.equal(svc.macroOpen(0), true, "positive control: the row was open");
+		assert.equal(svc.macroFor(0).kind, "reading");
 
 		svc.reset();
-		assert.equal(svc.macroFor(0).kind, "closed");
-		held.find(h => h.what.startsWith("download "))!.release('M593 P"ei2" F52 S0.075\n');
+		assert.equal(svc.macroOpen(0), false);
+		for (const h of held.filter(h => h.what.startsWith("download "))) h.release('M593 P"ei2" F52 S0.075\n');
 		await settle();
 
-		assert.equal(svc.macroFor(0).kind, "closed");
+		// #286: open or closed is the screen's, and the read is the card's. The
+		// answer fills what the file says and opens nothing.
+		assert.equal(svc.macroOpen(0), false);
+		assert.equal(svc.macroFor(0).kind, "line");
 		dispose();
 	});
 });
@@ -223,9 +232,10 @@ test("positive control: a macro read nobody reset does fill the row", async () =
 	await createRoot(async dispose => {
 		const { svc, held } = await loadedService();
 		svc.toggleMacro(0);
-		held.find(h => h.what.startsWith("download "))!.release('M593 P"ei2" F52 S0.075\n');
+		for (const h of held.filter(h => h.what.startsWith("download "))) h.release('M593 P"ei2" F52 S0.075\n');
 		await settle();
 		assert.equal(svc.macroFor(0).kind, "line");
+		assert.equal(svc.macroOpen(0), true);
 		dispose();
 	});
 });
