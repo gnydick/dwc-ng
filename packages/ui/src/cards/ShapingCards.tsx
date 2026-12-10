@@ -1731,7 +1731,12 @@ export function ShapingDecayBody(props: { ctx: CardCtx }) {
 		})();
 	};
 
-	return (
+	/*
+	 * The card in two parts, each written ONCE and placed by the layout switch
+	 * at the end (#266). Both layouts call the same two functions, so a row's
+	 * pick, a tick and the filter are the same code whichever is showing.
+	 */
+	const graphPart = (): JSX.Element => (
 		<>
 			<div class="shp-decay-figure">
 				<div class="shp-decay-stage">
@@ -1789,6 +1794,10 @@ export function ShapingDecayBody(props: { ctx: CardCtx }) {
 			    table in the same place. The full text is on the title for the case
 			    where a narrow card cannot show all of it. */}
 			<p class="shp-decay-note" title={verdict()}>{verdict()}</p>
+		</>
+	);
+	const listPart = (): JSX.Element => (
+		<>
 			<div class="shp-decay-controls">
 				<label class="fb-tool shp-import">
 					Import CSV…
@@ -2046,6 +2055,19 @@ export function ShapingDecayBody(props: { ctx: CardCtx }) {
 				</Show>
 			</p>
 		</>
+	);
+
+	// The header's ⇅/⇄ toggle owns the choice; this only reads it. Vertical is
+	// the two parts bare, which is the card as it was before #266. Horizontal
+	// (Gabe, 2026-12-09) puts the graph, its facts and the verdict on the left
+	// and the capture browser on the right.
+	return (
+		<Show when={props.ctx.orientation() === "horizontal"} fallback={<>{graphPart()}{listPart()}</>}>
+			<div class="shp-decay-h">
+				<div class="shp-decay-top">{graphPart()}</div>
+				<div class="shp-decay-list">{listPart()}</div>
+			</div>
+		</Show>
 	);
 }
 
