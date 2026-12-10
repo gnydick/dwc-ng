@@ -62,9 +62,18 @@ test("the RUNNING words: the shaper, none, and why none for a tool that is not c
 /* -------------------------------------------------------------------- saved */
 
 test("the line Apply writes reads back as the shaper it was written from", () => {
-	assert.deepEqual(shaperOfLine(LINE), { kind: "shaper", type: "zvddd", F: 52 });
-	assert.deepEqual(shaperOfLine('m593 p"EI2" f51.5 s0.05 ; tuned 12-01'), { kind: "shaper", type: "ei2", F: 51.5 });
-	assert.deepEqual(shaperOfLine('M593 P"custom" H0.3350:0.2641 T0.00972:0.02780'), { kind: "shaper", type: "custom", F: null });
+	assert.deepEqual(shaperOfLine(LINE), { kind: "shaper", type: "zvddd", F: 52, S: 0.075 });
+	assert.deepEqual(shaperOfLine('m593 p"EI2" f51.5 s0.05 ; tuned 12-01'), { kind: "shaper", type: "ei2", F: 51.5, S: 0.05 });
+	assert.deepEqual(shaperOfLine('M593 P"custom" H0.3350:0.2641 T0.00972:0.02780'), { kind: "shaper", type: "custom", F: null, S: null });
+});
+
+// #288 (Gabe, 2026-12-10: "yes, add S to SAVED").
+test("the damping is the line's literal S: no S and an expression S are both null, never a default", () => {
+	assert.deepEqual(shaperOfLine('M593 P"zvd" F40'), { kind: "shaper", type: "zvd", F: 40, S: null }, "no S on the line");
+	assert.deepEqual(shaperOfLine('M593 P"zvd" F40 S{global.zeta}'), { kind: "shaper", type: "zvd", F: 40, S: null }, "an expression");
+	assert.deepEqual(shaperOfLine('M593 P"zvd" F40 ; S0.2'), { kind: "shaper", type: "zvd", F: 40, S: null }, "an S in the comment is not a parameter");
+	// The control: the same line with a literal S reads it.
+	assert.deepEqual(shaperOfLine('M593 P"zvd" F40 S0.2'), { kind: "shaper", type: "zvd", F: 40, S: 0.2 });
 });
 
 test("M593 P\"none\" configures shaping off", () => {
@@ -76,7 +85,7 @@ test("a line that cannot be read for certain is unknown, never none", () => {
 	for (const text of ["M593", "M593 F40", "M593 P{var.kind} F40", 'M593 P"zvd" F{global.hz}', 'M593 P"wobble" F40', 'M593 ; P"zvd" F40']) {
 		const got = shaperOfLine(text);
 		// A literal type with an expression for F is still a known shaper type.
-		if (text === 'M593 P"zvd" F{global.hz}') assert.deepEqual(got, { kind: "shaper", type: "zvd", F: null }, text);
+		if (text === 'M593 P"zvd" F{global.hz}') assert.deepEqual(got, { kind: "shaper", type: "zvd", F: null, S: null }, text);
 		else assert.deepEqual(got, { kind: "unknown" }, text);
 	}
 });
@@ -84,7 +93,7 @@ test("a line that cannot be read for certain is unknown, never none", () => {
 test("what is saved, from every state of the file read", () => {
 	assert.deepEqual(configuredOf({ kind: "unread" }), { kind: "pending" });
 	assert.deepEqual(configuredOf({ kind: "reading" }), { kind: "pending" });
-	assert.deepEqual(configuredOf(line(LINE)), { kind: "shaper", type: "zvddd", F: 52 });
+	assert.deepEqual(configuredOf(line(LINE)), { kind: "shaper", type: "zvddd", F: 52, S: 0.075 });
 	assert.deepEqual(configuredOf(line('M593 P"none"')), { kind: "none" });
 	assert.deepEqual(configuredOf({ kind: "no-line" }), { kind: "none" });
 	assert.deepEqual(configuredOf({ kind: "absent" }), { kind: "none" });
@@ -98,7 +107,7 @@ test("an M593 line inside an if block, or any other meta-command block, is the s
 		const found = findShapingLine(text);
 		return configuredOf(found === null ? { kind: "no-line" } : line(found));
 	};
-	const ZVD = { kind: "shaper", type: "zvd", F: 40 };
+	const ZVD = { kind: "shaper", type: "zvd", F: 40, S: 0.1 };
 	assert.deepEqual(saved('if state.currentTool == 0\n  M593 P"zvd" F40 S0.1\n'), ZVD, "two spaces under if");
 	assert.deepEqual(saved('if global.shape\n\tM593 P"zvd" F40 S0.1\n'), ZVD, "a tab under if");
 	assert.deepEqual(saved('if global.a\n  if global.b\n    M593 P"zvd" F40 S0.1\n'), ZVD, "nested");
@@ -111,15 +120,39 @@ test("an M593 line inside an if block, or any other meta-command block, is the s
 });
 
 test("the SAVED words", () => {
-	assert.equal(savedText({ kind: "shaper", type: "zvddd", F: 52 }), "ZVDDD F52.0");
-	assert.equal(savedText({ kind: "shaper", type: "custom", F: null }), "CUSTOM");
+	assert.equal(savedText({ kind: "shaper", type: "zvddd", F: 17.5, S: 0.1 }), "ZVDDD · F17.5 · S0.100");
+	assert.equal(savedText({ kind: "shaper", type: "custom", F: null, S: null }), "CUSTOM");
 	assert.equal(savedText({ kind: "none" }), "none");
 	assert.equal(savedText({ kind: "unknown" }), "tpost unknown");
 	assert.equal(savedText({ kind: "pending" }), "reading tpost…");
 });
 
+// #288: a part the file does not give as a plain number is left out. No
+// default is shown in its place.
+test("the SAVED words leave out an F or an S the tpost line does not give", () => {
+	assert.equal(savedText({ kind: "shaper", type: "zvd", F: 40, S: null }), "ZVD · F40.0");
+	assert.equal(savedText({ kind: "shaper", type: "zvd", F: null, S: 0.1 }), "ZVD · S0.100");
+	assert.equal(savedText(configuredOf(line('M593 P"zvd" F40'))), "ZVD · F40.0", "through the read: no S on the line");
+	assert.equal(savedText(configuredOf(line('M593 P"zvd" F40 S{global.zeta}'))), "ZVD · F40.0", "through the read: an expression S");
+});
+
+// #288: the two lines are read one above the other, so one shaper is the same
+// characters on both.
+test("SAVED says a shaper in the characters RUNNING says it in", () => {
+	for (const [type, F, S] of [["zvddd", 17.5, 0.1], ["ei2", 52, 0.075], ["mzv", 100, 0.05]] as const) {
+		const text = cmd.inputShaping({ type, F: hz(F), S });
+		assert.equal(savedText(configuredOf(line(text))), runningText(appliedTo(0, 0, board(type, F, S)), 0), text);
+	}
+});
+
+test("red check: the same comparison sees a tpost whose damping is not the board's", () => {
+	const saved = savedText(configuredOf(line(cmd.inputShaping({ type: "zvddd", F: hz(17.5), S: 0.1 }))));
+	assert.notEqual(saved, runningText(appliedTo(0, 0, board("zvddd", 17.5, 0.075)), 0));
+	assert.notEqual(saved, runningText(appliedTo(0, 0, board("zvddd", 18, 0.1)), 0));
+});
+
 const RUNNINGS = [{ kind: "shaper", board: board("zvddd", 52, 0.075) }, { kind: "none" }, { kind: "not-current" }, { kind: "unreported" }] as const;
-const SAVEDS: readonly Configured[] = [{ kind: "shaper", type: "zvddd", F: 52 }, { kind: "shaper", type: "custom", F: null }, { kind: "none" }, { kind: "unknown" }, { kind: "pending" }];
+const SAVEDS: readonly Configured[] = [{ kind: "shaper", type: "zvddd", F: 52, S: 0.075 }, { kind: "shaper", type: "custom", F: null, S: null }, { kind: "none" }, { kind: "unknown" }, { kind: "pending" }];
 /** The two words the owner took off the card (Gabe, 2026-12-10). */
 const OLD_WORDS = /applied|configured/i;
 
@@ -147,8 +180,8 @@ test("the old words' functions are gone, not left beside the new ones", () => {
 // values the normal color".
 test("the SAVED tone: no shaper in the tpost file is a fault, every other reading is normal", () => {
 	assert.equal(savedTone({ kind: "none" }), "fault");
-	assert.equal(savedTone({ kind: "shaper", type: "zvddd", F: 17.5 }), "normal");
-	assert.equal(savedTone({ kind: "shaper", type: "custom", F: null }), "normal");
+	assert.equal(savedTone({ kind: "shaper", type: "zvddd", F: 17.5, S: 0.1 }), "normal");
+	assert.equal(savedTone({ kind: "shaper", type: "custom", F: null, S: null }), "normal");
 	assert.equal(savedTone({ kind: "unknown" }), "normal", "a tpost that could not be read is not a tpost with no shaper");
 	assert.equal(savedTone({ kind: "pending" }), "normal", "nor is one still being read");
 });

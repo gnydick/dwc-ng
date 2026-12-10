@@ -118,7 +118,7 @@ test("a stale comment far from the M593 line, or two of them, all go", () => {
 test("an M593 inside an if block keeps its indent, and the comment takes the same one", () => {
 	const out = writeShaping('if state.currentTool == 0\n  M593 P"none"\n', M593, WRITE);
 	assert.equal(out, `if state.currentTool == 0\n  ${NOTE}\n  ${M593}\n`);
-	assert.deepEqual(configuredOf(macroReadOf(out)), { kind: "shaper", type: "zvddd", F: 52 }, "an if block still counts as saved");
+	assert.deepEqual(configuredOf(macroReadOf(out)), { kind: "shaper", type: "zvddd", F: 52, S: 0.075 }, "an if block still counts as saved");
 });
 
 test("a file with no M593 gets the comment and the line appended, and CRLF stays CRLF", () => {
@@ -158,6 +158,25 @@ test("no comment line: X and Y are empty, and the M593 values still show", () =>
 test("a custom shaper, or an expression for F, has no F or S to show", () => {
 	assert.deepEqual(toolRowOf(line('M593 P"custom" H0.3350:0.2641 T0.00972:0.02780')), { kind: "shaper", type: "custom", F: null, S: null, X: null, Y: null, measured: null });
 	assert.deepEqual(toolRowOf(line('M593 P"zvd" F{global.hz}')), { kind: "shaper", type: "zvd", F: null, S: null, X: null, Y: null, measured: null });
+});
+
+// #288: the row's S is the SAVED line's S. One read of the line's S, in
+// `shaperOfLine`; the row does not read the line a second time.
+test("the row's F and S are the SAVED reading's F and S, and the row parses no parameter itself", () => {
+	for (const text of [M593, 'M593 P"zvd" F40', 'M593 P"zvd" F40 S{global.zeta}', 'M593 P"custom" H0.3:0.2 T0.01:0.02', 'M593 P"ei2" F51.5 S0.05 ; S0.9']) {
+		const row = toolRowOf(line(text, NOTE));
+		const saved = configuredOf(line(text, NOTE));
+		assert.equal(row.kind === "shaper" && saved.kind === "shaper" && row.F === saved.F && row.S === saved.S, true, text);
+	}
+	const source = readFileSync(new URL("../src/shaping/toolMacro.ts", import.meta.url), "utf8");
+	const rowFn = source.slice(source.indexOf("export function toolRowOf("));
+	assert.notEqual(rowFn, source.slice(-1), "the control: toolRowOf is there to read");
+	assert.doesNotMatch(rowFn, /literalParam\(/, "toolRowOf parses no parameter");
+	assert.equal(source.split('literalParam(code, "S")').length - 1, 1, "S is read from the line once");
+});
+
+test("red check: the same pattern sees a row that parses the line's S itself", () => {
+	assert.match('S: literalParam(read.line.split(";")[0]!, "S"),', /literalParam\(/);
 });
 
 test("the row's kind is what SAVED says of the same read, for every state of the read", () => {
