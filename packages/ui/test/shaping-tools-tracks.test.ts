@@ -195,6 +195,33 @@ test("every tools-table column holds its widest text at the floor, with the same
 	assert.deepEqual(faults(declaredTracks(), columns()), []);
 });
 
+/** The tools table's header cells and one body row's cells, each as its
+ *  opening tag. */
+function tableTags(): { readonly heads: string[]; readonly cells: string[] } {
+	const body = statusBodySource(readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8"));
+	const table = /<table class="shp-table shp-tools">[\s\S]*?<\/table>/.exec(body);
+	assert.ok(table !== null, "the tools table was not found");
+	const head = /<thead>[\s\S]*?<\/thead>/.exec(table![0])![0];
+	const row = /<tbody>[\s\S]*?<tr>([\s\S]*?)<\/tr>/.exec(table![0])![1]!;
+	return {
+		heads: [...head.matchAll(/<th(?:\s[^>]*)?>/g)].map(m => m[0]),
+		cells: [...row.matchAll(/<td(?:\s[^>]*)?>/g)].map(m => m[0]),
+	};
+}
+
+// The numbers sit at the right of their column, and so do their captions: a
+// right-aligned S beside a left-aligned X left only the two paddings between
+// them (#290; Gabe, 2026-12-10: "yes right align X and Y").
+test("F, S, X and Y are right-aligned, header and cells alike", () => {
+	const { heads, cells } = tableTags();
+	assert.equal(heads.length, 6);
+	assert.equal(cells.length, 6);
+	for (const i of [2, 3, 4, 5]) {
+		assert.match(heads[i]!, /class="[^"]*\bshp-num\b/, `header ${i} is not right-aligned: ${heads[i]}`);
+		assert.match(cells[i]!, /class="[^"]*\bshp-num\b/, `cell ${i} is not right-aligned: ${cells[i]}`);
+	}
+});
+
 test("the widest texts are the ones the forms give", () => {
 	assert.deepEqual(columns().map(c => c.widest), ["Tool", "reading tpost…", "999.9", "9.999", "999.9 / 9.999", "999.9 / 9.999"]);
 });
