@@ -163,3 +163,18 @@ export function declaredBlockSides(sel: string, prop: "margin" | "padding"): { r
 	assert.ok(top !== null && bottom !== null, `${sel} ${prop}: ${value} must be u-multiples top and bottom`);
 	return { top: top!, bottom: bottom! };
 }
+
+/**
+ * The left and right of a `margin` or `padding` SHORTHAND on `sel`, in u.
+ * One to four parts, expanded as CSS expands them.
+ */
+export function declaredInlineSides(sel: string, prop: "margin" | "padding"): { readonly left: number; readonly right: number } {
+	const value = decl(cascadeOf(sel), prop);
+	assert.ok(value !== null, `${sel} must declare the ${prop} shorthand`);
+	const parts = valueParts(value!);
+	assert.ok(parts.length >= 1 && parts.length <= 4, `${sel} ${prop}: ${value} is not a 1-4 part shorthand`);
+	const right = uMultiple(parts.length >= 2 ? parts[1]! : parts[0]!);
+	const left = uMultiple(parts.length === 4 ? parts[3]! : parts.length >= 2 ? parts[1]! : parts[0]!);
+	assert.ok(left !== null && right !== null, `${sel} ${prop}: ${value} must be u-multiples left and right`);
+	return { left: left!, right: right! };
+}

@@ -433,8 +433,8 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 					<colgroup>
 						<col class="shp-c-tool" />
 						<col class="shp-c-saved" />
-						<col class="shp-c-param" />
-						<col class="shp-c-param" />
+						<col class="shp-c-freq" />
+						<col class="shp-c-damping" />
 						<col class="shp-c-axis" />
 						<col class="shp-c-axis" />
 					</colgroup>
