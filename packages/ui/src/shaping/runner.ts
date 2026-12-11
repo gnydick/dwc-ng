@@ -205,7 +205,7 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 	if (!opening.ok) return finish({ kind: "refused", refusal: opening.refusal });
 	const runPrior: RunPrior = runPriorOf(opening.pre, deps.tool);
 
-	totalSteps = totalStepsOf(plans, runPrior);
+	totalSteps = totalStepsOf(plans);
 
 	/**
 	 * The board's accelerometer sampling rate: ONE M955 per run, read the first
@@ -348,11 +348,11 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 /**
  * How many steps the whole run has, for the progress bar's denominator.
  *
- * Captures plus, on a verify run, the one step that applies the shaper. Derived
+ * Captures plus, per leg, the approach and the step that states the shaper. Derived
  * from `plannedCaptureCount` rather than counted a second way, so the bar's
  * denominator and the button's promise are the same arithmetic.
  */
-function totalStepsOf(plans: readonly Plan[], prior: RunPrior): number {
+function totalStepsOf(plans: readonly Plan[]): number {
 	// EVERY plan prepends exactly one step, whatever the run: `stepsFor` states
 	// the shaper before it records anything (#53), and a verify plan states its
 	// candidate where a ring and a sweep state `none`. So the total is one per
@@ -371,8 +371,11 @@ function totalStepsOf(plans: readonly Plan[], prior: RunPrior): number {
 	// counted up front — the prior is fixed for the whole run, so every leg
 	// makes the same decision and the denominator is exact rather than a guess
 	// that the bar would then run past.
-	const perLeg = prior.tool === prior.mountedTool ? 1 : 2;
-	return plans.length * perLeg + plannedCaptureCount(plans);
+	//
+	// #256 made that second step unconditional: a leg with no tool change still
+	// opens with the approach to its plan's start, as a step of its own. So it
+	// is two per leg, whatever the tool.
+	return plans.length * 2 + plannedCaptureCount(plans);
 }
 
 /**

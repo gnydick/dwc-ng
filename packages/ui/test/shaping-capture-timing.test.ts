@@ -377,9 +377,9 @@ test("a capture that takes longer than the old flat budget still succeeds", asyn
 	const fake = fakeBoard(model, { fileAfterPolls: 45 });
 	const clock = testClock();
 	const events = await drain(planned.proc.run(fake.conn, () => model, clock));
-	// The leading bare "step" is the shaper the ring is recorded through; it
-	// records nothing, so no "capture" follows it.
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	// The leading bare "step"s are the approach and the shaper the ring is
+	// recorded through; they record nothing, so no "capture" follows them.
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 	assert.ok(clock.now() > 10_000, "the wait really did run past the old budget");
 });
 
@@ -391,7 +391,7 @@ test("a capture that never arrives still fails, and says how long it waited", as
 	const fake = fakeBoard(model, { fileAfterPolls: 100_000 });
 	const clock = testClock();
 	const events = await drain(planned.proc.run(fake.conn, () => model, clock));
-	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /ring_Xp0\.csv/);
 	assert.match(errorOf(events), /within 12\.2 s/);
 	assert.ok(clock.now() < 13_000, "and it gave up rather than waiting forever");

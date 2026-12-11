@@ -331,11 +331,12 @@ test("the step counter runs across the WHOLE run, not per leg", async () => {
 	const h = harness({ cfg: ONE_REP });
 	await runMotion({ kind: "measure" }, h.deps);
 	const steps = h.states.filter(s => s.kind === "running").map(s => (s.kind === "running" ? s.step : 0));
-	// Six steps over two legs — each leg states the shaper it measures through
-	// (#53) and then makes its two captures — counted 1..6 rather than 1,2,3
-	// twice. The counter counts STEPS, so the shaper statement is one of them.
-	assert.equal(Math.max(...steps), 6);
-	assert.ok(steps.every(n => n <= 6));
+	// Eight steps over two legs — each leg approaches its plan's start (#256),
+	// states the shaper it measures through (#53) and then makes its two
+	// captures — counted 1..8 rather than 1..4 twice. The counter counts STEPS,
+	// so the approach and the shaper statement are two of them.
+	assert.equal(Math.max(...steps), 8);
+	assert.ok(steps.every(n => n <= 8));
 });
 
 test("the progress DENOMINATOR is the whole run's steps, so the bar cannot run past its own end", async () => {
@@ -349,17 +350,18 @@ test("the progress DENOMINATOR is the whole run's steps, so the bar cannot run p
 	const running = h.states.filter(s => s.kind === "running");
 	assert.ok(running.length > 0, "the run reported no progress at all");
 
-	// Two legs, each stating the shaper it measures through (#53) and then
-	// making its two captures: 2 + 4. Written out rather than derived, so this
-	// cannot agree with a `totalStepsOf` that is wrong in the same way.
-	for (const s of running) assert.equal(motionProgress(s).steps, 6, JSON.stringify(s));
+	// Two legs, each approaching its plan's start (#256), stating the shaper it
+	// measures through (#53) and then making its two captures: 2 + 2 + 4.
+	// Written out rather than derived, so this cannot agree with a
+	// `totalStepsOf` that is wrong in the same way.
+	for (const s of running) assert.equal(motionProgress(s).steps, 8, JSON.stringify(s));
 	for (const s of running) {
 		const p = motionProgress(s);
 		assert.ok(p.step <= p.steps, `${p.step} of ${p.steps} — the count ran past the total`);
 		assert.ok(p.fraction <= 1, `${p.fraction}`);
 	}
 	const last = motionProgress(running[running.length - 1]!);
-	assert.deepEqual({ step: last.step, steps: last.steps, fraction: last.fraction }, { step: 6, steps: 6, fraction: 1 });
+	assert.deepEqual({ step: last.step, steps: last.steps, fraction: last.fraction }, { step: 8, steps: 8, fraction: 1 });
 });
 
 test("a run refused before anything is sent keeps its hands off the machine", async () => {
@@ -392,14 +394,21 @@ test("a carriage that is not where the step expects ENDS the run — and it is r
 	if (result.outcome.kind !== "failed") return;
 	assert.match(result.outcome.why, /the carriage is at/);
 	assert.equal(result.shaper, "left-off");
-	assert.ok(h.sent.includes('M593 P"none"'));
+	// Every move drifts, the approach included (#256), so the run ends at the
+	// step after it — BEFORE the shaper statement. The run sent no M593 at all.
+	assert.equal(h.sent.some((c) => c.startsWith("M593")), false);
 });
 
 test("a send that is rejected mid-run stops it, and the run still ends through its restore", async () => {
 	const h = harness({
 		cfg: ONE_REP,
-		// The M956 of the second capture step.
-		onSend: (_code, nth) => { if (nth === 12) throw new Error("503 firmware busy"); },
+		// The M956 of the second capture step: the approach is attempts 0..2,
+		// the shaper 3, the first pass 4..10, and the arm is the fifth of 11..17.
+		onSend: (code, nth) => {
+			if (nth !== 15) return;
+			assert.ok(code.startsWith("M956"), `fixture: attempt 15 should be the second arm, was ${code}`);
+			throw new Error("503 firmware busy");
+		},
 	});
 	const result = await runMotion({ kind: "measure" }, h.deps);
 	assert.equal(result.outcome.kind, "failed");

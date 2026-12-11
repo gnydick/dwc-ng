@@ -20,10 +20,10 @@ import { planProcedure, type Plan, type SweepPlan } from "../src/shaping/procedu
 import { runMotion } from "../src/shaping/runner.ts";
 import { SendStop } from "../src/control/machineAbort.ts";
 import type { ShapingConfig } from "../src/config/types.ts";
-import { mm, mmPerS } from "../src/shaping/engine/units.ts";
+import { hz, mm, mmPerS } from "../src/shaping/engine/units.ts";
 import {
-	NOW, RATE, TOOLBOARD, axis, config, drain, errorOf, fakeBoard, freshPre, kinds, modelWith, ringPlan, testClock,
-	type ModelOverrides,
+	EI2_PRIOR, NOW, RATE, TOOLBOARD, axis, config, drain, errorOf, fakeBoard, freshPre, kinds, modelWith, ringPlan, testClock,
+	type FakeOptions, type ModelOverrides,
 } from "./helpers/shapingMachine.ts";
 
 /** Outside the fixture box (50..250) on X, as the machine was found. */
@@ -45,16 +45,32 @@ const positionOf = (model: ReturnType<typeof modelWith>): { x: number | null; y:
 });
 
 /** Plan `plan` for `tool` on a machine parked at `at` and run it on the fake. */
-async function runFrom(at: { readonly x: number; readonly y: number }, tool: number, plan: Plan = ringPlan({ repeats: 1 })) {
+async function runFrom(
+	at: { readonly x: number; readonly y: number },
+	tool: number,
+	plan: Plan = ringPlan({ repeats: 1 }),
+	opts: FakeOptions = {},
+) {
 	const machine = parkedAt(at);
 	const model = modelWith(machine);
 	const pre = freshPre(machine);
 	const planned = planProcedure(plan, pre, config(), NOW, RATE, runPriorOf(pre, tool));
 	if (!planned.ok) throw new Error(`fixture refused: ${JSON.stringify(planned.refusal)}`);
-	const fake = fakeBoard(model);
+	const fake = fakeBoard(model, opts);
 	const events = await drain(planned.proc.run(fake.conn, () => model, testClock()));
-	return { wire: fake.sent, lines: linesOf(fake.sent), events, model, steps: planned.proc.steps };
+	return { wire: fake.sent, deadlines: fake.deadlines, lines: linesOf(fake.sent), events, model, steps: planned.proc.steps };
 }
+
+/** A two-speed sweep from the fixture start: slowest pass first, as a real one. */
+const SWEEP: SweepPlan = { kind: "sweep", start: { x: mm(100), y: mm(100) }, distMm: mm(60), speeds: [mmPerS(25), mmPerS(200)], namePrefix: "sweep" };
+/** 170 mm from the sweep's start, along X. */
+const FAR = { x: 270, y: 100 } as const;
+/** The sweep's approach: its start, at its TOP speed (200 mm/s). */
+const SWEEP_APPROACH = "G1 X100 Y100 F12000";
+/** The first pass's own positioning move: the same point at that pass's 25 mm/s. */
+const SWEEP_POSITION = "G1 X100 Y100 F1500";
+/** The flat per-request budget the approach deadline sits on (SEND_FLOOR_MS). */
+const FLOOR_MS = 5000;
 
 // The arm is gone from the union, so naming it is a compile error. The
 // directive below is what `tsc -b` checks: with the arm present it is unused.
@@ -80,30 +96,74 @@ test("parked outside: the first motion code is the direct move to the plan's sta
 	assert.equal(lines.filter((l) => l.startsWith("M956")).length, 2, "both captures were armed");
 });
 
-test("the approach is ONE straight move: nothing else moves before the first capture is armed", async () => {
+test("the approach is ONE straight move: nothing else travels before the first capture is armed", async () => {
 	const { lines } = await runFrom(OUTSIDE, 0);
 	const firstArm = lines.findIndex((l) => l.startsWith("M956"));
 	assert.ok(firstArm > 0, "the run armed nothing");
-	// No dog-leg and no detour through the box: one G1, to the plan's start.
-	assert.deepEqual(lines.slice(0, firstArm).filter((l) => /^G[0-3] /.test(l)), [TO_START]);
+	// No dog-leg and no detour through the box: the approach, then the first
+	// pass's own positioning move to the same point — which goes nowhere.
+	assert.deepEqual(lines.slice(0, firstArm).filter((l) => /^G[0-3] /.test(l)), [TO_START, TO_START]);
 });
 
-test("parked inside: the wire is what it was", async () => {
+test("parked inside: the approach is its own step, first, and the passes are what they were", async () => {
 	const { wire, steps } = await runFrom(INSIDE, 0);
-	assert.deepEqual(steps.map((s) => s.label), ["shaper none", "X+ 200 mm/s (1/1)", "X- 200 mm/s (1/1)"]);
-	assert.deepEqual(wire, [
+	assert.deepEqual(steps.map((s) => s.label), ["move to start", "shaper none", "X+ 200 mm/s (1/1)", "X- 200 mm/s (1/1)"]);
+	assert.deepEqual(wire.slice(0, 18), [
+		"G90", TO_START, "M400",
 		'M593 P"none"',
 		"G90", TO_START, "M400", "G4 P500", 'M956 P20.0 S1508 A2 F"ring_Xp0.csv"\nG1 X160 Y100 F12000', "M400", "G4 P731",
 		"G90", "G1 X160 Y100 F12000", "M400", "G4 P500", 'M956 P20.0 S1508 A2 F"ring_Xm0.csv"\nG1 X100 Y100 F12000', "M400", "G4 P731",
 	]);
 });
 
-test("where the head is parked changes nothing the run sends: outside and inside are one wire", async () => {
-	// The A/B half. A run with no tool change names its found position in no
-	// code at all, so there is no second path for a head outside the box.
+test("a sweep's approach runs at the plan's top speed, before the slow first pass positions", async () => {
+	const { lines, events } = await runFrom(FAR, 0, SWEEP);
+	assert.ok(kinds(events).includes("done"), `the run did not finish: ${errorOf(events)}`);
+	const moves = lines.filter((l) => /^G[0-3] /.test(l));
+	// 170 mm at 200 mm/s, not at the first pass's 25 mm/s.
+	assert.equal(moves[0], SWEEP_APPROACH);
+	assert.equal(moves[1], SWEEP_POSITION);
+});
+
+test("the approach's deadline is the 170 mm move it sends: floor + the move's own time", async () => {
+	const { wire, deadlines } = await runFrom(FAR, 0, SWEEP);
+	// 170 mm at 200 mm/s under the fixture's 3000 mm/s²: 170/200 + 200/3000 s.
+	const moveMs = Math.ceil((170 / 200 + 200 / 3000) * 1000);
+	assert.equal(moveMs, 917);
+	assert.deepEqual(wire.slice(0, 3), ["G90", SWEEP_APPROACH, "M400"]);
+	assert.deepEqual(deadlines.slice(0, 3), [FLOOR_MS + moveMs, FLOOR_MS + moveMs, FLOOR_MS + moveMs]);
+});
+
+test("the approach's deadline follows the distance: a nearer park is a shorter deadline, the same wire", async () => {
+	// The A/B half for the deadline: one producer for the move and its budget,
+	// so the distance moves the budget and nothing on the wire.
+	const far = await runFrom(FAR, 0, SWEEP);
+	const near = await runFrom({ x: 110, y: 100 }, 0, SWEEP);
+	const there = await runFrom({ x: 100, y: 100 }, 0, SWEEP);
+	// Up to the restore, whose return names the park.
+	assert.deepEqual(near.wire.slice(0, -3), far.wire.slice(0, -3));
+	assert.ok(far.deadlines[1]! > near.deadlines[1]!, `${far.deadlines[1]} vs ${near.deadlines[1]}`);
+	// Already at the start: a move of no length is the floor alone.
+	assert.equal(there.deadlines[1], FLOOR_MS);
+});
+
+test("the first pass's deadline does not depend on where the head was parked", async () => {
+	const far = await runFrom(FAR, 0, SWEEP);
+	const there = await runFrom({ x: 100, y: 100 }, 0, SWEEP);
+	const at = far.wire.indexOf(SWEEP_POSITION);
+	assert.ok(at > 0, "the first pass never positioned");
+	assert.equal(far.deadlines[at], there.deadlines[there.wire.indexOf(SWEEP_POSITION)]);
+});
+
+test("where the head is parked changes only the return: outside and inside are one wire up to it", async () => {
+	// The A/B half. A run with no tool change names its found position in one
+	// code only — the return's G1 — so there is no second path for a head
+	// outside the box.
 	const outside = await runFrom(OUTSIDE, 0);
 	const inside = await runFrom(INSIDE, 0);
-	assert.deepEqual(outside.wire, inside.wire);
+	assert.deepEqual(outside.wire.slice(0, -2), inside.wire.slice(0, -2));
+	assert.deepEqual([outside.wire.at(-2), inside.wire.at(-2)], ["G1 X-26.9 Y206.7 F12000", "G1 X120 Y140 F12000"]);
+	assert.equal(outside.wire.at(-1), inside.wire.at(-1));
 	assert.deepEqual(outside.steps, inside.steps);
 });
 
@@ -137,6 +197,59 @@ for (const found of [{ name: "inside", at: INSIDE, back: "G1 X120 Y140 F12000" }
 		assert.deepEqual(positionOf(model), found.at);
 	});
 }
+
+// The return is not a tool change's alone (Gabe, 2026-12-10: "yes, return to
+// the found position too"): a run that changed nothing still ends where it began.
+for (const found of [{ name: "inside", at: INSIDE, back: "G1 X120 Y140 F12000" }, { name: "outside", at: OUTSIDE, back: "G1 X-26.9 Y206.7 F12000" }]) {
+	test(`parked ${found.name}: a run with NO tool change ends with the head back where it was found`, async () => {
+		const { wire, lines, events, model } = await runFrom(found.at, 0);
+		assert.deepEqual(kinds(events).slice(-2), ["done", "restored"], errorOf(events));
+		// The last thing on the wire, and nothing else in the restore: a ring
+		// leaves shaping off and there is no tool to give back.
+		assert.deepEqual(wire.slice(-3), ["G90", found.back, "M400"]);
+		assert.equal(lines.includes("T0"), false, "a run with no tool change sent a T");
+		assert.deepEqual(positionOf(model), found.at);
+	});
+}
+
+test("the return is one path: a tool-change run's is the same three codes behind its T", async () => {
+	const plain = await runFrom(INSIDE, 0);
+	const changed = await runFrom(INSIDE, 2);
+	assert.deepEqual(changed.wire.slice(-4), ["T0", ...plain.wire.slice(-3)]);
+});
+
+test("a sweep returns at its top speed, under a deadline for the farthest the plan can be from the park", async () => {
+	const { wire, deadlines, events, model } = await runFrom(FAR, 0, SWEEP);
+	assert.deepEqual(kinds(events).slice(-2), ["done", "restored"], errorOf(events));
+	assert.deepEqual(wire.slice(-3), ["G90", "G1 X270 Y100 F12000", "M400"]);
+	assert.deepEqual(positionOf(model), FAR);
+	// The farthest planned point from X270 Y100 is the Y corner, X100 Y160.
+	const moveMs = Math.ceil((Math.hypot(170, 60) / 200 + 200 / 3000) * 1000);
+	assert.deepEqual(deadlines.slice(-3), [FLOOR_MS + moveMs, FLOOR_MS + moveMs, FLOOR_MS + moveMs]);
+});
+
+test("a verify with no tool change returns first, then puts the prior shaper back", async () => {
+	const machine = parkedAt(INSIDE, { shaping: EI2_PRIOR });
+	const model = modelWith(machine);
+	const pre = freshPre(machine);
+	const verify: Plan = { kind: "verify", spec: { type: "zvd", F: hz(40), S: 0.1 }, ring: ringPlan({ repeats: 1 }) };
+	const planned = planProcedure(verify, pre, config(), NOW, RATE, runPriorOf(pre, 0));
+	if (!planned.ok) throw new Error(`fixture refused: ${JSON.stringify(planned.refusal)}`);
+	const fake = fakeBoard(model);
+	await drain(planned.proc.run(fake.conn, () => model, testClock()));
+	// The order a tool-change restore already had: the move, then the shaper.
+	assert.deepEqual(fake.sent.slice(-4), ["G90", "G1 X120 Y140 F12000", "M400", 'M593 P"ei2" F52 S0.075']);
+});
+
+test("a run that FAILS part-way with no tool change still returns the head", async () => {
+	// A carriage that drifts on every move fails the position check before the
+	// second pass; the restore goes out all the same.
+	const { wire, events } = await runFrom(INSIDE, 0, ringPlan({ repeats: 1 }), { driftOnMove: 1 });
+	assert.ok(kinds(events).includes("failed"), "fixture: the run was meant to fail");
+	assert.equal(kinds(events).includes("done"), false);
+	assert.deepEqual(wire.slice(-3), ["G90", "G1 X120 Y140 F12000", "M400"]);
+	assert.equal(kinds(events).at(-1), "restored");
+});
 
 test("parked outside: a tool-change run still approaches the plan's start after the change", async () => {
 	const { lines, events } = await runFrom(OUTSIDE, 2);

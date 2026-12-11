@@ -184,17 +184,17 @@ test("planProcedure is TOTAL: a plan that measures nothing refuses instead of th
 
 // --- ring plan --------------------------------------------------------------
 
-test("a ring plan yields a shaper step and then 2 x repeats capture steps, one per direction per repeat", () => {
+test("a ring plan yields an approach, a shaper step and then 2 x repeats capture steps, one per direction per repeat", () => {
 	const r = planProcedure(ringPlan(), freshPre(), config(), NOW, RATE, priorOf());
 	assert.equal(r.ok, true);
 	if (!r.ok) return;
-	// Seven, not six: EVERY plan states the shaper it measures through before it
-	// records anything (#53), and that step records nothing itself — which is
-	// what the leading `undefined` says.
-	assert.equal(r.proc.steps.length, 7);
+	// Eight, not six: EVERY plan approaches its start (#256) and states the
+	// shaper it measures through (#53) before it records anything, and those
+	// steps record nothing themselves — which is what the leading `undefined`s say.
+	assert.equal(r.proc.steps.length, 8);
 	assert.deepEqual(
 		r.proc.steps.map((s) => s.expectFile),
-		[undefined, "ring_Xp0.csv", "ring_Xm0.csv", "ring_Xp1.csv", "ring_Xm1.csv", "ring_Xp2.csv", "ring_Xm2.csv"],
+		[undefined, undefined, "ring_Xp0.csv", "ring_Xm0.csv", "ring_Xp1.csv", "ring_Xm1.csv", "ring_Xp2.csv", "ring_Xm2.csv"],
 	);
 });
 
@@ -202,7 +202,7 @@ test("a Y ring names its files on Y", () => {
 	const r = planProcedure(ringPlan({ axis: "Y", repeats: 1, namePrefix: "probe" }), freshPre(), config(), NOW, RATE, priorOf());
 	assert.equal(r.ok, true);
 	if (!r.ok) return;
-	assert.deepEqual(r.proc.steps.map((s) => s.expectFile), [undefined, "probe_Yp0.csv", "probe_Ym0.csv"]);
+	assert.deepEqual(r.proc.steps.map((s) => s.expectFile), [undefined, undefined, "probe_Yp0.csv", "probe_Ym0.csv"]);
 });
 
 test("every capture step puts exactly [G90, G1 start, M400, G4, M956+G1 end, M400, G4] on the wire", async () => {
@@ -266,17 +266,19 @@ test("the steps chain: each one starts where the last left the carriage", async 
 	// that only ever moves where it is told is the proof that the chain holds.
 	const fake = fakeBoard(model);
 	const events = await drain(r.proc.run(fake.conn, () => model, testClock()));
-	// The leading bare "step" is the shaper statement: it records nothing, so no
-	// "capture" follows it.
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "step", "capture", "step", "capture", "done", "restored"]);
+	// The leading bare "step"s are the approach and the shaper statement: they
+	// record nothing, so no "capture" follows them.
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "step", "capture", "step", "capture", "done", "restored"]);
 	// Every G1 LINE, not every code that starts with one: an excitation move now
 	// travels on the second line of its own arm's command (#43), and a filter
 	// that only saw whole codes would silently stop counting half the moves.
 	assert.deepEqual(fake.sent.flatMap((c) => c.split("\n")).filter((c) => c.startsWith("G1")), [
-		"G1 X100 Y100 F12000", "G1 X160 Y100 F12000", // out from where the OM said we were
+		"G1 X100 Y100 F12000", // the approach, from where the OM said we were
+		"G1 X100 Y100 F12000", "G1 X160 Y100 F12000", // out from the plan's start
 		"G1 X160 Y100 F12000", "G1 X100 Y100 F12000", // and back
 		"G1 X100 Y100 F12000", "G1 X160 Y100 F12000",
 		"G1 X160 Y100 F12000", "G1 X100 Y100 F12000",
+		"G1 X120 Y140 F12000", // the restore's return to where the head was found
 	]);
 });
 
@@ -285,7 +287,9 @@ test("step labels name the shaper, then the axis, direction, speed and repeat", 
 	assert.equal(r.ok, true);
 	if (!r.ok) return;
 	assert.deepEqual(r.proc.steps.map((s) => s.label), [
-		// Step 0 says what the whole run is recorded through, in the same words
+		// Step 0 is the approach to the plan's start (#256).
+		"move to start",
+		// Step 1 says what the whole run is recorded through, in the same words
 		// the progress strip will show while it goes out.
 		"shaper none",
 		"X+ 200 mm/s (1/3)",
@@ -367,19 +371,20 @@ for (const row of RESTORES) {
 
 const EI2_SPEC: ShaperSpec = { type: "ei2", F: hz(52), S: 0.075 };
 
-test("a verify plan prepends the shaper as step 0 and leaves the ring untouched", async () => {
+test("a verify plan states the shaper straight after the approach and leaves the ring untouched", async () => {
 	const model = modelWith({ shaping: EI2_PRIOR });
 	const verify: VerifyPlan = { kind: "verify", spec: EI2_SPEC, ring: ringPlan({ repeats: 1, namePrefix: "ver" }) };
 	const r = planProcedure(verify, freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
 	assert.equal(r.ok, true);
 	if (!r.ok) return;
-	assert.equal(r.proc.steps.length, 3);
-	assert.equal(r.proc.steps[0]?.expectFile, undefined);
-	assert.equal(r.proc.steps[0]?.label, "shaper ei2");
-	assert.deepEqual(r.proc.steps.map((st) => st.expectFile), [undefined, "ver_Xp0.csv", "ver_Xm0.csv"]);
+	assert.equal(r.proc.steps.length, 4);
+	assert.equal(r.proc.steps[1]?.expectFile, undefined);
+	assert.equal(r.proc.steps[1]?.label, "shaper ei2");
+	assert.deepEqual(r.proc.steps.map((st) => st.expectFile), [undefined, undefined, "ver_Xp0.csv", "ver_Xm0.csv"]);
 	const sent = await sentBy(r.proc, model);
-	assert.deepEqual(sent[0], 'M593 P"ei2" F52 S0.075', "step 0 is the candidate, sent before anything moves");
-	assert.equal(sent[1], "G90", "and the ring follows unchanged");
+	assert.deepEqual(sent.slice(0, 3), ["G90", "G1 X100 Y100 F12000", "M400"], "step 0 is the approach");
+	assert.deepEqual(sent[3], 'M593 P"ei2" F52 S0.075', "step 1 is the candidate, sent before any pass");
+	assert.equal(sent[4], "G90", "and the ring follows unchanged");
 });
 
 test("a verify plan's restore is still the PRIOR shaper, never the one under test", async () => {
@@ -428,10 +433,11 @@ test("a sweep names its captures by speed, so the Sweep card can collect them", 
 	const r = planProcedure(sweepPlan(), freshPre(), config(), NOW, RATE, priorOf());
 	assert.equal(r.ok, true);
 	if (!r.ok) return;
-	// The leading `undefined` and "shaper none" are step 0, which records
-	// nothing: a sweep reads FORCED response and must not be measured through a
-	// notch (#53).
+	// The leading `undefined`s are the approach (#256) and "shaper none", which
+	// record nothing: a sweep reads FORCED response and must not be measured
+	// through a notch (#53).
 	assert.deepEqual(r.proc.steps.map((s) => s.expectFile), [
+		undefined,
 		undefined,
 		"sweep_X_100.csv",
 		"sweep_Y_100.csv",
@@ -439,6 +445,7 @@ test("a sweep names its captures by speed, so the Sweep card can collect them", 
 		"sweep_Y_200.csv",
 	]);
 	assert.deepEqual(r.proc.steps.map((s) => s.label), [
+		"move to start",
 		"shaper none",
 		"X+ 100 mm/s",
 		"Y+ 100 mm/s",

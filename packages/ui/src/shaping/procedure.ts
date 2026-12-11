@@ -59,17 +59,18 @@ const SETTLE_MS = 500;
 const TOOL_CHANGE_SEND_MS = 180_000;
 
 /**
- * How long the step AFTER a tool change waits for the polled object model to
- * show the carriage where the change left it.
+ * How long the step AFTER the arrival — the approach, with or without a tool
+ * change in front of it — waits for the polled object model to show the
+ * carriage at the plan's start.
  *
  * Two status polls at the connector's slowest cadence — the same window
  * {@link STALE_MS} is derived from, for the same reason: two polls is the
  * point past which the model would be describing a machine that is no longer
- * in front of the operator. The tool step is the only moving step in a run
+ * in front of the operator. The arrival is the only moving step in a run
  * with no capture wait behind it, so it is the only place a position check can
  * outrun the poll that would have satisfied it.
  */
-const TOOL_SETTLE_MS = 2_000;
+const ARRIVAL_SETTLE_MS = 2_000;
 
 /** How often the position check re-reads the model while a settle budget is
  *  running. Fast enough that an arrival costs at most this much, slow enough
@@ -231,10 +232,11 @@ type Step = {
 	 * Zero for every step whose predecessor either did not move (the shaper
 	 * statement) or spent seconds waiting for a capture file, by which time the
 	 * poll has long since caught up. Above zero for exactly one case: the step
-	 * after a tool change, which is the only moving step in the run with no
-	 * capture wait behind it. Without it the run would read a model still
-	 * describing the carriage at the dock and refuse a machine that had done
-	 * everything right.
+	 * after the arrival (the approach, with or without a tool change), which is
+	 * the only moving step in the run with no capture wait behind it. Without
+	 * it the run would read a model still describing the carriage where it was
+	 * found, or at the dock, and refuse a machine that had done everything
+	 * right.
 	 *
 	 * A budget and not a sleep: the check is retried until the model agrees or
 	 * the budget is spent, so a machine that arrived promptly costs nothing and
@@ -386,7 +388,8 @@ export class Procedure {
 	 * The commands that put the machine back, and what they do about the
 	 * shaper: a verify's prior shaper goes back; a ring and a sweep leave
 	 * shaping off and say so (#258, `shaperAfter`). The tool goes back for
-	 * all three.
+	 * all three when the run changed it, and the head goes back to where it
+	 * was found for all three, tool change or none (#256).
 	 *
 	 * @invariant restore-is-structural
 	 * @rung 7  sole-constructor type — this is a `#`-private field of a class
@@ -439,7 +442,7 @@ export class Procedure {
 	 *      Making it an argument forces the caller to say WHICH reading it
 	 *      means, and a run has exactly one to give: the one from before it
 	 *      touched anything.
-	 * @note the SHAPER and the TOOL are the whole of what this puts back, and the other thing
+	 * @note the SHAPER, the TOOL and the head's POSITION are the whole of what this puts back, and the other thing
 	 *      a run touches — the accelerometer — is deliberately absent rather
 	 *      than forgotten (#43). RRF has no command that cancels an armed M956
 	 *      (reference/duet-gcode.md, M956), so there is nothing this array could
@@ -538,7 +541,7 @@ export class Procedure {
 				const where = `step ${index + 1} of ${this.#steps.length} (${step.label})`;
 				// Retried, not slept through: a machine already where it should be
 				// costs one read, and one that never arrives still fails. Only the
-				// step after a tool change carries a budget above zero.
+				// step after the arrival carries a budget above zero.
 				let mismatch = positionMismatch(om(), step.expectPosition);
 				const deadline = clock.now() + step.settleMs;
 				while (mismatch !== null && clock.now() < deadline) {
@@ -601,7 +604,8 @@ export class Procedure {
 			//
 			// A HALTED run is the one exception, and it is the operator's own:
 			// ABORT stops the machine and RESET sends it nothing, and this
-			// restore is a tool change and a move (control/machineAbort.ts).
+			// restore is a move, behind a tool change when the run made one
+			// (control/machineAbort.ts).
 			// `sendAll` asks again before every code, so a halt that lands while
 			// the restore is going out stops it there — and no `restored` is
 			// yielded for a restore that did not finish, which is what makes the
@@ -674,7 +678,10 @@ export class Procedure {
 		if (change.kind === "change" && !pre.toolNumbers.includes(change.select)) {
 			return { ok: false, refusal: { kind: "no-such-tool", tool: change.select } };
 		}
-		const origin = change.kind === "none" ? pre.position : planStart(plan);
+		// Every run's first step hands the carriage over at the plan's start —
+		// a tool change by its approach, a run with none by the approach alone
+		// (#256) — so every later step chains from there, whatever was found.
+		const origin = planStart(plan);
 
 		const timed = timedPasses(plan, pre, rate, origin);
 		if (!timed.ok) return { ok: false, refusal: timed.refusal };
@@ -683,8 +690,8 @@ export class Procedure {
 			ok: true,
 			proc: new Procedure(
 				now,
-				stepsFor(plan, pre, timed.passes, change, origin),
-				restoreFor(plan, runPrior, change, pre.position, feedOf(topSpeed(plan))),
+				stepsFor(plan, pre, timed.passes, change, origin, timed.accel),
+				restoreFor(plan, runPrior, change, pre.position, timed.accel),
 				pre,
 			),
 		};
@@ -774,7 +781,7 @@ const along = (from: Point, axis: "X" | "Y", dist: Mm): Point =>
  *
  * The one derivation of "where does this run start". `runOrigin` (runPlan.ts)
  * is this function over the first plan of a list, so the map the operator
- * approves, the approach the tool step commands and the position every later
+ * approves, the approach every run's first step commands and the position every later
  * step is checked against are three readings of one answer.
  *
  * Total over the plan union with a `never` arm: a plan kind that cannot say
@@ -1013,8 +1020,11 @@ const CAPTURE_WRITE_FACTOR = 2;
 
 /**
  * The part of a recording step's queued work that the recording itself does
- * not account for: the approach move to the pass start, the {@link SETTLE_MS}
- * pause before the arm, and the HTTP round trip on top of all of it.
+ * not account for: the positioning move to the pass start — of no length on a
+ * run's first pass, since the approach is its own step with its own deadline
+ * (`travel`), and one leg of the plan at most after that — the
+ * {@link SETTLE_MS} pause before the arm, and the HTTP round trip on top of
+ * all of it.
  *
  * This is the connector's flat per-request budget, kept as the FLOOR of a
  * capture step's send deadline rather than as the whole of it — the same
@@ -1258,7 +1268,9 @@ type TimedPass = {
 };
 
 type TimedResult =
-	| { readonly ok: true; readonly passes: readonly TimedPass[] }
+	// `accel` rides along as the proof it was reported: what times a travel move
+	// is the same reading that timed the passes, and never a second null check.
+	| { readonly ok: true; readonly passes: readonly TimedPass[]; readonly accel: MmPerS2 }
 	| { readonly ok: false; readonly refusal: Refusal };
 
 /**
@@ -1281,7 +1293,7 @@ function timedPasses(plan: Plan, pre: Preconditions, rate: SampleRate, origin: P
 		}
 		out.push({ pass, timing });
 	}
-	return { ok: true, passes: out };
+	return { ok: true, passes: out, accel };
 }
 
 /**
@@ -1478,9 +1490,9 @@ function captureStep(pass: Pass, addr: AccelTarget, timing: CaptureTiming): Step
 		expectPosition: pass.at,
 		sendBudgetMs: timing.sendBudgetMs,
 		// Zero: every capture step is preceded either by the shaper statement,
-		// which does not move, or by another capture, whose file wait ran the
-		// poll several times over. There is no step here whose position could
-		// still be in flight.
+		// which does not move (and itself waited out the approach), or by
+		// another capture, whose file wait ran the poll several times over.
+		// There is no step here whose position could still be in flight.
 		settleMs: 0,
 	};
 }
@@ -1493,9 +1505,10 @@ function captureStep(pass: Pass, addr: AccelTarget, timing: CaptureTiming): Step
  * call to `passesFor` that could be handed a different origin, and no second
  * `captureTiming` that could be handed a different rate.
  *
- * EVERY plan prepends one step that does not move: it states the shaper the
- * passes are to be recorded through. Everything else is the pass list, one
- * capture step each.
+ * EVERY plan prepends two steps. The arrival hands the carriage over at the
+ * plan's start (`arriveStep`); then one step that does not move states the
+ * shaper the passes are to be recorded through. Everything else is the pass
+ * list, one capture step each.
  */
 function stepsFor(
 	plan: Plan,
@@ -1503,30 +1516,113 @@ function stepsFor(
 	timed: readonly TimedPass[],
 	change: ToolChange,
 	origin: Point,
+	accel: MmPerS2,
 ): readonly Step[] {
 	const captures = timed.map((t) => captureStep(t.pass, pre.accel, t.timing));
-	// The tool FIRST, before the shaper, and that order is a firmware fact
-	// rather than a preference: a tool change runs `tpost<N>.g`, which on this
-	// machine is exactly the file the Apply card writes an `M593` line into
-	// (shaping/toolMacro.ts). Stating the shaper first would have it overwritten
-	// by the change, and a baseline would be recorded through the tool's own
-	// installed shaper — the #53 failure, reintroduced by the fix for #51.
-	if (change.kind === "none") return [shaperStep(plan, origin, 0), ...captures];
-	const feed = feedOf(topSpeed(plan));
-	return [toolStep(change, pre.position, origin, feed), shaperStep(plan, origin, TOOL_SETTLE_MS), ...captures];
+	// The arrival FIRST, before the shaper, and for a tool change that order is
+	// a firmware fact rather than a preference: a tool change runs `tpost<N>.g`,
+	// which on this machine is exactly the file the Apply card writes an `M593`
+	// line into (shaping/toolMacro.ts). Stating the shaper first would have it
+	// overwritten by the change, and a baseline would be recorded through the
+	// tool's own installed shaper — the #53 failure, reintroduced by the fix
+	// for #51. A run with no tool change keeps the same order so there is one
+	// shape of run: arrive, state the shaper, record.
+	return [
+		arriveStep(change, pre.position, origin, topSpeed(plan), accel),
+		shaperStep(plan, origin, ARRIVAL_SETTLE_MS),
+		...captures,
+	];
 }
 
 /**
- * Pick the tool up, and hand the carriage back where the plan starts.
+ * One travel move — `G90`, the `G1`, `M400` — and the per-code deadline it must
+ * be sent with, as ONE value.
  *
- * ONE step, and the second half is what makes the first safe. A tool change is
- * real motion — `tfree`/`tpre`/`tpost` run, the carriage goes to the dock and
- * back, and RRF applies the new tool's G10 offsets on the way out — so after
- * it the head is somewhere this UI has no way to name: the dock is not in the
- * object model. Every later step declares the position it must START from, so
- * a run whose first step left the carriage in an unknown place would refuse
- * itself. The approach makes the unknown position knowable by COMMANDING one,
- * in the new tool's own frame, at the plan's own start.
+ * @invariant a-travel-move-carries-its-own-deadline
+ * @rung 7  branded type — the brand is `unique symbol`-keyed and never
+ *          exported, so an object literal is not assignable to `Travel` and the
+ *          only producer is `travel`, which builds the codes and
+ *          `sendBudgetMs` in one call from the same `to` and `speed`. Every
+ *          travel `G1` in this file comes from it — the approach, a tool
+ *          change's approach and a restore's return (a capture pass's
+ *          positioning move is `captureStep`'s and is timed by
+ *          `captureTiming`) — and both consumers take the pair whole, so a
+ *          move cannot be sent under a deadline computed for a different
+ *          distance or feed. The universal `x as unknown as T` escape is not
+ *          counted against this rung
+ * @why the first capture step used to be the approach (#256), at that pass's
+ *      own speed and under a deadline sized for a move of no length. A Sweep's
+ *      first pass is its slowest: 170 mm at 12.5 mm/s is 13.6 s against an
+ *      11.8 s deadline, so a far park failed a run the machine was performing
+ *      correctly
+ */
+declare const __travel: unique symbol;
+type Travel = {
+	readonly codes: readonly GcodeCommand[];
+	readonly sendBudgetMs: number;
+	readonly [__travel]: true;
+};
+
+/**
+ * Where a travel move starts, which is what decides how long it may take.
+ *
+ *  - `known` — the carriage is at one of `from` (the found position; or, for a
+ *    return, anywhere the plan can have left it). The deadline is the move's
+ *    own time from the FARTHEST of them.
+ *  - `after-tool` — a tool change goes out first, so the move starts from a
+ *    dock the object model does not name and waits behind the change's
+ *    macros. Its deadline is the tool change's, {@link TOOL_CHANGE_SEND_MS}.
+ */
+type TravelStart =
+	| { readonly kind: "known"; readonly from: readonly Point[]; readonly accel: MmPerS2 }
+	| { readonly kind: "after-tool"; readonly tool: GcodeCommand };
+
+/**
+ * The sole producer of a {@link Travel}: a straight XY move to `to` at `speed`.
+ *
+ * The derived deadline is {@link SEND_FLOOR_MS} plus `moveSeconds` over the
+ * straight-line distance — the same shape as a capture step's
+ * (`captureTiming`): the flat per-request budget as the floor, and the queued
+ * work on top of it. A move of no length is the floor alone.
+ */
+function travel(start: TravelStart, to: Point, speed: MmPerS): Travel {
+	const move = [cmd.absolute(), cmd.moveTo(xy(to), feedOf(speed)), cmd.waitMoves()];
+	// The one mint: nothing else in this file writes the brand.
+	const minted = (codes: readonly GcodeCommand[], sendBudgetMs: number): Travel => ({ codes, sendBudgetMs } as Travel);
+	switch (start.kind) {
+		case "after-tool":
+			return minted([start.tool, ...move], TOOL_CHANGE_SEND_MS);
+		case "known": {
+			const farthest = mm(Math.max(0, ...start.from.map((p) => Math.hypot(to.x - p.x, to.y - p.y))));
+			return minted(move, SEND_FLOOR_MS + Math.ceil(moveSeconds(farthest, speed, start.accel) * 1000));
+		}
+		default: {
+			const unhandled: never = start;
+			throw new Error(`unknown travel start: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/**
+ * Hand the carriage over at the plan's start — picking the tool up first when
+ * the run needs one. Every run's first step.
+ *
+ * WITH NO TOOL CHANGE it is the approach alone (#256): one straight move from
+ * wherever the head was found, at the plan's top speed (Gabe, 2026-12-10: "yes
+ * use fast travel speed for the first move"), so the first pass's own
+ * positioning move has nowhere left to go and its deadline does not depend on
+ * where the head was parked. The path is not checked against the envelope
+ * (.claude/rules/architecture.md § Machine motion after a tool load).
+ *
+ * WITH A TOOL CHANGE it is one step, and the second half is what makes the
+ * first safe. A tool change is real motion — `tfree`/`tpre`/`tpost` run, the
+ * carriage goes to the dock and back, and RRF applies the new tool's G10
+ * offsets on the way out — so after it the head is somewhere this UI has no
+ * way to name: the dock is not in the object model. Every later step declares
+ * the position it must START from, so a run whose first step left the carriage
+ * in an unknown place would refuse itself. The approach makes the unknown
+ * position knowable by COMMANDING one, in the new tool's own frame, at the
+ * plan's own start.
  *
  * It is not a correction and it is not a rescue: nothing here reads where the
  * head ended up. It commands a point `plan` has already proved is inside the
@@ -1534,19 +1630,21 @@ function stepsFor(
  * decides whether the machine actually got there. A change that jammed halfway
  * ends the run before anything is armed, with the restore going out.
  */
-function toolStep(change: Extract<ToolChange, { kind: "change" }>, from: Point, to: Point, feed: number): Step {
+function arriveStep(change: ToolChange, from: Point, to: Point, speed: MmPerS, accel: MmPerS2): Step {
+	const leg = travel(
+		change.kind === "none"
+			? { kind: "known", from: [from], accel }
+			: { kind: "after-tool", tool: cmd.selectTool(change.select) },
+		to,
+		speed,
+	);
 	return {
-		codes: [
-			cmd.selectTool(change.select),
-			cmd.absolute(),
-			cmd.moveTo(xy(to), feed),
-			cmd.waitMoves(),
-		],
-		label: `select T${change.select}`,
+		codes: leg.codes,
+		label: change.kind === "none" ? "move to start" : `select T${change.select}`,
 		// Where the head IS, inside the envelope or not (#256) — a re-read of a
 		// fact that was true a moment ago rather than a new gate.
 		expectPosition: from,
-		sendBudgetMs: TOOL_CHANGE_SEND_MS,
+		sendBudgetMs: leg.sendBudgetMs,
 		settleMs: 0,
 	};
 }
@@ -1719,14 +1817,15 @@ function toolChangeFor(prior: RunPrior): ToolChange {
  * The restore, the deadline it must be sent with, and what it does about the
  * shaper — one value. The deadline is here because the thing that makes the
  * restore slow is the same thing that makes it long: a restore that gives a
- * tool back is a dock cycle; one that only puts a shaper back is a single
- * `M593`, and a three-minute deadline on that would hang a broken link for
- * three minutes at the end of every run. `shaper` is here because the word the
+ * tool back is a dock cycle; one that only returns the head is one travel
+ * move, and a three-minute deadline on that would hang a broken link for
+ * three minutes at the end of every run. Both come from `travel`, with the
+ * return's codes. `shaper` is here because the word the
  * run reports and the codes it sends are one decision (`shaperAfter`).
  */
 type Restore = {
 	readonly codes: readonly GcodeCommand[];
-	readonly sendBudgetMs: number | undefined;
+	readonly sendBudgetMs: number;
 	readonly shaper: ShaperAfterRun;
 };
 
@@ -1761,31 +1860,38 @@ function shaperAfter(plan: Plan, prior: RunPrior): { readonly codes: readonly Gc
 	}
 }
 
-function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point, feed: number): Restore {
+function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point, accel: MmPerS2): Restore {
 	const after = shaperAfter(plan, prior);
-	const shaper = after.codes;
-	if (change.kind === "none") return { codes: shaper, sendBudgetMs: undefined, shaper: after.shaper };
-	return { sendBudgetMs: TOOL_CHANGE_SEND_MS, shaper: after.shaper, codes: [
-		// The TOOL first, and the shaper (a verify's) after it — the mirror of
-		// the order the steps go out in, and the same firmware fact: putting a
-		// tool back runs its `tpost<N>.g`, which is where this app writes
-		// `M593` lines. Restore the shaper first and the tool change overwrites
-		// it, leaving the machine on the head's own installed shaper under a
-		// screen that says the operator's was put back. For a ring or a sweep
-		// that same `tpost` line is the one thing that can turn shaping back on
-		// here, and the screen's Applied row reads the board, so it follows by itself.
-		change.restore < 0 ? cmd.deselectTool() : cmd.selectTool(change.restore),
-		// And back to where the carriage was FOUND. Motion in a restore is only
-		// here because the restore's own tool change is motion: giving the tool
-		// back parks the head at the dock, and the operator did not leave it
-		// there. The point is `pre.position` — wherever that was, inside the
-		// envelope or not (#256) — expressed in the frame of the tool that has
-		// just been put back.
-		cmd.absolute(),
-		cmd.moveTo(xy(back), feed),
-		cmd.waitMoves(),
-		...shaper,
-	] };
+	// The TOOL first (when there is one to give back), and the shaper (a
+	// verify's) after it — the mirror of the order the steps go out in, and
+	// the same firmware fact: putting a tool back runs its `tpost<N>.g`, which
+	// is where this app writes `M593` lines. Restore the shaper first and the
+	// tool change overwrites it, leaving the machine on the head's own
+	// installed shaper under a screen that says the operator's was put back.
+	// For a ring or a sweep that same `tpost` line is the one thing that can
+	// turn shaping back on here, and the screen's Applied row reads the board,
+	// so it follows by itself.
+	//
+	// And back to where the carriage was FOUND, for EVERY run (Gabe,
+	// 2026-12-10: "yes, return to the found position too") — the run took the
+	// head to its plan's start and the operator did not leave it there, tool
+	// change or none. The point is `pre.position` — wherever that was, inside
+	// the envelope or not (#256) — and after a tool change it is expressed in
+	// the frame of the tool that has just been put back.
+	//
+	// ONE return, whose start is the only thing the tool decides. With no tool
+	// change the restore can go out from anywhere the run got to — the end of
+	// the plan, or part-way through a failed or cancelled one — and every such
+	// place is on the plan's own path or on the approach to it. Distance to a
+	// point is greatest at a corner, so the plan's visited points bound it.
+	const leg = travel(
+		change.kind === "none"
+			? { kind: "known", from: visitedPoints(plan), accel }
+			: { kind: "after-tool", tool: change.restore < 0 ? cmd.deselectTool() : cmd.selectTool(change.restore) },
+		back,
+		topSpeed(plan),
+	);
+	return { codes: [...leg.codes, ...after.codes], sendBudgetMs: leg.sendBudgetMs, shaper: after.shaper };
 }
 
 /**

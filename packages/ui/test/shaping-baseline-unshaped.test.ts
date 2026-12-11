@@ -64,16 +64,20 @@ async function wireOf(plan: Parameters<typeof planProcedure>[0]): Promise<string
 
 const OFF = 'M593 P"none"';
 
+/** The approach to the plan's start: every run's first step (#256). It records
+ *  nothing, so the shaper statement comes straight after it. */
+const APPROACH = ["G90", "G1 X100 Y100 F12000", "M400"];
+
 test("a ring baseline disables shaping before it records anything", async () => {
 	const sent = await wireOf(ringPlan({ repeats: 1 }));
-	assert.equal(sent[0], OFF, "the disable is the FIRST thing on the wire, before any move or arm");
+	assert.deepEqual(sent.slice(0, 4), [...APPROACH, OFF], "the disable follows the approach, before any pass or arm");
 });
 
 test("a sweep disables shaping before it records anything", async () => {
 	const sent = await wireOf(sweepPlan());
-	assert.equal(
-		sent[0],
-		OFF,
+	assert.deepEqual(
+		sent.slice(0, 4),
+		[...APPROACH, OFF],
 		"a sweep reads FORCED response; a shaper attenuates the drive at its own notch, so a shaped sweep draws a black band where the machine is loudest",
 	);
 });
@@ -91,9 +95,9 @@ test("no capture is ever armed before the shaper has been stated", async () => {
 
 test("a verify run installs its candidate and does NOT disable shaping", async () => {
 	const sent = await wireOf(verifyPlan());
-	assert.equal(
-		sent[0],
-		'M593 P"ei2" F52 S0.075',
+	assert.deepEqual(
+		sent.slice(0, 4),
+		[...APPROACH, 'M593 P"ei2" F52 S0.075'],
 		"verify's whole question is what is LEFT with this shaper live — it is the one run that must not be measured clean",
 	);
 	const firstArm = sent.findIndex((c) => c.startsWith("M956"));
