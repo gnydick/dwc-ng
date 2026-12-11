@@ -411,8 +411,8 @@ function toolNumbersOf(om: ObjectModel): readonly number[] {
 declare const runPriorBrand: unique symbol;
 
 /**
- * What the machine was holding when the RUN opened, and the head the run is
- * for — the one value every leg of that run restores to.
+ * What the machine was holding when the RUN opened, where its head was, and
+ * the head the run is for — the one value every leg of that run restores to.
  *
  * @invariant a-runs-prior-state-is-minted-once-from-its-opening-reading
  * @rung 6  choke-point — `RunPrior` carries `runPriorBrand`, a `unique symbol`
@@ -447,6 +447,15 @@ export type RunPrior = {
 	/** The head this run is FOR — what it must pick up and what its captures
 	 *  are filed against. */
 	readonly tool: number;
+	/**
+	 * Where the head was FOUND, before the run sent anything: the one point the
+	 * run returns to, once, at its end (#256; Gabe, 2026-12-10: "A for 256" —
+	 * the run keeps the first position it read, for the final return). It may
+	 * be outside the envelope. No leg's own reading is a second source for it:
+	 * a later reading is of a machine this run has been moving, and a polled
+	 * model lags a move.
+	 */
+	readonly position: Point;
 	readonly [runPriorBrand]: true;
 };
 
@@ -457,5 +466,5 @@ export type RunPrior = {
  * a reading that passed every refusal rather than a bag a caller assembled.
  */
 export function runPriorOf(pre: Preconditions, tool: number): RunPrior {
-	return { shaping: pre.priorShaping, mountedTool: pre.mountedTool, tool } as RunPrior;
+	return { shaping: pre.priorShaping, mountedTool: pre.mountedTool, tool, position: pre.position } as RunPrior;
 }

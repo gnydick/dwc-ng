@@ -15,8 +15,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { Preconditions, type Refusal } from "../src/shaping/preconditions.ts";
-import { planProcedure, Procedure, type SweepPlan, type VerifyPlan } from "../src/shaping/procedure.ts";
+import { Preconditions, runPriorOf, type Refusal } from "../src/shaping/preconditions.ts";
+import { planProcedure, Procedure, runLegs, type SweepPlan, type VerifyPlan } from "../src/shaping/procedure.ts";
 import { refusalText } from "../src/shaping/copy.ts";
 import type { AccelTarget } from "../src/shaping/accelPresence.ts";
 import type { ShapingConfig } from "../src/config/types.ts";
@@ -258,7 +258,10 @@ test("a verify's `preview` ends on the restore — it is part of what the run wi
 
 test("the steps chain: each one starts where the last left the carriage", async () => {
 	const model = modelWith({ axes: [axis("X", true, 120), axis("Y", true, 140)] });
-	const r = planProcedure(ringPlan({ repeats: 2 }), freshPre({ axes: [axis("X", true, 120), axis("Y", true, 140)] }), config(), NOW, RATE, priorOf());
+	// The prior is minted from THIS reading: where the head was found is the
+	// run's opening reading's to say (#256), not a second fixture's.
+	const found = freshPre({ axes: [axis("X", true, 120), axis("Y", true, 140)] });
+	const r = planProcedure(ringPlan({ repeats: 2 }), found, config(), NOW, RATE, runPriorOf(found, 0));
 	assert.equal(r.ok, true);
 	if (!r.ok) return;
 	// Every step carries the position the carriage must ALREADY be at, and the
@@ -503,8 +506,12 @@ test("read is the ONLY static producer of a Preconditions", () => {
 	assert.deepEqual(statics, ["read"]);
 });
 
-test("planProcedure IS Procedure's only static, not a second route to one", () => {
+test("planProcedure IS Procedure's only static that hands one out, not a second route to one", () => {
 	const statics = Object.getOwnPropertyNames(Procedure).filter((k) => !["length", "name", "prototype"].includes(k));
-	assert.deepEqual(statics, ["plan"]);
+	// `runLegs` (#256) is the second static and is not a factory: it RUNS a
+	// list of plans and yields events, and the procedures it plans for the
+	// later legs never leave it. A third name here has to be justified.
+	assert.deepEqual([...statics].sort(), ["plan", "runLegs"]);
 	assert.equal(planProcedure, (Procedure as unknown as { plan: unknown }).plan);
+	assert.equal(runLegs, (Procedure as unknown as { runLegs: unknown }).runLegs);
 });

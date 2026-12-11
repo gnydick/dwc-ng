@@ -231,12 +231,14 @@ type Step = {
 	 *
 	 * Zero for every step whose predecessor either did not move (the shaper
 	 * statement) or spent seconds waiting for a capture file, by which time the
-	 * poll has long since caught up. Above zero for exactly one case: the step
-	 * after the arrival (the approach, with or without a tool change), which is
-	 * the only moving step in the run with no capture wait behind it. Without
-	 * it the run would read a model still describing the carriage where it was
-	 * found, or at the dock, and refuse a machine that had done everything
-	 * right.
+	 * poll has long since caught up. Above zero for two: the step after the
+	 * arrival (the approach, with or without a tool change), which is the only
+	 * moving step in the run with no capture wait behind it — without it the
+	 * run would read a model still describing the carriage where it was found,
+	 * or at the dock, and refuse a machine that had done everything right — and
+	 * a later leg's own arrival, whose start is where the leg before it ended
+	 * and whose proof that the model has caught up would otherwise be the
+	 * timing of that leg's last capture wait and nothing else.
 	 *
 	 * A budget and not a sleep: the check is retried until the model agrees or
 	 * the budget is spent, so a machine that arrived promptly costs nothing and
@@ -338,6 +340,33 @@ export type PlanResult =
 	| { readonly ok: false; readonly refusal: Refusal };
 
 /**
+ * What a leg of a multi-leg run is planned from: the reading that authorises
+ * it and the three things `plan` takes beside it. `runLegs` asks its caller for
+ * one of these per leg, at the moment that leg is about to start, so the
+ * reading is of the machine as the leg before left it
+ * (`every-leg-is-gated-on-its-own-fresh-reading`, runner.ts).
+ */
+export type LegGate = {
+	readonly pre: Preconditions;
+	readonly cfg: ShapingConfig;
+	readonly now: number;
+	readonly rate: SampleRate;
+};
+
+/**
+ * What a whole run tells its watcher: a leg's own events, plus the two things
+ * only a run of several legs can say.
+ *
+ * `leg` is a leg that was PLANNED and is about to send; `refused` is a leg
+ * `plan` declined. After a `refused` the run sends no further step, and the
+ * restore of the legs that did run still goes out.
+ */
+export type RunEvent =
+	| ProcEvent
+	| { readonly kind: "leg"; readonly plan: Plan; readonly pre: Preconditions }
+	| { readonly kind: "refused"; readonly refusal: Refusal };
+
+/**
  * A planned run: steps, restore, and the reading they were planned from.
  *
  * @invariant shaping-motion-only-via-procedure
@@ -345,10 +374,12 @@ export type PlanResult =
  *          carries a `#`-private field, so neither `new Procedure(...)` nor
  *          `{steps, restore, pre} as Procedure` compiles outside this file;
  *          the `#` name is what makes the class nominal, since every other
- *          member is public and would match structurally. The only static is
- *          `plan`, and `planProcedure` is that same function object under the
- *          name the rest of the codebase calls it — one route, two names, not
- *          two routes. `plan` takes a `Preconditions`, which is itself
+ *          member is public and would match structurally. The only static
+ *          that hands one out is `plan`, and `planProcedure` is that same
+ *          function object under the name the rest of the codebase calls it —
+ *          one route, two names, not two routes. (`runLegs`, the other static,
+ *          plans a run's later legs through the same private planner and
+ *          keeps them to itself.) `plan` takes a `Preconditions`, which is itself
  *          obtainable only from a fresh object-model read, so a run cannot
  *          exist that was not gated on idle, homed, sensor-present and
  *          inside-the-box. The commands themselves live in `#steps` and
@@ -356,9 +387,10 @@ export type PlanResult =
  *          caller anywhere can obtain a `GcodeCommand` belonging to a
  *          procedure — the cards get `steps`, a projection carrying labels and
  *          capture names, and `preview`, plain `string`s that `sendCode` does
- *          not accept. `run` is therefore the only route from a plan to the
- *          machine, and the only two things it sends are those two private
- *          fields, both built by `plan`: no corrective move, no re-plan, no
+ *          not accept. `run` and `runLegs` are therefore the only routes from
+ *          a plan to the machine — one private walk and one private `finally`
+ *          under both — and the only two things they send are those two private
+ *          fields, both built by the one planner: no corrective move, no re-plan, no
  *          second command source, so what reaches the machine is exactly what
  *          the refusals were evaluated against. The universal
  *          `x as unknown as T` escape is not counted against this rung
@@ -405,7 +437,9 @@ export class Procedure {
 	 *          of the same arm as the codes, so a run cannot say "put back"
 	 *          over a restore that holds no shaper. What the field holds is
 	 *          fixed at plan time: recomputing it
-	 *          later is not a thing the type offers. `run` sends it from a
+	 *          later is not a thing the type offers. `#guarded` — the one
+	 *          `try`/`finally` under both `run` and `runLegs` — sends the
+	 *          restore of the last procedure it walked from its
 	 *          `finally`, and sends it BEFORE yielding `restored`, so the
 	 *          three ways a run can end early — a thrown send, a refused
 	 *          position check, and a consumer that abandons the generator with
@@ -525,7 +559,94 @@ export class Procedure {
 	 * `om` is called fresh before every step rather than captured once: the
 	 * whole point of the check is to see what the machine is doing NOW.
 	 */
-	async *run(conn: RunConnector, om: () => ObjectModel, opts: RunOptions = {}): AsyncGenerator<ProcEvent, void, void> {
+	run(conn: RunConnector, om: () => ObjectModel, opts: RunOptions = {}): AsyncGenerator<ProcEvent, void, void> {
+		// An arrow cannot be a generator, so the procedure is named for the body.
+		const sole: Procedure = this;
+		return Procedure.#guarded<never>(conn, om, opts, async function* (walk) {
+			if (yield* walk(sole)) yield { kind: "done" };
+		});
+	}
+
+	/**
+	 * Run a list of plans as ONE run: each leg planned from its own fresh
+	 * reading, the legs chained position to position, and ONE restore at the
+	 * end of the whole thing.
+	 *
+	 * @invariant a-run-returns-once-to-the-position-it-found
+	 * @rung 7  sole-constructor type, borrowed — a leg that starts where another
+	 *          ended can only be built by `#planLeg` with a non-null `after`,
+	 *          and the one call that passes one is in this method's loop; `plan`,
+	 *          the only planner anything outside the class can reach, always
+	 *          passes null. So a later leg cannot exist outside a run that has
+	 *          just walked the leg before it, and its `Procedure` never leaves
+	 *          this method: the `leg` event carries the plan and the reading,
+	 *          not the procedure. The restore is not this method's to send or to
+	 *          forget — `#guarded` owns the one `finally`, and it sends the
+	 *          restore of the LAST procedure handed to `walk`, which is the only
+	 *          way this body can send a step at all. Every leg's restore returns
+	 *          to `runPrior.position`, a field of the branded `RunPrior`
+	 *          (preconditions.ts) that no leg's own reading can stand in for. So
+	 *          between two legs there is no code path that sends a return, a
+	 *          tool change or a shaper, and after the last leg — or after the
+	 *          leg a failure, a refusal, a cancel or an abandoned consumer ended
+	 *          the run in — there is exactly one restore. The universal
+	 *          `x as unknown as T` escape is not counted against this rung
+	 * @why Gabe, 2026-12-10: "A for 256" — the head returns only once, at the
+	 *      end of the whole Measure run; nothing moves between the two parts.
+	 *      While each leg restored for itself, leg 2 read the POLLED model
+	 *      straight after leg 1's return move: a model still saying `busy`
+	 *      refused the second axis, and a model still showing the head where
+	 *      leg 1 ended made that the "found" position the run then parked at
+	 *
+	 * `gate` is asked once per leg, when that leg is about to start, and
+	 * answers with the fresh reading to plan it from — or null, which ends the
+	 * run there with the restore still going out (the caller knows why it said
+	 * no: a stop, a cancel, a machine that refused the reading).
+	 */
+	static runLegs(
+		plans: readonly Plan[],
+		runPrior: RunPrior,
+		gate: (plan: Plan) => Promise<LegGate | null>,
+		conn: RunConnector,
+		om: () => ObjectModel,
+		opts: RunOptions = {},
+	): AsyncGenerator<RunEvent, void, void> {
+		return Procedure.#guarded<RunEvent>(conn, om, opts, async function* (walk) {
+			/** The leg that has just been walked to its end, or null before the
+			 *  first: where the next one starts from. */
+			let after: Plan | null = null;
+			for (const plan of plans) {
+				const gated = await gate(plan);
+				if (gated === null) return;
+				const planned = Procedure.#planLeg(plan, after, gated.pre, gated.cfg, gated.now, gated.rate, runPrior);
+				if (!planned.ok) {
+					yield { kind: "refused", refusal: planned.refusal };
+					return;
+				}
+				yield { kind: "leg", plan, pre: gated.pre };
+				if (!(yield* walk(planned.proc))) return;
+				after = plan;
+			}
+			yield { kind: "done" };
+		});
+	}
+
+	/**
+	 * The one `try`/`finally` a run has: `body` sends steps only through the
+	 * `walk` it is handed, and the restore that goes out at the end is the
+	 * restore of the LAST procedure `walk` was given.
+	 *
+	 * One place rather than a `finally` per leg, and that is the mechanism of
+	 * `a-run-returns-once-to-the-position-it-found`: a body that walks two
+	 * procedures back to back sends one restore, and a body cannot walk a
+	 * procedure without making it the one whose restore is owed.
+	 */
+	static async *#guarded<E>(
+		conn: RunConnector,
+		om: () => ObjectModel,
+		opts: RunOptions,
+		body: (walk: (proc: Procedure) => AsyncGenerator<ProcEvent, boolean, void>) => AsyncGenerator<E | ProcEvent, void, void>,
+	): AsyncGenerator<E | ProcEvent, void, void> {
 		// Functions, not narrowed reads: the same questions are asked again after
 		// an await, and TypeScript would otherwise carry the first answer forward.
 		// `halted` is the operator's stop and ends the run with nothing further
@@ -534,64 +655,15 @@ export class Procedure {
 		const halted = (): boolean => opts.stop?.stopped === true;
 		const cancelled = (): boolean => halted() || opts.signal?.aborted === true;
 		const clock: Clock = { sleep: opts.sleep ?? realSleep, now: opts.now ?? Date.now, cancelled };
+		// A holder rather than a `let`: it is written from inside `walk`, and
+		// TypeScript would otherwise carry `null` forward into the `finally`.
+		const owed: { proc: Procedure | null } = { proc: null };
+		const walk = (proc: Procedure): AsyncGenerator<ProcEvent, boolean, void> => {
+			owed.proc = proc;
+			return proc.#walk(conn, om, clock, halted);
+		};
 		try {
-			for (const [index, step] of this.#steps.entries()) {
-				if (cancelled()) return;
-
-				const where = `step ${index + 1} of ${this.#steps.length} (${step.label})`;
-				// Retried, not slept through: a machine already where it should be
-				// costs one read, and one that never arrives still fails. Only the
-				// step after the arrival carries a budget above zero.
-				let mismatch = positionMismatch(om(), step.expectPosition);
-				const deadline = clock.now() + step.settleMs;
-				while (mismatch !== null && clock.now() < deadline) {
-					if (cancelled()) return;
-					await clock.sleep(POSITION_POLL_MS);
-					mismatch = positionMismatch(om(), step.expectPosition);
-				}
-				if (mismatch !== null) {
-					yield { kind: "failed", error: `${where}: ${mismatch}` };
-					return;
-				}
-
-				yield { kind: "step", index, label: step.label };
-
-				// Before the codes go out, so a board that cannot prove a capture
-				// is refused while the carriage is still standing still.
-				const watching = beginWatch(om(), this.pre.accel, step.capture);
-				if (watching.kind === "no-counter") {
-					yield { kind: "failed", error: `${where}: ${noCounter(this.pre.accel)}` };
-					return;
-				}
-				// Every step carries its own deadline, because "how long may one of
-				// these codes hold the transport" is a property of the WORK, not
-				// of whether it records: a recording step gets the budget its own
-				// recording produced, a tool change gets a dock cycle's worth, and
-				// a step that only states a shaper keeps the flat default.
-				const rejected = await sendAll(conn, step.codes, halted, step.sendBudgetMs);
-				// Stopped part-way through the step's codes, or while the last of
-				// them was on the wire. Whatever the transport said about a send
-				// the operator cut short is not this run's failure to report.
-				if (halted()) return;
-
-				if (watching.kind === "none") {
-					if (rejected === null) continue;
-					yield { kind: "failed", error: `${where}: ${describeSend(rejected)}` };
-					return;
-				}
-
-				const watch = watching.watch;
-				const outcome = await awaitCapture(conn, om, watch, clock);
-				if (outcome.ok) {
-					yield { kind: "capture", file: watch.file, csv: outcome.csv };
-					continue;
-				}
-				if (outcome.cancelled) return;
-				const because = rejected === null ? outcome.reason : `${describeSend(rejected)} — ${outcome.reason}`;
-				yield { kind: "failed", error: `${where}: ${because}` };
-				return;
-			}
-			yield { kind: "done" };
+			yield* body(walk);
 		} catch (err) {
 			yield { kind: "failed", error: describe(err) };
 		} finally {
@@ -610,21 +682,116 @@ export class Procedure {
 			// the restore is going out stops it there — and no `restored` is
 			// yielded for a restore that did not finish, which is what makes the
 			// screen say the machine was not put back.
-			const problem = await sendAll(conn, this.#restore.codes, halted, this.#restore.sendBudgetMs);
-			if (!halted()) {
-				if (problem === null) yield { kind: "restored", shaper: this.#restore.shaper };
-				else yield { kind: "failed", error: `restore failed: ${describeSend(problem)}` };
+			//
+			// Nothing is owed by a run that never walked a procedure: a first
+			// leg its gate or `plan` refused has sent nothing to undo.
+			const last = owed.proc;
+			if (last !== null) {
+				const problem = await sendAll(conn, last.#restore.codes, halted, last.#restore.sendBudgetMs);
+				if (!halted()) {
+					if (problem === null) yield { kind: "restored", shaper: last.#restore.shaper };
+					else yield { kind: "failed", error: `restore failed: ${describeSend(problem)}` };
+				}
 			}
 		}
 	}
 
 	/**
-	 * The sole producer. Exported below as `planProcedure`; it is a static
-	 * because TypeScript's `private` constructor is reachable only from inside
-	 * the class body, and a module-level function would have to be handed a
-	 * seam to bypass.
+	 * Send this procedure's steps and retrieve each capture — and nothing
+	 * else: no restore, no `done`. Returns whether every step completed.
+	 *
+	 * `#`-private and reached only through `#guarded`'s `walk`, which is what
+	 * keeps steps and their restore from being sent apart.
+	 */
+	async *#walk(conn: RunConnector, om: () => ObjectModel, clock: Clock, halted: () => boolean): AsyncGenerator<ProcEvent, boolean, void> {
+		const cancelled = clock.cancelled;
+		for (const [index, step] of this.#steps.entries()) {
+			if (cancelled()) return false;
+
+			const where = `step ${index + 1} of ${this.#steps.length} (${step.label})`;
+			// Retried, not slept through: a machine already where it should be
+			// costs one read, and one that never arrives still fails. Only the
+			// step after an arrival, and a later leg's arrival, carry a budget
+			// above zero.
+			let mismatch = positionMismatch(om(), step.expectPosition);
+			const deadline = clock.now() + step.settleMs;
+			while (mismatch !== null && clock.now() < deadline) {
+				if (cancelled()) return false;
+				await clock.sleep(POSITION_POLL_MS);
+				mismatch = positionMismatch(om(), step.expectPosition);
+			}
+			if (mismatch !== null) {
+				yield { kind: "failed", error: `${where}: ${mismatch}` };
+				return false;
+			}
+
+			yield { kind: "step", index, label: step.label };
+
+			// Before the codes go out, so a board that cannot prove a capture
+			// is refused while the carriage is still standing still.
+			const watching = beginWatch(om(), this.pre.accel, step.capture);
+			if (watching.kind === "no-counter") {
+				yield { kind: "failed", error: `${where}: ${noCounter(this.pre.accel)}` };
+				return false;
+			}
+			// Every step carries its own deadline, because "how long may one of
+			// these codes hold the transport" is a property of the WORK, not
+			// of whether it records: a recording step gets the budget its own
+			// recording produced, a tool change gets a dock cycle's worth, and
+			// a step that only states a shaper keeps the flat default.
+			const rejected = await sendAll(conn, step.codes, halted, step.sendBudgetMs);
+			// Stopped part-way through the step's codes, or while the last of
+			// them was on the wire. Whatever the transport said about a send
+			// the operator cut short is not this run's failure to report.
+			if (halted()) return false;
+
+			if (watching.kind === "none") {
+				if (rejected === null) continue;
+				yield { kind: "failed", error: `${where}: ${describeSend(rejected)}` };
+				return false;
+			}
+
+			const watch = watching.watch;
+			const outcome = await awaitCapture(conn, om, watch, clock);
+			if (outcome.ok) {
+				yield { kind: "capture", file: watch.file, csv: outcome.csv };
+				continue;
+			}
+			if (outcome.cancelled) return false;
+			const because = rejected === null ? outcome.reason : `${describeSend(rejected)} — ${outcome.reason}`;
+			yield { kind: "failed", error: `${where}: ${because}` };
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * The sole producer anything outside this class can reach. Exported below
+	 * as `planProcedure`; it is a static because TypeScript's `private`
+	 * constructor is reachable only from inside the class body, and a
+	 * module-level function would have to be handed a seam to bypass.
+	 *
+	 * It plans a run's FIRST leg — the one that starts where the head was
+	 * found. A leg that starts where another ended is `runLegs`' to plan.
 	 */
 	static plan(plan: Plan, pre: Preconditions, cfg: ShapingConfig, now: number, rate: SampleRate, runPrior: RunPrior): PlanResult {
+		return Procedure.#planLeg(plan, null, pre, cfg, now, rate, runPrior);
+	}
+
+	/**
+	 * Plan one leg. `after` is the plan of the leg this one follows in the same
+	 * run, or null for a run's first: it decides where the leg starts from, and
+	 * nothing else about it.
+	 */
+	static #planLeg(
+		plan: Plan,
+		after: Plan | null,
+		pre: Preconditions,
+		cfg: ShapingConfig,
+		now: number,
+		rate: SampleRate,
+		runPrior: RunPrior,
+	): PlanResult {
 		// First, because it is about the REQUEST and needs no machine to answer:
 		// a plan that measures nothing is refused before the reading is even
 		// consulted. This is also what keeps `plan` total — a zero speed would
@@ -686,12 +853,21 @@ export class Procedure {
 		const timed = timedPasses(plan, pre, rate, origin);
 		if (!timed.ok) return { ok: false, refusal: timed.refusal };
 
+		// WHERE THE LEG STARTS, decided once and used twice: by the arrival that
+		// leaves it and by the restore, which may have to go out from it. Never
+		// `pre.position` — the run's found position is `runPrior`'s, and a later
+		// leg starts where the PLAN before it ended, which is arithmetic and not
+		// a reading of a model that may still be catching up with that leg.
+		const start: LegStart = after === null
+			? { kind: "found", at: runPrior.position }
+			: { kind: "after-leg", at: planEnd(after) };
+
 		return {
 			ok: true,
 			proc: new Procedure(
 				now,
-				stepsFor(plan, pre, timed.passes, change, origin, timed.accel),
-				restoreFor(plan, runPrior, change, pre.position, timed.accel),
+				stepsFor(plan, pre, timed.passes, change, start, origin, timed.accel),
+				restoreFor(plan, runPrior, change, start, timed.accel),
 				pre,
 			),
 		};
@@ -704,6 +880,12 @@ export class Procedure {
  * that could drift from it.
  */
 export const planProcedure = Procedure.plan;
+
+/**
+ * The sole route to a run of more than one leg, under the name the runner
+ * uses. Identical to `Procedure.runLegs` — the same function object.
+ */
+export const runLegs = Procedure.runLegs;
 
 // --- is there anything to measure? ------------------------------------------
 
@@ -800,6 +982,32 @@ export function planStart(plan: Plan): Point {
 		}
 	}
 }
+
+/**
+ * Where a plan leaves the carriage when every pass of it has run: the last
+ * pass's far end. What the NEXT leg of the same run starts from.
+ *
+ * Read off `passesFor` — the same passes the commands are built from — so the
+ * point a later leg is checked against is the point the leg before it was
+ * commanded to, and not a second idea of how a ring or a sweep ends.
+ */
+function planEnd(plan: Plan): Point {
+	const start = planStart(plan);
+	const passes = passesFor(plan, start);
+	return passes.length === 0 ? start : passes[passes.length - 1]!.to;
+}
+
+/**
+ * Where a leg starts, and how that is known.
+ *
+ *  - `found` — a run's first leg: the head is where the run's opening reading
+ *    found it (`RunPrior.position`).
+ *  - `after-leg` — a later leg: the head is where the plan before it ended,
+ *    and the tool the run measures is already on the carriage.
+ */
+type LegStart =
+	| { readonly kind: "found"; readonly at: Point }
+	| { readonly kind: "after-leg"; readonly at: Point };
 
 /**
  * The fastest speed this plan already commands.
@@ -1515,6 +1723,7 @@ function stepsFor(
 	pre: Preconditions,
 	timed: readonly TimedPass[],
 	change: ToolChange,
+	start: LegStart,
 	origin: Point,
 	accel: MmPerS2,
 ): readonly Step[] {
@@ -1528,7 +1737,7 @@ function stepsFor(
 	// for #51. A run with no tool change keeps the same order so there is one
 	// shape of run: arrive, state the shaper, record.
 	return [
-		arriveStep(change, pre.position, origin, topSpeed(plan), accel),
+		arriveStep(change, start, origin, topSpeed(plan), accel),
 		shaperStep(plan, origin, ARRIVAL_SETTLE_MS),
 		...captures,
 	];
@@ -1629,23 +1838,34 @@ function travel(start: TravelStart, to: Point, speed: MmPerS): Travel {
  * envelope (`visitedPoints`), and the very next step's position check is what
  * decides whether the machine actually got there. A change that jammed halfway
  * ends the run before anything is armed, with the restore going out.
+ *
+ * A LATER LEG of the same run is the approach alone, whatever the tool: the
+ * leg before it picked the head up and nothing gave it back in between, so
+ * there is no `T` to send, and the move starts where that leg's plan ended.
  */
-function arriveStep(change: ToolChange, from: Point, to: Point, speed: MmPerS, accel: MmPerS2): Step {
+function arriveStep(change: ToolChange, start: LegStart, to: Point, speed: MmPerS, accel: MmPerS2): Step {
+	// The tool goes out only at the run's first leg, and only when it changes.
+	const select = start.kind === "found" && change.kind === "change" ? change.select : null;
 	const leg = travel(
-		change.kind === "none"
-			? { kind: "known", from: [from], accel }
-			: { kind: "after-tool", tool: cmd.selectTool(change.select) },
+		select === null
+			? { kind: "known", from: [start.at], accel }
+			: { kind: "after-tool", tool: cmd.selectTool(select) },
 		to,
 		speed,
 	);
 	return {
 		codes: leg.codes,
-		label: change.kind === "none" ? "move to start" : `select T${change.select}`,
-		// Where the head IS, inside the envelope or not (#256) — a re-read of a
-		// fact that was true a moment ago rather than a new gate.
-		expectPosition: from,
+		label: select === null ? "move to start" : `select T${select}`,
+		// Where the head IS, inside the envelope or not (#256): the run's found
+		// position, or the end of the leg before this one.
+		expectPosition: start.at,
 		sendBudgetMs: leg.sendBudgetMs,
-		settleMs: 0,
+		// A first leg starts from a position that was read before anything
+		// moved, so there is nothing to wait for. A later leg starts from where
+		// the run itself just drove the head; the last capture wait normally
+		// leaves the model caught up, and the budget makes that a retry rather
+		// than a matter of when the last poll happened to land.
+		settleMs: start.kind === "found" ? 0 : ARRIVAL_SETTLE_MS,
 	};
 }
 
@@ -1860,7 +2080,7 @@ function shaperAfter(plan: Plan, prior: RunPrior): { readonly codes: readonly Gc
 	}
 }
 
-function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point, accel: MmPerS2): Restore {
+function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, start: LegStart, accel: MmPerS2): Restore {
 	const after = shaperAfter(plan, prior);
 	// The TOOL first (when there is one to give back), and the shaper (a
 	// verify's) after it — the mirror of the order the steps go out in, and
@@ -1875,20 +2095,26 @@ function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point
 	// And back to where the carriage was FOUND, for EVERY run (Gabe,
 	// 2026-12-10: "yes, return to the found position too") — the run took the
 	// head to its plan's start and the operator did not leave it there, tool
-	// change or none. The point is `pre.position` — wherever that was, inside
-	// the envelope or not (#256) — and after a tool change it is expressed in
-	// the frame of the tool that has just been put back.
+	// change or none. The point is `prior.position`, the RUN's opening reading
+	// and never this leg's own (Gabe, 2026-12-10: "A for 256") — wherever that
+	// was, inside the envelope or not (#256) — and after a tool change it is
+	// expressed in the frame of the tool that has just been put back.
+	//
+	// This is the restore of the WHOLE run as it stands when this leg is the
+	// last one walked (`Procedure.#guarded`): a leg that hands over to another
+	// never sends it.
 	//
 	// ONE return, whose start is the only thing the tool decides. With no tool
-	// change the restore can go out from anywhere the run got to — the end of
-	// the plan, or part-way through a failed or cancelled one — and every such
-	// place is on the plan's own path or on the approach to it. Distance to a
-	// point is greatest at a corner, so the plan's visited points bound it.
+	// change the restore can go out from anywhere this leg got to — where it
+	// started, the end of the plan, or part-way through a failed or cancelled
+	// one — and every such place is on the plan's own path or on the approach
+	// to it. Distance to a point is greatest at a corner, so the leg's start
+	// and the plan's visited points bound it.
 	const leg = travel(
 		change.kind === "none"
-			? { kind: "known", from: visitedPoints(plan), accel }
+			? { kind: "known", from: [start.at, ...visitedPoints(plan)], accel }
 			: { kind: "after-tool", tool: change.restore < 0 ? cmd.deselectTool() : cmd.selectTool(change.restore) },
-		back,
+		prior.position,
 		topSpeed(plan),
 	);
 	return { codes: [...leg.codes, ...after.codes], sendBudgetMs: leg.sendBudgetMs, shaper: after.shaper };

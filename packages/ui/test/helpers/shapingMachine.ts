@@ -228,8 +228,8 @@ export const FAKE_CSV = "0,0.01,0.02,0.03\nRate 1344, overflows 0\n";
 // with the fix reverted the whole suite still passed until the mirror learned
 // to lag. What lags it is the capture wait's directory polling, which is
 // literally where the real one catches up — "the poll catches up during leg 1's
-// captures". A leg's restore is the last thing it sends and nothing polls after
-// it, so leg 2 opens on a model that still reports leg 1's `none`.
+// captures". So leg 2 opens on a model that reports what leg 1 STATED — `none`,
+// or a verify's candidate — as the shaper the machine is holding.
 
 /**
  * The shapers this fake can report an impulse train for.
@@ -319,6 +319,19 @@ export type FakeOptions = {
 	accelReply?: string;
 	/** What a download of a capture answers with. Default: a complete CSV. */
 	download?: (path: string) => string;
+	/**
+	 * Make the polled mirror LAG the board's position (and, unless `status` is
+	 * false, its status) by `ms` on `now`'s clock after every code that moves.
+	 *
+	 * Without it a move is in `model.move.axes` the instant it is sent, which
+	 * no polled object model is: a reading taken straight after a move sees the
+	 * carriage where it was, on a machine that still says it is busy (#256, the
+	 * two-leg Measure). With it the mirror keeps the OLD position — and reads
+	 * `busy` — until `ms` have passed since the last move, and only a read
+	 * through `Fake.om` (or a directory listing) lets it catch up. A test that
+	 * sets this must hand the run `fake.om`, not `() => model`.
+	 */
+	lag?: { readonly now: () => number; readonly ms: number; readonly status?: boolean };
 };
 
 export type Fake = {
@@ -358,6 +371,18 @@ export type Fake = {
 	 * has to ask here.
 	 */
 	currentTool: () => number;
+	/**
+	 * Where the BOARD's carriage is right now. `model.move.axes` is the polled
+	 * mirror of this; with `FakeOptions.lag` it is allowed to be behind, so
+	 * "where was the head left?" has to be asked here.
+	 */
+	position: () => { x: number; y: number };
+	/**
+	 * The object model as a poll would hand it over NOW: the mirror first takes
+	 * whatever the lag has released, then the same `model` is returned. Without
+	 * `FakeOptions.lag` it is `() => model`.
+	 */
+	om: () => ObjectModel;
 };
 
 /**
@@ -382,11 +407,39 @@ export function fakeBoard(model: ObjectModel, opts: FakeOptions = {}): Fake {
 	let pending: { file: string; appearIn: number; finishIn: number }[] = [];
 	let attempts = 0;
 
-	const setAt = (x: number, y: number): void => {
+	const mirrorAt = (x: number, y: number): void => {
 		for (const a of model.move.axes) {
 			if (a.letter === "X") a.userPosition = x;
 			if (a.letter === "Y") a.userPosition = y;
 		}
+	};
+	const axisAt = (letter: string): number => model.move.axes.find((a) => a.letter === letter)?.userPosition ?? 0;
+	/** The board's own carriage position, which a move changes at once. */
+	let boardAt = { x: axisAt("X"), y: axisAt("Y") };
+	/** When the mirror may next agree with the board, on the lag's clock; null
+	 *  when it already does. The status the mirror had before it went `busy`
+	 *  rides along, so catching up puts back what the test built. */
+	let behind: { readonly until: number; readonly status: string } | null = null;
+	const lag = opts.lag;
+	/** A poll of position and status: the mirror takes the board's, once the
+	 *  lag has let it. */
+	const pollMotion = (): void => {
+		if (behind === null || lag === undefined || lag.now() < behind.until) return;
+		mirrorAt(boardAt.x, boardAt.y);
+		model.state.status = behind.status;
+		behind = null;
+	};
+	const setAt = (x: number, y: number): void => {
+		boardAt = { x, y };
+		if (lag === undefined) {
+			mirrorAt(x, y);
+			return;
+		}
+		// The mirror keeps the position it had. A second move before it caught
+		// up restarts the wait and keeps the ORIGINAL status to go back to.
+		const status = behind === null ? model.state.status : behind.status;
+		behind = { until: lag.now() + lag.ms, status };
+		if (lag.status !== false) model.state.status = "busy";
 	};
 	const bumpRuns = (): void => {
 		const b = model.boards.find((e) => e !== null && e.canAddress === 20);
@@ -506,6 +559,7 @@ export function fakeBoard(model: ObjectModel, opts: FakeOptions = {}): Fake {
 			// copy of the machine catches up. See the note above the parser.
 			pollShaping();
 			pollTool();
+			pollMotion();
 			const still: typeof pending = [];
 			for (const p of pending) {
 				if (p.appearIn > 0) {
@@ -536,6 +590,11 @@ export function fakeBoard(model: ObjectModel, opts: FakeOptions = {}): Fake {
 		shaping: () => boardShaping,
 		armed: () => armedFile !== null,
 		currentTool: () => boardTool,
+		position: () => ({ ...boardAt }),
+		om: () => {
+			pollMotion();
+			return model;
+		},
 	};
 }
 
