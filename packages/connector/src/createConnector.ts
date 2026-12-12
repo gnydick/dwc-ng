@@ -36,7 +36,7 @@
  *       workspace package with one entry point, which also unlocks
  *       raw-transport-fence by letting @dwc-ng/ui shadow `fetch` as never.
  */
-import type { Connector, ConnectorEvents } from "./types.ts";
+import type { SessionOwner, ConnectorEvents } from "./types.ts";
 import { PollConnector } from "./PollConnector.ts";
 import { DsfConnector } from "./DsfConnector.ts";
 import { realClock, type Clock } from "./clock.ts";
@@ -65,7 +65,7 @@ export interface ConnectorTarget {
 	password: string;
 }
 
-export function createConnector(target: ConnectorTarget, events: ConnectorEvents): Connector {
+export function createConnector(target: ConnectorTarget, events: ConnectorEvents): SessionOwner {
 	switch (target.transport) {
 		case "rr":
 			return new PollConnector({ baseUrl: target.baseUrl, password: target.password, events });

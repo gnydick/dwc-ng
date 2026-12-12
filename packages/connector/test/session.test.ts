@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SessionSlot, sessionRefusal, assertGoodbyeDelivered } from "../src/session.ts";
 import { releaseSessionWhileHidden, type PageLifecycleHost } from "../src/pageSession.ts";
-import type { Connector, ConnectionStatus } from "../src/types.ts";
+import type { SessionOwner, ConnectionStatus } from "../src/types.ts";
 
 /**
  * The session slot and the page-lifecycle handler, at the seam rather than
@@ -154,6 +154,8 @@ test("only an answer from the far end counts as a delivered goodbye", () => {
 // ---- the page-lifecycle release ----
 
 interface FakeHost extends PageLifecycleHost {
+	/** What a real page has and the handler must not act on. */
+	readonly document: PageLifecycleHost & { readonly visibilityState: string };
 	fire(type: string): void;
 	setVisibility(state: string): void;
 	listenerCount(): number;
@@ -188,7 +190,7 @@ function createFakeHost(): FakeHost {
 	};
 }
 
-function createFakeConnector(): Connector & { calls: string[] } {
+function createFakeConnector(): SessionOwner & { calls: string[] } {
 	const calls: string[] = [];
 	let status: ConnectionStatus = "connected";
 	return {
@@ -196,7 +198,7 @@ function createFakeConnector(): Connector & { calls: string[] } {
 		get status() { return status; },
 		async connect() { calls.push("connect"); status = "connected"; },
 		async disconnect() { calls.push("disconnect"); status = "disconnected"; },
-	} as unknown as Connector & { calls: string[] };
+	} as unknown as SessionOwner & { calls: string[] };
 }
 
 /** The handlers run their work on an internal chain; let it drain. */
@@ -215,7 +217,7 @@ test("pagehide releases the session — the tab that closes does not keep a boar
 	assert.equal(host.listenerCount(), 0, "unsubscribing leaves nothing armed");
 });
 
-test("visibilitychange releases while hidden and takes the session back on return", async () => {
+test("a tab that is only not visible keeps its session — nothing is released, nothing is resumed (GIT_232)", async () => {
 	const host = createFakeHost();
 	const connector = createFakeConnector();
 	const stop = releaseSessionWhileHidden(connector, host);
@@ -223,18 +225,36 @@ test("visibilitychange releases while hidden and takes the session back on retur
 		host.setVisibility("hidden");
 		host.fire("visibilitychange");
 		await settle();
-		assert.deepEqual(connector.calls, ["disconnect"], "a backgrounded phone gives the slot back");
-
-		// A second hidden event (pagehide follows visibilitychange on a real
-		// unload) must not fire a second goodbye.
-		host.fire("pagehide");
-		await settle();
-		assert.deepEqual(connector.calls, ["disconnect"]);
+		assert.deepEqual(connector.calls, [], "a background tab, or a phone switched away from, stays connected");
 
 		host.setVisibility("visible");
 		host.fire("visibilitychange");
 		await settle();
-		assert.deepEqual(connector.calls, ["disconnect", "connect"], "and takes it back when the operator returns");
+		assert.deepEqual(connector.calls, [], "so there is nothing to take back on return");
+
+		// The observer is alive: the same host and connector DO see an unload.
+		host.fire("pagehide");
+		await settle();
+		assert.deepEqual(connector.calls, ["disconnect"]);
+	} finally {
+		stop();
+	}
+});
+
+test("pagehide releases once, and pageshow takes the session back (bfcache round trip)", async () => {
+	const host = createFakeHost();
+	const connector = createFakeConnector();
+	const stop = releaseSessionWhileHidden(connector, host);
+	try {
+		host.fire("pagehide");
+		// A second unload event must not fire a second goodbye.
+		host.fire("pagehide");
+		await settle();
+		assert.deepEqual(connector.calls, ["disconnect"]);
+
+		host.fire("pageshow");
+		await settle();
+		assert.deepEqual(connector.calls, ["disconnect", "connect"], "and takes it back when the page is restored");
 	} finally {
 		stop();
 	}
@@ -248,10 +268,8 @@ test("a page that was already disconnected is not reconnected behind the operato
 
 	const stop = releaseSessionWhileHidden(connector, host);
 	try {
-		host.setVisibility("hidden");
-		host.fire("visibilitychange");
-		host.setVisibility("visible");
-		host.fire("visibilitychange");
+		host.fire("pagehide");
+		host.fire("pageshow");
 		await settle();
 		assert.deepEqual(connector.calls, [], "nothing was released, so nothing is resumed");
 	} finally {

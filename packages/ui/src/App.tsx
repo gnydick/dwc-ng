@@ -5,7 +5,7 @@ import { createConfigStore } from "./config/store.ts";
 import { createMachineSession } from "./config/machineSession.ts";
 import { DEFAULT_THERMAL_COLORS } from "./config/types.ts";
 import { createTemperatureHistory } from "./om/temperature.ts";
-import { createConnector, releaseSessionWhileHidden } from "@dwc-ng/connector";
+import { createConnector, releaseSessionWhileHidden, type SessionOwner } from "@dwc-ng/connector";
 import { writesArmed, type Backend } from "./dev/backend.ts";
 import { guardWrites } from "./dev/writeGuard.ts";
 import { startPinSender } from "./control/pinSender.ts";
@@ -62,7 +62,11 @@ export default function App(props: { backend: Backend }) {
 	// Dev-only: mutations fail closed while a REAL backend is selected unless
 	// writes are armed (see writeGuard.ts). Reads are untouched. In production
 	// there is one same-origin backend and this whole branch tree-shakes away.
-	const connector = import.meta.env.DEV
+	//
+	// This is the ONLY place the app holds a handle that can end the session
+	// (GIT_232): the context below shares it as a plain Connector, which has
+	// no disconnect, so nothing else in the app can hang up on the board.
+	const connector: SessionOwner = import.meta.env.DEV
 		? guardWrites(transport, { isReal: () => props.backend.real, isArmed: () => writesArmed() })
 		: transport;
 
@@ -117,13 +121,14 @@ export default function App(props: { backend: Backend }) {
 			.finally(() => setConfigLoaded(true));
 	});
 	onCleanup(() => void connector.disconnect());
-	// GIT_110: hand the board's session back while the page is not on screen.
-	// A closed tab, a refresh, or a phone switched away from used to keep a
-	// slot until the board idled it out, and the board has four of them or
-	// fewer. Which events fire, and why `beforeunload` is not among them, is
-	// argued in connector/src/pageSession.ts; the resume is part of the same
-	// handler, so returning to the tab does not leave the operator staring at
-	// a Connect button.
+	// GIT_110: hand the board's session back when the page goes away. A
+	// closed tab or a refresh used to keep a slot until the board idled it
+	// out, and the board has four of them or fewer. A tab that is only in the
+	// background keeps its session and keeps collecting (GIT_232). Which
+	// events fire, and why `beforeunload` and `visibilitychange` are not
+	// among them, is argued in connector/src/pageSession.ts; the resume is
+	// part of the same handler, so a page restored from the back/forward
+	// cache does not leave the operator staring at a Connect button.
 	onCleanup(releaseSessionWhileHidden(connector));
 
 	// The pinned-command re-assert loop. Reads config.config.pins fresh each

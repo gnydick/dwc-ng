@@ -1,5 +1,5 @@
 import {
-	type Connector, type ConnectorEvents, type ConnectionStatus, type FileListEntry,
+	type SessionOwner, type ConnectorEvents, type ConnectionStatus, type FileListEntry,
 	type GcodeFileInfo, type SendCodeOptions, type ThumbnailInfo,
 	InvalidPasswordError, FileNotFoundError, OperationFailedError, DisconnectedError,
 } from "./types.ts";
@@ -7,6 +7,7 @@ import { createDsfModel, type DsfModel, type DsfDigest } from "./dsfModel.ts";
 import { isEmergencyStop } from "./emergency.ts";
 import { isPlainObject } from "./safeObject.ts";
 import { realClock, type Clock, type TimerHandle } from "./clock.ts";
+import { PingWatch, type UnansweredPing } from "./liveness.ts";
 import { SessionSlot, sessionRefusal, assertGoodbyeDelivered, GOODBYE_TIMEOUT_MS, type SessionRefusal } from "./session.ts";
 
 // --- platform-timer shadow (invariant connector/clock-seam) -----------------
@@ -73,7 +74,7 @@ export interface DsfConnectorOptions {
  */
 const UPLOAD_TIMEOUT_FACTOR = 60;
 
-export class DsfConnector implements Connector {
+export class DsfConnector implements SessionOwner {
 	status: ConnectionStatus = "disconnected";
 
 	private readonly base: string;
@@ -263,7 +264,8 @@ export class DsfConnector implements Connector {
 			// ladder with it (no timer, no next attempt, no Connect button).
 			// lastSeen is stamped at construction, so the first frame is
 			// covered by the same clock as every later one.
-			this.startLiveness(ws, () => lastSeen, die);
+			this.startLiveness(ws, () => lastSeen,
+				proof => die(`no frame for ${proof.deadlineMs} ms (liveness deadline)`));
 
 			// ONE persistent handler, installed before any ack ever goes out:
 			// pushes can arrive coalesced back-to-back, and a listener that is
@@ -328,13 +330,20 @@ export class DsfConnector implements Connector {
 	 * the message handler; before that, a throwing emission froze the push
 	 * stream while PONGs masked it — the two are one invariant, fixed
 	 * together.)
+	 *
+	 * Silence alone is not the verdict (GIT_232): a hidden tab runs this timer
+	 * late, and a healthy socket must survive that. WHEN the socket may be
+	 * called dead is decided in liveness.ts, not here — this timer is handed
+	 * `expire`, which takes an `UnansweredPing`, and has no other way to end
+	 * the socket (invariant connector/dsf-liveness-needs-unanswered-ping).
 	 */
-	private startLiveness(ws: WebSocket, lastSeenOf: () => number, die: (reason: string) => void): void {
+	private startLiveness(ws: WebSocket, lastSeenOf: () => number, expire: (proof: UnansweredPing) => void): void {
 		this.stopLiveness(); // defensive: one timer, ever
-		const deadlineMs = 2 * this.pingIntervalMs + 1000;
+		const watch = new PingWatch(this.pingIntervalMs);
 		this.pingTimer = this.clock.setInterval(() => {
-			if (this.clock.now() - lastSeenOf() > deadlineMs) {
-				die(`no frame for ${deadlineMs} ms (liveness deadline)`);
+			const proof = watch.tick(this.clock.now(), lastSeenOf());
+			if (proof !== null) {
+				expire(proof);
 				return;
 			}
 			if (ws.readyState === WebSocket.OPEN) ws.send("PING\n");

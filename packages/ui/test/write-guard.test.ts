@@ -2,7 +2,7 @@ import { operatorTyped } from "../src/control/commands.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { guardWrites, isEmergencyStop, RealWriteBlockedError } from "../src/dev/writeGuard.ts";
-import type { Connector } from "@dwc-ng/connector";
+import type { SessionOwner } from "@dwc-ng/connector";
 
 /** Records what actually reached the "board". */
 function fakeConnector() {
@@ -20,7 +20,7 @@ function fakeConnector() {
 		mkdir: async (path: string) => { seen.push(`mkdir:${path}`); },
 		move: async (from: string, to: string) => { seen.push(`move:${from}->${to}`); },
 		remove: async (path: string) => { seen.push(`remove:${path}`); },
-	} as unknown as Connector;
+	} as unknown as SessionOwner;
 	return { inner, seen };
 }
 
@@ -141,7 +141,7 @@ test("the guard forwards file-operation arguments unchanged", async () => {
 		status: "connected",
 		remove: async (...args: unknown[]) => { calls.push(["remove", ...args]); },
 		move: async (...args: unknown[]) => { calls.push(["move", ...args]); },
-	} as unknown as Connector;
+	} as unknown as SessionOwner;
 	const c = guardWrites(inner, { isReal: () => false, isArmed: () => false });
 
 	await c.remove("0:/gcodes/batch", true);
@@ -162,7 +162,7 @@ test("the guard forwards sendCode's per-call deadline unchanged", async () => {
 			seen.push({ code, timeoutMs: opts?.timeoutMs });
 			return "";
 		},
-	} as unknown as Connector;
+	} as unknown as SessionOwner;
 	const c = guardWrites(inner, { isReal: () => true, isArmed: () => true });
 
 	await c.sendCode(operatorTyped("G4 P3601"), { timeoutMs: 8239 });

@@ -11,7 +11,7 @@
  * caller gates it behind import.meta.env.DEV) and it gates nothing on machine
  * state. The firmware remains the only authority over what the machine will do.
  */
-import type { Connector, ConnectorReads, ConnectorWrites, GcodeCommand, SendCodeOptions } from "@dwc-ng/connector";
+import type { SessionOwner, ConnectorReads, ConnectorWrites, GcodeCommand, SendCodeOptions } from "@dwc-ng/connector";
 import { isEmergencyStop } from "@dwc-ng/connector";
 
 export { isEmergencyStop };
@@ -62,7 +62,7 @@ export interface GuardOptions {
  *       build's connector a distinct type that simply has no guard slot, so
  *       "is the guard on in production?" stops being a question one can ask.
  */
-export function guardWrites(inner: Connector, opts: GuardOptions): Connector {
+export function guardWrites(inner: SessionOwner, opts: GuardOptions): SessionOwner {
 	const blocked = (): boolean => opts.isReal() && !opts.isArmed();
 
 	// Mutations: fail closed on real unless armed.

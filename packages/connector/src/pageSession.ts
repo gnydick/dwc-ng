@@ -1,54 +1,90 @@
-import type { Connector } from "./types.ts";
+import type { SessionOwner } from "./types.ts";
 
 /**
- * Hand the board's session back while the page is not on screen, and take it
- * again when it comes back.
+ * Hand the board's session back when the page goes away, and take it again if
+ * the same page is brought back.
  *
  * Why this is transport-level and not a nicety (GIT_110 requirement 3). A
- * closed tab, a refresh, or a phone switching apps used to leave the session
- * held until the board idled it out — and the board has four of them, or
- * fewer. Nothing in the UI released it, because no `unload` handler existed at
- * all.
+ * closed tab or a refresh used to leave the session held until the board idled
+ * it out — and the board has four of them, or fewer. Nothing in the UI released
+ * it, because no `unload` handler existed at all.
  *
- * Which events. `pagehide` and `visibilitychange`, never `beforeunload` alone:
- * on mobile — and this UI is mobile-first — a backgrounded tab is frequently
- * killed without `beforeunload` ever firing, and Safari/Chrome both document
- * `pagehide`/`visibilitychange` as the last points a page reliably gets. The
- * pair is deliberate rather than redundant: `visibilitychange` covers the phone
- * that is switched away from and later returned to, `pagehide` covers the tab
- * that is closed or navigated away outright (including into the bfcache, where
- * the page is frozen with its session still held).
+ * Which events. `pagehide` and `pageshow`, never `beforeunload`: a page is
+ * frequently discarded without `beforeunload` ever firing, and `pagehide` is
+ * the last point a page reliably gets. It also covers the tab that goes into
+ * the bfcache, where the page is frozen with its session still held;
+ * `pageshow` is that page coming back out.
  *
- * Releasing while merely hidden is not over-eager here: a hidden tab's timers
- * are throttled to near-nothing by every modern browser, so what it holds is a
- * slot rather than a live view — on a machine with four slots that is the
- * difference between a second device being able to connect and not.
+ * NOT `visibilitychange` (GIT_232; Gabe, 2026-12-07). A tab that is merely
+ * not visible — a background tab, a phone switched to another app — stays
+ * connected and keeps its session slot, on phone and desktop alike, as stock
+ * DWC does. Releasing there was the earlier trade (a hidden tab holds a slot
+ * rather than a live view) and it lost data: neither board surface keeps a
+ * reply for a client that has no session, so everything the printer said while
+ * the tab was away was gone outright, not delayed.
  *
  * Neither half is fire-and-forget in the wrong direction: the connector's own
  * goodbye is best-effort (see session.ts), and the resume only runs if THIS
  * handler is what released the session, so a page that was already
  * disconnected — or one the operator disconnected deliberately — is not
  * silently reconnected behind them.
+ *
+ * @invariant hidden-tab-stays-connected
+ * @rung 6  choke-point the types hold. Ending a session is an operation on
+ *          `SessionOwner`, not on `Connector`. The app shares its connector
+ *          with every card, service and store as a plain `Connector`
+ *          (`AppServices` in ui/src/shell/context.ts), so a hang-up written
+ *          anywhere in them does not compile. One place holds the handle that
+ *          can: the composition root, ui/src/App.tsx, which uses it for its
+ *          own teardown and hands it to this function — and this function's
+ *          host subscribes only to a `PageLifecycleEvent`, a closed set with
+ *          no visibility event in it. Two scans stand behind the types.
+ *          test/session-owner.test.ts fails if any app module other than
+ *          App.tsx and its dev write guard names `SessionOwner`, which is
+ *          what a cast needs; it also holds the compile error under a
+ *          ts-expect-error directive. test/visibility-fence.test.ts fails on
+ *          any code in connector/src or ui/src that subscribes to the page's
+ *          visibility event or reads its visibility state, App.tsx included.
+ *          Behaviour stays driven end to end by
+ *          test/background-console.test.ts (both transports, tab not visible)
+ *          and test/session.test.ts (a visibility change calls nothing).
+ * @why a console that drops what the printer said while the operator looked at
+ *      another tab reads as "nothing happened" — and a fault or a job-end
+ *      message is exactly what gets missed.
+ * @debt Not rung 7, and why. The split is in the types only: the object the
+ *       context shares is the same object App.tsx holds, so a cast through
+ *       `any`, or a type spelled `ReturnType<typeof createConnector>`, still
+ *       reaches `disconnect` and neither scan sees it. The promotion is to
+ *       share a view that has no such method at run time. The compile error
+ *       is raised by the typecheck, which runs at push to main
+ *       (tools/tier-merge.mjs) and in the ui build, not at commit. The
+ *       visibility fence is a line scan: it does not see a read through an
+ *       alias or an event name built from pieces, and it does not cover blur,
+ *       focus, freeze or resume. Accepted limit, not debt to close (Gabe,
+ *       2026-12-07, #232 "Console stops collecting printer replies while the
+ *       tab is in the background"): on rr_ a tab whose poll gap passes the
+ *       board's 8 s session timeout loses unread replies. Measured on
+ *       desktop: headed Edge, tab hidden 752 s, 753 requests, max gap
+ *       1484 ms, no session cull. It stays reachable where a browser freezes
+ *       the page outright. Separately, the name of the function below still
+ *       says "WhileHidden" from the trade this replaced.
  */
-export interface PageVisibility {
-	readonly visibilityState: string;
-	addEventListener(type: string, listener: () => void): void;
-	removeEventListener(type: string, listener: () => void): void;
-}
+
+/** The page events this handler acts on. Visibility is not one of them. */
+export type PageLifecycleEvent = "pagehide" | "pageshow";
 
 export interface PageLifecycleHost {
-	readonly document: PageVisibility;
-	addEventListener(type: string, listener: () => void): void;
-	removeEventListener(type: string, listener: () => void): void;
+	addEventListener(type: PageLifecycleEvent, listener: () => void): void;
+	removeEventListener(type: PageLifecycleEvent, listener: () => void): void;
 }
 
 /**
  * Wire the handlers and return the unsubscribe. In a non-browser host (the
- * node test runner, SSR) there is no page to hide, so this is a no-op and the
- * caller needs no environment check of its own.
+ * node test runner, SSR) there is no page to unload, so this is a no-op and
+ * the caller needs no environment check of its own.
  */
 export function releaseSessionWhileHidden(
-	connector: Connector,
+	connector: SessionOwner,
 	host: PageLifecycleHost | null = defaultHost(),
 ): () => void {
 	if (host === null) return () => undefined;
@@ -71,26 +107,20 @@ export function releaseSessionWhileHidden(
 		releasedByUs = false;
 		run(() => connector.connect());
 	};
-	const onVisibility = (): void => {
-		if (host.document.visibilityState === "hidden") hide();
-		else show();
-	};
 
 	host.addEventListener("pagehide", hide);
 	host.addEventListener("pageshow", show);
-	host.document.addEventListener("visibilitychange", onVisibility);
 
 	return () => {
 		host.removeEventListener("pagehide", hide);
 		host.removeEventListener("pageshow", show);
-		host.document.removeEventListener("visibilitychange", onVisibility);
 	};
 }
 
 function defaultHost(): PageLifecycleHost | null {
-	const host = globalThis as unknown as Partial<PageLifecycleHost>;
+	const host = globalThis as unknown as Partial<PageLifecycleHost> & { document?: unknown };
 	if (typeof host.addEventListener !== "function") return null;
-	const doc = host.document;
-	if (doc === undefined || typeof doc.addEventListener !== "function") return null;
+	// A page, not merely an event target: a worker or node has no document.
+	if (host.document === undefined) return null;
 	return host as PageLifecycleHost;
 }
