@@ -353,14 +353,15 @@ test("red check: the same pattern sees a tone rule on a line that has one", () =
 	assert.match(sheet, /\.shp-saved[.:\[]/, "SAVED does have a fault tone");
 });
 
-test("the table keeps the region and the track sum it had: 28u tall, 9+30+11+11+27+27 = 115u of columns", () => {
+// How the 115u is split between the six tracks is #290's, and it is held by
+// test/shaping-tools-tracks.test.ts from the texts each column shows.
+test("the table keeps the region and the track sum it had: 28u tall, 115u of columns", () => {
 	assert.deepEqual(rule(sheet, ".shp-tools-region"), ["height: calc(28 * var(--u))"]);
-	const widths = [".shp-c-tool", ".shp-c-saved", ".shp-c-param", ".shp-c-param", ".shp-c-axis", ".shp-c-axis"].map(sel => {
+	const widths = [".shp-c-tool", ".shp-c-saved", ".shp-c-freq", ".shp-c-damping", ".shp-c-axis", ".shp-c-axis"].map(sel => {
 		const found = /^width: calc\(([\d.]+) \* var\(--u\)\)$/.exec(rule(sheet, sel).join(";"));
 		assert.notEqual(found, null, `${sel} declares one width in u`);
 		return Number(found![1]);
 	});
-	assert.deepEqual(widths, [9, 30, 11, 11, 27, 27]);
 	assert.equal(widths.reduce((a, b) => a + b, 0), 115, "the card's column floor was these tracks: the sum does not move");
 });
 

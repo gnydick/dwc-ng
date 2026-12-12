@@ -72,7 +72,7 @@
 /* The selected row — the one every other card on the screen is about. */
 .shp-table tr.shp-on td { background: var(--mask-700); }
 
-/* Column tracks by role. Sums: tools 9+30+11+11+27+27 = 115u; captures
+/* Column tracks by role. Sums: tools 12+28+13+13+24.5+24.5 = 115u; captures
    7+40+22+12+14+14+14 = 123u (the Decay list gained a tick column and a date
    when it grew a 276-file board source); candidates 20+12+12+12+12+14+11 = 93u;
    impulses 8+20+20 = 48u.
@@ -80,11 +80,20 @@
    2026-12-10: "back in the table should be values written to the tpost
    file"): Tool, Shaper, F, S, X, Y. The sum is the 115u the table's tracks
    had before, so the card's column floor does not move. The Shaper track is
-   the wide one: it also holds "reading tpost…" and "tpost unknown". */
-.shp-c-tool { width: calc(9 * var(--u)); }
-.shp-c-saved { width: calc(30 * var(--u)); }
-.shp-c-param { width: calc(11 * var(--u)); }
-.shp-c-axis { width: calc(27 * var(--u)); }
+   the wide one: it also holds "reading tpost…" and "tpost unknown".
+   Each track is its column's widest text, the cell's 3u of padding, and the
+   same 1.6u to 1.7u to spare (#290; Gabe, 2026-12-10: "S column is too
+   narrow and X, Y columns are too wide"). The widest texts, measured at
+   scale 1: "TOOL" 7.43u, "reading tpost…" 23.27u, "999.9" and "9.999" 8.31u
+   each, "999.9 / 9.999" 19.90u. F and S are two roles with two tracks; that
+   the two are equal is what their forms give, not one rule shared.
+   test/shaping-tools-tracks.test.ts takes the texts from the code and fails
+   a track that does not hold its own, or holds much more than the others. */
+.shp-c-tool { width: calc(12 * var(--u)); }
+.shp-c-saved { width: calc(28 * var(--u)); }
+.shp-c-freq { width: calc(13 * var(--u)); }
+.shp-c-damping { width: calc(13 * var(--u)); }
+.shp-c-axis { width: calc(24.5 * var(--u)); }
 /* A tools row is 5.5u whatever its cells hold: the height and the line box
    are declared and the cell's vertical padding is zero, so a row whose file
    has just been read is the same box as one still empty. Four rows and the

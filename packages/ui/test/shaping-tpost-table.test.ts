@@ -232,7 +232,7 @@ function tableSource(source: string): string {
 
 test("the table is one row per tool the machine reports, between the picker and the Steps caption, in every state", () => {
 	const table = tableSource(body);
-	assert.match(table, /<tr><th>Tool<\/th><th>Shaper<\/th><th class="shp-num">F<\/th><th class="shp-num">S<\/th><th>X<\/th><th>Y<\/th><\/tr>/);
+	assert.match(table, /<tr><th>Tool<\/th><th>Shaper<\/th><th class="shp-num">F<\/th><th class="shp-num">S<\/th><th class="shp-num">X<\/th><th class="shp-num">Y<\/th><\/tr>/);
 	assert.match(table, /<For each=\{tools\(\)\}>/, "one row per tool");
 	assert.equal(body.split("<table").length - 1, 1);
 	const at = body.indexOf('<div class="shp-tools-region">');

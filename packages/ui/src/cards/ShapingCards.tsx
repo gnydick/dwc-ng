@@ -433,13 +433,13 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 					<colgroup>
 						<col class="shp-c-tool" />
 						<col class="shp-c-saved" />
-						<col class="shp-c-param" />
-						<col class="shp-c-param" />
+						<col class="shp-c-freq" />
+						<col class="shp-c-damping" />
 						<col class="shp-c-axis" />
 						<col class="shp-c-axis" />
 					</colgroup>
 					<thead>
-						<tr><th>Tool</th><th>Shaper</th><th class="shp-num">F</th><th class="shp-num">S</th><th>X</th><th>Y</th></tr>
+						<tr><th>Tool</th><th>Shaper</th><th class="shp-num">F</th><th class="shp-num">S</th><th class="shp-num">X</th><th class="shp-num">Y</th></tr>
 					</thead>
 					<tbody>
 						<For each={tools()}>
@@ -449,8 +449,8 @@ export function ShapingStatusBody(props: { ctx: CardCtx }) {
 									<td class="shp-tools-shaper" classList={{ "shp-saved-fault": toolRowTone(rowFor(t.number)) === "fault" }}>{toolRowText(rowFor(t.number)).shaper}</td>
 									<td class="shp-num">{toolRowText(rowFor(t.number)).f}</td>
 									<td class="shp-num">{toolRowText(rowFor(t.number)).s}</td>
-									<td title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).x}</td>
-									<td title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).y}</td>
+									<td class="shp-num" title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).x}</td>
+									<td class="shp-num" title={toolRowMeasuredText(rowFor(t.number))}>{toolRowText(rowFor(t.number)).y}</td>
 								</tr>
 							)}
 						</For>
