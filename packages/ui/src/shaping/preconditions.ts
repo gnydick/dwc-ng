@@ -46,17 +46,10 @@ export type Refusal =
 	 *  setting; `board` is the board it names, addressed as `<board>.0`. */
 	| { readonly kind: "one-per-board"; readonly stored: string; readonly board: number }
 	| { readonly kind: "no-envelope" }
-	/** The carriage is PARKED outside the box. `point` is where the head IS —
-	 *  read from the object model, not planned — and the remedy is to move the
-	 *  machine. Distinct from `plan-leaves-envelope` because the two facts have
-	 *  nothing in common but the rectangle test: one is answered by jogging the
-	 *  head in, the other by shortening the move or redrawing the box. Reported
-	 *  by Gabe on a deployed build, 2026-08-24: parked by hand at X-26.7 Y207.1,
-	 *  he was told the "test would leave the envelope" when nothing was going to
-	 *  leave anywhere and no plan existed yet (#49). */
-	| { readonly kind: "head-outside-envelope"; readonly point: { readonly x: number; readonly y: number } }
 	/** A point the PLAN would visit is outside the box. `point` is the offending
-	 *  planned coordinate — a corner the machine has not been to. */
+	 *  planned coordinate — a corner the machine has not been to. Where the head
+	 *  is PARKED is not a refusal at all (#256): a run moves to its plan's start
+	 *  by itself, from wherever it finds the head. */
 	| { readonly kind: "plan-leaves-envelope"; readonly point: { readonly x: number; readonly y: number } }
 	| { readonly kind: "stale" }
 	/** The plan describes no measurable run: a zero-length excitation move, a
@@ -124,6 +117,8 @@ export class Preconditions {
 	 *  class is nominal; exposed read-only through `readAt`. */
 	readonly #readAt: number;
 
+	/** Where the head was FOUND. It may be outside `envelope`: the box bounds
+	 *  what a plan visits, not where a run starts from (#256). */
 	readonly position: Point;
 	readonly accel: AccelTarget;
 	/**
@@ -240,22 +235,12 @@ export class Preconditions {
 		const envelope = cfg.envelope;
 		if (envelope === null) return { ok: false, refusal: { kind: "no-envelope" } };
 
-		// The carriage's own whereabouts, LAST, because it is the one refusal an
-		// operator fixes by moving the machine rather than by changing a setting.
-		//
-		// It lives here rather than in `planProcedure` — which is where it used to
-		// be — so that holding a `Preconditions` IS the proof the carriage is in
-		// the box. Every run starts by moving FROM wherever the head is parked, so
-		// a head outside the box cannot be the start of any plan; deciding that at
-		// plan time meant the screen's shared gate (compose/services.ts, a bare
-		// `read`) could not see it, and the Capture card offered an enabled Run
-		// button that refused the moment it was confirmed. Observed against
-		// mock-duet, 2026-08-23: parked at X180 Y150.5 with the box redrawn to
-		// 200-300, the button was live and the refusal arrived only on confirm.
-		if (!inside({ x, y }, envelope)) {
-			return { ok: false, refusal: { kind: "head-outside-envelope", point: { x, y } } };
-		}
-
+		// WHERE the head is parked is deliberately not asked (#256). A run's first
+		// motion is one straight move from here to its plan's start, and the
+		// position a tool-loading script leaves the head at is safe for any next
+		// move (Gabe, 2026-12-09; .claude/rules/architecture.md § Machine motion
+		// after a tool load). So `position` may be outside `envelope`, and the
+		// box binds the points a PLAN visits — `planProcedure` checks those.
 		return {
 			ok: true,
 			pre: new Preconditions(
@@ -291,16 +276,6 @@ function unresolvedRefusal(why: AccelUnresolved): Refusal {
 		}
 	}
 }
-
-/**
- * Is this point in the box?
- *
- * Exported because `planProcedure` asks the same question of the points a PLAN
- * visits, and one rectangle test is one answer. Half-open would be a different
- * box; inclusive is what the operator drew.
- */
-export const inside = (p: { readonly x: number; readonly y: number }, e: Envelope): boolean =>
-	p.x >= e.x[0] && p.x <= e.x[1] && p.y >= e.y[0] && p.y <= e.y[1];
 
 /**
  * The user position of a planar axis, or null when there is no move to plan
@@ -436,8 +411,8 @@ function toolNumbersOf(om: ObjectModel): readonly number[] {
 declare const runPriorBrand: unique symbol;
 
 /**
- * What the machine was holding when the RUN opened, and the head the run is
- * for — the one value every leg of that run restores to.
+ * What the machine was holding when the RUN opened, where its head was, and
+ * the head the run is for — the one value every leg of that run restores to.
  *
  * @invariant a-runs-prior-state-is-minted-once-from-its-opening-reading
  * @rung 6  choke-point — `RunPrior` carries `runPriorBrand`, a `unique symbol`
@@ -472,6 +447,15 @@ export type RunPrior = {
 	/** The head this run is FOR — what it must pick up and what its captures
 	 *  are filed against. */
 	readonly tool: number;
+	/**
+	 * Where the head was FOUND, before the run sent anything: the one point the
+	 * run returns to, once, at its end (#256; Gabe, 2026-12-10: "A for 256" —
+	 * the run keeps the first position it read, for the final return). It may
+	 * be outside the envelope. No leg's own reading is a second source for it:
+	 * a later reading is of a machine this run has been moving, and a polled
+	 * model lags a move.
+	 */
+	readonly position: Point;
 	readonly [runPriorBrand]: true;
 };
 
@@ -482,5 +466,5 @@ export type RunPrior = {
  * a reading that passed every refusal rather than a bag a caller assembled.
  */
 export function runPriorOf(pre: Preconditions, tool: number): RunPrior {
-	return { shaping: pre.priorShaping, mountedTool: pre.mountedTool, tool } as RunPrior;
+	return { shaping: pre.priorShaping, mountedTool: pre.mountedTool, tool, position: pre.position } as RunPrior;
 }

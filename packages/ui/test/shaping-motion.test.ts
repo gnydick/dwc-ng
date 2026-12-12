@@ -259,9 +259,10 @@ const MZV_LINE = 'M593 P"mzv" F40 S0.1';
 test("the object model LAGS the board it mirrors — the fixture the two tests below rest on", async () => {
 	// Not the wire: what `move.shaping` reads as at the moment each M593 goes
 	// out, which is the value `Preconditions.read` would take a prior shaper
-	// from. Row three is the whole bug in one cell — leg 2 opens on a model that
-	// still reports leg 1's CANDIDATE, because a leg's restore is the last thing
-	// it sends and nothing polls the machine after it.
+	// from. Row two is the whole bug in one cell — leg 2 opens on a model that
+	// reports leg 1's CANDIDATE as the machine's shaper, because leg 1's
+	// captures polled it there. (Since #256 nothing is restored between the
+	// two legs: the run has one restore, at its end.)
 	const model = modelWith({ shaping: EI2_PRIOR });
 	const mirror: Array<[string, string]> = [];
 	const h = harness({
@@ -272,9 +273,8 @@ test("the object model LAGS the board it mirrors — the fixture the two tests b
 	await runMotion({ kind: "verify", spec: MZV_SPEC }, { ...h.deps, prefix: "t0_ver" });
 	assert.deepEqual(mirror, [
 		[MZV_LINE, "ei2"], // leg 1 opens on the machine as the operator left it
-		[EI2_LINE, "mzv"], // and restores from a model the captures polled to the candidate
-		[MZV_LINE, "mzv"], // leg 2 opens on a model that has NOT seen leg 1's restore
-		[EI2_LINE, "mzv"], // and its restore is issued off that same stale reading
+		[MZV_LINE, "mzv"], // leg 2 opens on a model the captures polled to the candidate
+		[EI2_LINE, "mzv"], // and the run's one restore goes out over that same reading
 	]);
 	// And the board itself was never confused: it has the operator's shaper.
 	assert.deepEqual(h.shaping(), EI2_PRIOR);
@@ -288,9 +288,10 @@ test("leg 2 of a VERIFY run restores the operator's shaper, never the candidate 
 	assert.equal(result.outcome.kind, "done", JSON.stringify(result.outcome));
 
 	const m593 = h.sent.filter(c => c.startsWith("M593"));
-	assert.deepEqual(m593, [MZV_LINE, EI2_LINE, MZV_LINE, EI2_LINE]);
-	assert.equal(m593[3], EI2_LINE, "leg 2's restore is the operator's shaper");
-	assert.notEqual(m593[3], MZV_LINE, "and not the candidate leg 2 was measuring through");
+	// One restore for the whole run (#256), after leg 2.
+	assert.deepEqual(m593, [MZV_LINE, MZV_LINE, EI2_LINE]);
+	assert.equal(m593[2], EI2_LINE, "the run's restore is the operator's shaper");
+	assert.notEqual(m593[2], MZV_LINE, "and not the candidate leg 2 was measuring through");
 	assert.deepEqual(h.shaping(), EI2_PRIOR);
 	assert.equal(result.shaper, "put-back");
 });
@@ -313,7 +314,7 @@ test("a verify that fails in leg 2 still hands back the shaper the RUN began wit
 	// reading the failed leg restored from is one taken AFTER leg 1 ran.
 	assert.equal(result.captures.length, 2, result.captures.map(c => c.file).join());
 	const m593 = h.sent.filter(c => c.startsWith("M593"));
-	assert.deepEqual(m593, [MZV_LINE, EI2_LINE, MZV_LINE, EI2_LINE]);
+	assert.deepEqual(m593, [MZV_LINE, MZV_LINE, EI2_LINE]);
 	assert.equal(m593[m593.length - 1], EI2_LINE, "the last thing the board hears is the operator's shaper");
 	assert.deepEqual(h.shaping(), EI2_PRIOR);
 });
@@ -331,11 +332,12 @@ test("the step counter runs across the WHOLE run, not per leg", async () => {
 	const h = harness({ cfg: ONE_REP });
 	await runMotion({ kind: "measure" }, h.deps);
 	const steps = h.states.filter(s => s.kind === "running").map(s => (s.kind === "running" ? s.step : 0));
-	// Six steps over two legs — each leg states the shaper it measures through
-	// (#53) and then makes its two captures — counted 1..6 rather than 1,2,3
-	// twice. The counter counts STEPS, so the shaper statement is one of them.
-	assert.equal(Math.max(...steps), 6);
-	assert.ok(steps.every(n => n <= 6));
+	// Eight steps over two legs — each leg approaches its plan's start (#256),
+	// states the shaper it measures through (#53) and then makes its two
+	// captures — counted 1..8 rather than 1..4 twice. The counter counts STEPS,
+	// so the approach and the shaper statement are two of them.
+	assert.equal(Math.max(...steps), 8);
+	assert.ok(steps.every(n => n <= 8));
 });
 
 test("the progress DENOMINATOR is the whole run's steps, so the bar cannot run past its own end", async () => {
@@ -349,17 +351,18 @@ test("the progress DENOMINATOR is the whole run's steps, so the bar cannot run p
 	const running = h.states.filter(s => s.kind === "running");
 	assert.ok(running.length > 0, "the run reported no progress at all");
 
-	// Two legs, each stating the shaper it measures through (#53) and then
-	// making its two captures: 2 + 4. Written out rather than derived, so this
-	// cannot agree with a `totalStepsOf` that is wrong in the same way.
-	for (const s of running) assert.equal(motionProgress(s).steps, 6, JSON.stringify(s));
+	// Two legs, each approaching its plan's start (#256), stating the shaper it
+	// measures through (#53) and then making its two captures: 2 + 2 + 4.
+	// Written out rather than derived, so this cannot agree with a
+	// `totalStepsOf` that is wrong in the same way.
+	for (const s of running) assert.equal(motionProgress(s).steps, 8, JSON.stringify(s));
 	for (const s of running) {
 		const p = motionProgress(s);
 		assert.ok(p.step <= p.steps, `${p.step} of ${p.steps} — the count ran past the total`);
 		assert.ok(p.fraction <= 1, `${p.fraction}`);
 	}
 	const last = motionProgress(running[running.length - 1]!);
-	assert.deepEqual({ step: last.step, steps: last.steps, fraction: last.fraction }, { step: 6, steps: 6, fraction: 1 });
+	assert.deepEqual({ step: last.step, steps: last.steps, fraction: last.fraction }, { step: 8, steps: 8, fraction: 1 });
 });
 
 test("a run refused before anything is sent keeps its hands off the machine", async () => {
@@ -392,14 +395,21 @@ test("a carriage that is not where the step expects ENDS the run — and it is r
 	if (result.outcome.kind !== "failed") return;
 	assert.match(result.outcome.why, /the carriage is at/);
 	assert.equal(result.shaper, "left-off");
-	assert.ok(h.sent.includes('M593 P"none"'));
+	// Every move drifts, the approach included (#256), so the run ends at the
+	// step after it — BEFORE the shaper statement. The run sent no M593 at all.
+	assert.equal(h.sent.some((c) => c.startsWith("M593")), false);
 });
 
 test("a send that is rejected mid-run stops it, and the run still ends through its restore", async () => {
 	const h = harness({
 		cfg: ONE_REP,
-		// The M956 of the second capture step.
-		onSend: (_code, nth) => { if (nth === 12) throw new Error("503 firmware busy"); },
+		// The M956 of the second capture step: the approach is attempts 0..2,
+		// the shaper 3, the first pass 4..10, and the arm is the fifth of 11..17.
+		onSend: (code, nth) => {
+			if (nth !== 15) return;
+			assert.ok(code.startsWith("M956"), `fixture: attempt 15 should be the second arm, was ${code}`);
+			throw new Error("503 firmware busy");
+		},
 	});
 	const result = await runMotion({ kind: "measure" }, h.deps);
 	assert.equal(result.outcome.kind, "failed");

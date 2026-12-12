@@ -433,6 +433,8 @@ test("a tool whose setting does not resolve sends NOTHING, on either firmware", 
 // --- the procedure's wire, at both versions ---------------------------------------
 
 const ringWire = (p: string): string[] => [
+	// The approach to the plan's start (#256); the fixture head is already there.
+	"G90", "G1 X100 Y100 F12000", "M400",
 	'M593 P"none"',
 	"G90", "G1 X100 Y100 F12000", "M400", "G4 P500",
 	`M956 P${p} S1508 A2 F"ring_Xp0.csv"\nG1 X160 Y100 F12000`,
@@ -440,6 +442,8 @@ const ringWire = (p: string): string[] => [
 	"G90", "G1 X160 Y100 F12000", "M400", "G4 P500",
 	`M956 P${p} S1508 A2 F"ring_Xm0.csv"\nG1 X100 Y100 F12000`,
 	"M400", "G4 P731",
+	// The restore's return to where the head was found.
+	"G90", "G1 X100 Y100 F12000", "M400",
 ];
 
 for (const [firmware, p] of [["3.6.3", "20.0"], ["3.7.1", "0"]] as const) {
@@ -452,7 +456,7 @@ for (const [firmware, p] of [["3.6.3", "20.0"], ["3.7.1", "0"]] as const) {
 		assert.deepEqual(fake.sent, ringWire(p));
 		// The run counter is read from this firmware's home for it; a run that
 		// could not find it would end in a failure, not in `done`.
-		assert.deepEqual(events.map((e) => e.kind), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+		assert.deepEqual(events.map((e) => e.kind), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 	});
 
 	test(`${firmware}: the sampling rate is asked for with M955 P${p}`, async () => {

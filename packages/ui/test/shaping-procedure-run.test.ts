@@ -113,13 +113,22 @@ const RING_XM = [
 ];
 const RING_CODES = [...RING_XP, ...RING_XM];
 
-test("a one-repeat ring states its shaper, puts exactly the planned codes on the wire, and sends nothing after them", async () => {
+// Every run opens with the approach to its plan's start and its restore ends
+// with the return to where the head was found (#256). The fixture machine is
+// found AT the ring's start, so the two are the same three codes here.
+const APPROACH = ["G90", "G1 X100 Y100 F12000", "M400"];
+const RETURN = APPROACH;
+/** The approach's deadline from the start itself: a move of no length is the
+ *  flat floor (SEND_FLOOR_MS) alone. */
+const TRAVEL_MS = 5000;
+
+test("a one-repeat ring approaches, states its shaper, puts exactly the planned codes on the wire, and returns", async () => {
 	const r = ready();
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	// The OFF is the baseline the ring is recorded through. Nothing follows the
-	// captures: a ring leaves shaping off (#258).
-	assert.deepEqual(r.sent, [OFF, ...RING_CODES]);
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	// The OFF is the baseline the ring is recorded through. No shaper follows
+	// the captures: a ring leaves shaping off (#258). The return does.
+	assert.deepEqual(r.sent, [...APPROACH, OFF, ...RING_CODES, ...RETURN]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 });
 
 test("each capture is downloaded from the accelerometer directory and carried in the event", async () => {
@@ -136,23 +145,24 @@ test("step events carry the index and the label the progress strip shows", async
 	const r = ready();
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.deepEqual(events.filter((e) => e.kind === "step"), [
-		{ kind: "step", index: 0, label: "shaper none" },
-		{ kind: "step", index: 1, label: "X+ 200 mm/s (1/1)" },
-		{ kind: "step", index: 2, label: "X- 200 mm/s (1/1)" },
+		{ kind: "step", index: 0, label: "move to start" },
+		{ kind: "step", index: 1, label: "shaper none" },
+		{ kind: "step", index: 2, label: "X+ 200 mm/s (1/1)" },
+		{ kind: "step", index: 3, label: "X- 200 mm/s (1/1)" },
 	]);
 });
 
 test("a capture that only appears on the second poll is still downloaded", async () => {
 	const r = ready({ fileAfterPolls: 1 });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 	assert.deepEqual(r.downloaded, [`${CAPTURE_DIR}/ring_Xp0.csv`, `${CAPTURE_DIR}/ring_Xm0.csv`]);
 });
 
 test("a capture overwriting a file of the same name waits for the board's run counter", async () => {
 	const r = ready({ preexisting: ["ring_Xp0.csv", "ring_Xm0.csv"], fileAfterPolls: 2 });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 });
 
 // --- the file exists before its samples do ----------------------------------
@@ -165,7 +175,7 @@ test("a capture overwriting a file of the same name waits for the board's run co
 test("a board still writing the capture is waited for, not read", async () => {
 	const r = ready({ dumpPolls: 6 });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 	// The entry existed from the FIRST listing of each step. Reading it then is
 	// precisely the bug, so the proof is the ordering: nothing was downloaded
 	// until the dump had run its six polls and the counter had ticked.
@@ -176,7 +186,7 @@ test("a board still writing the capture is waited for, not read", async () => {
 test("a file that appears and is never finished fails, and is never read", async () => {
 	const r = ready({ dumpPolls: 1000 });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /ring_Xp0\.csv appeared in .* but was still being written/);
 	assert.deepEqual(r.downloaded, [], "a half-written capture must never reach the fitter");
 });
@@ -186,7 +196,7 @@ test("a stale file of the right name is refused: the run counter never ticked", 
 	// capture — and the board never runs, so nothing dates the file to now.
 	const r = ready({ preexisting: ["ring_Xp0.csv"], fileAfterPolls: 1000 });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /ring_Xp0\.csv is in .* but the board never reported a finished capture/);
 	assert.deepEqual(r.downloaded, [], "a file the board never claimed is not this run's capture");
 });
@@ -196,12 +206,12 @@ test("a download without the board's trailer is not a finished capture", async (
 	// is not, so the transfer had not finished when the bytes were fetched.
 	const r = ready({ download: () => "Sample,X,Y,Z\n0,0.01,0.02,0.03\n" });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /without the "Rate n, overflows n" line/);
 	assert.ok(r.downloaded.length > 1, "it kept trying within the budget rather than accepting the first partial read");
 });
 
-test("a board reporting no accelerometer run counter refuses BEFORE it is moved", async () => {
+test("a board reporting no accelerometer run counter refuses BEFORE any pass is sent", async () => {
 	const boards = [board(0, false), board(20, true, null)];
 	const model = modelWith({ boards });
 	const planned = planProcedure(ringPlan({ repeats: 1 }), freshPre({ boards }), config(), NOW, RATE, priorOf());
@@ -209,15 +219,17 @@ test("a board reporting no accelerometer run counter refuses BEFORE it is moved"
 	if (!planned.ok) return;
 	const fake = fakeBoard(model);
 	const events = await drain(planned.proc.run(fake.conn, () => model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /not reporting an accelerometer run counter for P20\.0/);
-	assert.deepEqual(fake.sent, [OFF], "the carriage never moved: the shaper statement, and nothing else");
+	// The approach is a step of its own and records nothing, so it has gone out
+	// by the time the first recording step asks for the counter (#256).
+	assert.deepEqual(fake.sent, [...APPROACH, OFF, ...RETURN], "no pass was sent: the approach, the shaper statement, the return");
 });
 
 test("a rejected request AND no capture names both pieces of evidence", async () => {
 	const r = ready({ fileAfterPolls: 1000, onSend: (code) => { if (code.startsWith("M956")) throw new Error("signal timed out"); } });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /signal timed out/, "the rejected request is still named");
 	assert.match(errorOf(events), /no capture named ring_Xp0\.csv appeared/, "and so is the absent file");
 });
@@ -236,14 +248,18 @@ const RING_TIMING = captureTiming(captureWindow(mm(60), mmPerS(200), mmPerS2(300
 test("every code of a recording step carries the deadline that recording produced", async () => {
 	const r = ready();
 	await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	// The shaper statement first, then seven codes per capture step — the arm
-	// and its move are ONE of them (#43). The single M593 records nothing and
-	// is therefore on the transport's flat budget; only the recording steps
-	// carry a deadline.
+	// The approach's three codes, the shaper statement, then seven codes per
+	// capture step — the arm and its move are ONE of them (#43) — and the
+	// return's three. The single M593 records nothing and is therefore on the
+	// transport's flat budget; a travel move carries the deadline of its own
+	// distance, and a recording step its recording's.
 	assert.deepEqual(r.deadlines, [
+		...new Array<number | undefined>(3).fill(TRAVEL_MS),
 		undefined,
 		...new Array<number | undefined>(7).fill(RING_TIMING.sendBudgetMs),
 		...new Array<number | undefined>(7).fill(RING_TIMING.sendBudgetMs),
+		// The return may start from the ring's far end: 60 mm at 200 mm/s.
+		...new Array<number | undefined>(3).fill(TRAVEL_MS + Math.ceil((60 / 200 + 200 / 3000) * 1000)),
 	]);
 	// The A/B against the bug: it is bigger than the flat budget that aborted
 	// the sweep, and bigger than the whole of the step's excitation work.
@@ -268,9 +284,9 @@ test("a verify plan's shaper step records nothing, so it keeps the flat budget",
 	const verifyTiming = captureTiming(
 		captureWindow(mm(60), mmPerS(200), mmPerS2(3000), { f: EI2_SPEC.F, zeta: EI2_SPEC.S }), RATE,
 	);
-	assert.equal(fake.sent[0], EI2_LINE, "precondition: the shaper step is first");
-	assert.equal(fake.deadlines[0], undefined, "one M593 is not a recording and does not get a recording's budget");
-	assert.equal(fake.deadlines[1], verifyTiming.sendBudgetMs, "the capture step that follows does");
+	assert.equal(fake.sent[3], EI2_LINE, "precondition: the shaper step follows the approach's three codes");
+	assert.equal(fake.deadlines[3], undefined, "one M593 is not a recording and does not get a recording's budget");
+	assert.equal(fake.deadlines[4], verifyTiming.sendBudgetMs, "the capture step that follows does");
 });
 
 test("a step's failure names the code that was refused, not just the transport error", async () => {
@@ -280,32 +296,50 @@ test("a step's failure names the code that was refused, not just the transport e
 	// away too, because a rejection with a capture behind it is deliberately
 	// NOT a failure — the machine's evidence decides.
 	const r = ready({
-		// Attempt 0 is the shaper statement, so the first pass's seven codes are
-		// attempts 1..7 and its closing G4 is the seventh. The `startsWith` guard
-		// is what stops a renumbering from quietly disarming this test.
+		// Attempts 0..2 are the approach and 3 the shaper statement, so the first
+		// pass's seven codes are attempts 4..10 and its closing G4 is the tenth.
+		// The `P731` guard is what stops a renumbering from quietly disarming
+		// this test — the pass's other G4 is the P500 settle.
 		fileAfterPolls: 1000,
-		onSend: (code, nth) => { if (nth === 7 && code.startsWith("G4")) throw new Error("signal timed out"); },
+		onSend: (code, nth) => { if (nth === 10 && code === "G4 P731") throw new Error("signal timed out"); },
 	});
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.match(errorOf(events), /^step 2 of 3 \(X\+ 200 mm\/s \(1\/1\)\): G4 P731: signal timed out — /);
+	assert.match(errorOf(events), /^step 3 of 4 \(X\+ 200 mm\/s \(1\/1\)\): G4 P731: signal timed out — /);
 });
 
 test("a failed restore names its code too", async () => {
 	const r = readyVerify({ onSend: (code) => { if (code === EI2_LINE) throw new Error("link down"); } });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.equal(r.sent[0], ZVD_LINE, "fixture: the candidate went out, so the rejected line is the restore");
+	assert.equal(r.sent[3], ZVD_LINE, "fixture: the candidate went out, so the rejected line is the restore");
 	assert.equal(errorOf(events), `restore failed: ${EI2_LINE}: link down`);
 });
 
 // --- refusing rather than correcting ----------------------------------------
 
 test("a position mismatch before the second capture step fails the run WITHOUT sending that step's codes", async () => {
-	const r = ready({ driftOnMove: 10 });
+	// The carriage is knocked 10 mm along X while the first pass's closing
+	// dwell goes out — after its excitation move, before the next step's check.
+	const r: ReturnType<typeof ready> = ready({ onSend: (code) => {
+		if (code !== "G4 P731") return;
+		for (const a of r.model.move.axes) if (a.letter === "X") a.userPosition = 170;
+	} });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(r.sent, [OFF, ...RING_XP], "the X- pass never went out, and nothing tried to fix the position");
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "failed", "restored"]);
+	// The restore's return is the only thing after the pass — it is where the
+	// head was found, not a correction to where the step wanted it.
+	assert.deepEqual(r.sent, [...APPROACH, OFF, ...RING_XP, ...RETURN], "the X- pass never went out, and nothing tried to fix the position");
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "failed", "restored"]);
 	assert.match(errorOf(events), /X170\.00 Y100\.00/);
 	assert.match(errorOf(events), /X160\.00 Y100\.00/);
+});
+
+test("a carriage that is not at the plan's start after the approach ends the run before anything is stated or armed", async () => {
+	// Every move lands 10 mm off, the approach included. The step after it
+	// waits its settle budget for the model to agree, and then refuses.
+	const r = ready({ driftOnMove: 10 });
+	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
+	assert.deepEqual(r.sent, [...APPROACH, ...RETURN], "no shaper statement, no pass, and nothing tried to fix the position");
+	assert.deepEqual(kinds(events), ["step", "failed", "restored"]);
+	assert.match(errorOf(events), /^step 2 of 4 \(shaper none\): the carriage is at X110\.00 Y100\.00 but this step starts at X100\.00 Y100\.00/);
 });
 
 test("a verify's mismatch on the very first step still restores, and sends nothing else", async () => {
@@ -314,10 +348,11 @@ test("a verify's mismatch on the very first step still restores, and sends nothi
 	for (const a of r.model.move.axes) if (a.letter === "X") a.userPosition = 130;
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.deepEqual(kinds(events), ["failed", "restored"]);
-	assert.deepEqual(r.sent, [EI2_LINE]);
+	// The return to where the READING found the head, then the prior shaper.
+	assert.deepEqual(r.sent, [...RETURN, EI2_LINE]);
 });
 
-test("a ring's mismatch on the very first step sends nothing at all — there is no shaper to put back", async () => {
+test("a ring's mismatch on the very first step sends the return and nothing else — there is no shaper to put back", async () => {
 	const model = modelWith({ shaping: EI2_PRIOR });
 	const planned = planProcedure(ringPlan({ repeats: 1 }), freshPre({ shaping: EI2_PRIOR }), config(), NOW, RATE, priorOf(EI2_PRIOR));
 	if (!planned.ok) throw new Error("fixture refused");
@@ -325,7 +360,7 @@ test("a ring's mismatch on the very first step sends nothing at all — there is
 	const fake = fakeBoard(model);
 	const events = await drain(planned.proc.run(fake.conn, () => model, testClock()));
 	assert.deepEqual(kinds(events), ["failed", "restored"]);
-	assert.deepEqual(fake.sent, [], "the operator's ei2 was never touched, so nothing is owed");
+	assert.deepEqual(fake.sent, RETURN, "the operator's ei2 was never touched, so no shaper is owed");
 });
 
 test("a machine that stops reporting a homed position fails the run rather than guessing", async () => {
@@ -333,37 +368,40 @@ test("a machine that stops reporting a homed position fails the run rather than 
 	for (const a of r.model.move.axes) if (a.letter === "Y") a.homed = false;
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.deepEqual(kinds(events), ["failed", "restored"]);
-	assert.deepEqual(r.sent, []);
+	// No step went out. The restore's return still does; whether an unhomed
+	// machine moves for it is the firmware's answer, not this UI's.
+	assert.deepEqual(r.sent, RETURN);
 });
 
 // --- failures mid-run -------------------------------------------------------
 
 test("a send that throws on the third capture step still gets the restore out", async () => {
 	// A verify, because it is the run with a shaper to put back (#258).
-	// The shaper statement is attempt 0, so the third capture step's codes are
-	// sends 15..21; reject the very first of them.
+	// The approach is attempts 0..2 and the shaper statement 3, so the third
+	// capture step's codes are sends 18..24; reject the very first of them.
 	const fake = readyVerify({ onSend: (code, nth) => {
-		if (nth === 15) {
-			assert.equal(code, "G90", "fixture: attempt 15 is the third capture step's first code");
+		if (nth === 18) {
+			assert.equal(code, "G90", "fixture: attempt 18 is the third capture step's first code");
 			throw new Error("board said no");
 		}
 	} }, { repeats: 2 });
 	const events = await drain(fake.proc.run(fake.conn, () => fake.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /board said no/);
 	assert.equal(fake.sent[fake.sent.length - 1], EI2_LINE, "the restore is the last thing the board hears");
 });
 
 test("a request that times out AFTER the capture was armed is not a failure — the file is the evidence", async () => {
-	// Attempt 7 is the first pass's closing G4 — the shaper statement took 0,
-	// and a capture step is seven codes since the arm was fused to its move.
+	// Attempt 10 is the first pass's closing G4 — the approach took 0..2 and the
+	// shaper statement 3, and a capture step is seven codes since the arm was
+	// fused to its move.
 	const r = ready({ onSend: (code, nth) => {
-		if (nth !== 7) return;
-		assert.ok(code.startsWith("G4"), `fixture: attempt 7 should be the closing G4, was ${code}`);
+		if (nth !== 10) return;
+		assert.equal(code, "G4 P731", `fixture: attempt 10 should be the closing G4, was ${code}`);
 		throw new Error("timed out");
 	} });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 });
 
 test("a restore that cannot be sent is reported, not swallowed", async () => {
@@ -372,7 +410,7 @@ test("a restore that cannot be sent is reported, not swallowed", async () => {
 	// the candidate under test rather than on the operator's own shaper.
 	const r = readyVerify({ onSend: (code) => { if (code === EI2_LINE) throw new Error("link down"); } });
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "failed"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "failed"]);
 	assert.match(errorOf(events), /restore/);
 });
 
@@ -381,8 +419,9 @@ test("a restore that cannot be sent is reported, not swallowed", async () => {
 test("abandoning the generator mid-run still sends the restore", async () => {
 	const r = readyVerify({}, { repeats: 3 });
 	const gen = r.proc.run(r.conn, () => r.model, testClock());
-	await gen.next(); // step 1: the shaper this run measures through
-	await gen.next(); // step 2: the first capture pass
+	await gen.next(); // step 1: the approach
+	await gen.next(); // step 2: the shaper this run measures through
+	await gen.next(); // step 3: the first capture pass
 	await gen.next(); // and its capture — the run is genuinely mid-flight now
 	const ending = await gen.return();
 	assert.deepEqual(ending.value, { kind: "restored", shaper: "put-back" });
@@ -406,8 +445,9 @@ test("an aborted signal stops a ring before the next step, and nothing more is s
 		events.push(ev);
 		if (ev.kind === "capture") ac.abort();
 	}
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "restored"]);
-	assert.deepEqual(r.sent, [OFF, ...RING_XP]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "restored"]);
+	// No further STEP; the restore's return is not one.
+	assert.deepEqual(r.sent, [...APPROACH, OFF, ...RING_XP, ...RETURN]);
 });
 
 // --- verify -----------------------------------------------------------------
@@ -420,9 +460,9 @@ test("a verify run applies the candidate first and hands the machine back to the
 	if (!planned.ok) return;
 	const fake = fakeBoard(model);
 	const events = await drain(planned.proc.run(fake.conn, () => model, testClock()));
-	assert.equal(fake.sent[0], EI2_LINE);
+	assert.deepEqual(fake.sent.slice(0, 4), [...APPROACH, EI2_LINE]);
 	assert.equal(fake.sent[fake.sent.length - 1], EI2_LINE);
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 });
 
 // --- the accelerometer is never left armed (#43) -----------------------------
@@ -477,7 +517,7 @@ test("a refusal immediately after the arm leaves nothing pending on the board", 
 	const events = await drain(r.proc.run(r.conn, () => r.model, testClock()));
 	assert.equal(r.armed(), false, "the run ended with a capture still armed on the board");
 	// And the refusal is still not a failure by itself: the file is the evidence.
-	assert.deepEqual(kinds(events), ["step", "step", "capture", "step", "capture", "done", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "capture", "step", "capture", "done", "restored"]);
 });
 
 // --- the capture never arrives ----------------------------------------------
@@ -486,7 +526,7 @@ test("a capture that never appears fails after the poll budget rather than hangi
 	const r = ready({ fileAfterPolls: 1000 });
 	const clock = testClock();
 	const events = await drain(r.proc.run(r.conn, () => r.model, clock));
-	assert.deepEqual(kinds(events), ["step", "step", "failed", "restored"]);
+	assert.deepEqual(kinds(events), ["step", "step", "step", "failed", "restored"]);
 	assert.match(errorOf(events), /ring_Xp0\.csv/);
 	// The budget is DERIVED from this capture's own recording, not a constant:
 	// 10 s of fixed overhead plus twice the 1.097 s record = 12.194 s.

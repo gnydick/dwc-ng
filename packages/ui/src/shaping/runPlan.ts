@@ -314,8 +314,8 @@ export function defaultPrefix(kind: RunKind, tool: number): string {
  */
 export function runOrigin(plans: readonly Plan[]): Point | null {
 	const first = plans[0];
-	// `planStart` and not a switch of its own: the tool step commands an
-	// approach to exactly this point (#51), and a second derivation of "where
+	// `planStart` and not a switch of its own: every run's first step commands
+	// an approach to exactly this point (#51, #256), and a second derivation of "where
 	// does this run start" would let the map promise one place and the machine
 	// go to another.
 	return first === undefined ? null : planStart(first);

@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 226 invariants · 199 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 228 invariants · 201 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
@@ -1381,7 +1381,7 @@ in the diff that drops it.
 
 **Why.** RRF creates the file and then streams the samples into it off the CAN toolboard, so the directory entry exists long before its contents do. On 2026-08-23 a sweep took the name as proof, accepted pass 1 while the board was still writing it, and pass 2's M956 queued behind that write until the run died one capture in. A name proves a file was CREATED and says nothing about whether a capture FINISHED — and a half-written file fits to a confident, wrong frequency The budget comes off the WATCH, which got it from the same `CaptureTiming` that sized the M956. A flat budget was a false failure waiting for a longer recording: at 5,700 samples the file legitimately cannot exist for 4.2 s, and "no capture appeared" would have been reported for a run that was working.
 
-`packages/ui/src/shaping/procedure.ts:2074`
+`packages/ui/src/shaping/procedure.ts:2414`
 
 ### `shaping/a-filter-finds-rows-it-does-not-choose-them` — rung 6
 
@@ -1407,7 +1407,7 @@ in the diff that drops it.
 
 **Debt — promotion.** held by this file having one sender, which is inspection plus the `sendCode(` fence (test/shaping-motion-fence.test.ts) keeping every OTHER shaping file out. Promote by handing `run` a connector wrapper that refuses once halted, so a second send site inside this file would be stopped too
 
-`packages/ui/src/shaping/procedure.ts:1859`
+`packages/ui/src/shaping/procedure.ts:2199`
 
 ### `shaping/a-reported-rate-is-parsed-or-absent` — rung 7
 
@@ -1425,6 +1425,14 @@ in the diff that drops it.
 
 `packages/ui/src/shaping/runPlan.ts:20`
 
+### `shaping/a-run-returns-once-to-the-position-it-found` — rung 7
+
+**Mechanism.** sole-constructor type, borrowed — a leg that starts where another ended can only be built by `#planLeg` with a non-null `after`, and the one call that passes one is in this method's loop; `plan`, the only planner anything outside the class can reach, always passes null. So a later leg cannot exist outside a run that has just walked the leg before it, and its `Procedure` never leaves this method: the `leg` event carries the plan and the reading, not the procedure. The restore is not this method's to send or to forget — `#guarded` owns the one `finally`, and it sends the restore of the LAST procedure handed to `walk`, which is the only way this body can send a step at all. Every leg's restore returns to `runPrior.position`, a field of the branded `RunPrior` (preconditions.ts) that no leg's own reading can stand in for. So between two legs there is no code path that sends a return, a tool change or a shaper, and after the last leg — or after the leg a failure, a refusal, a cancel or an abandoned consumer ended the run in — there is exactly one restore. The universal `x as unknown as T` escape is not counted against this rung
+
+**Why.** Gabe, 2026-12-10: "A for 256" — the head returns only once, at the end of the whole Measure run; nothing moves between the two parts. While each leg restored for itself, leg 2 read the POLLED model straight after leg 1's return move: a model still saying `busy` refused the second axis, and a model still showing the head where leg 1 ended made that the "found" position the run then parked at `gate` is asked once per leg, when that leg is about to start, and answers with the fresh reading to plan it from — or null, which ends the run there with the restore still going out (the caller knows why it said no: a stop, a cancel, a machine that refused the reading).
+
+`packages/ui/src/shaping/procedure.ts:575`
+
 ### `shaping/a-runs-prior-state-is-minted-once-from-its-opening-reading` — rung 6
 
 **Mechanism.** choke-point — `RunPrior` carries `runPriorBrand`, a `unique symbol` declared here and never exported, so the type cannot be written as an object literal anywhere else and `runPriorOf` is the only expression in the program that produces one. `Procedure.plan` requires one, and a mid-run `Preconditions` is no longer a well-typed thing to pass it: before this, `runPrior` was a bare `Shaping`, so leg 2's fresh reading compiled perfectly in the slot that must hold leg 1's. What is NOT enforced is arity — nothing stops a caller minting a second one inside the loop — so the remaining discipline is that `runMotion` calls this once, above its loop, from a reading taken before any code went out
@@ -1433,7 +1441,7 @@ in the diff that drops it.
 
 **Debt — promotion.** arity is convention, not construction: `runPriorOf` can be called twice. Promote by making the run itself the producer — a run handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
 
-`packages/ui/src/shaping/preconditions.ts:442`
+`packages/ui/src/shaping/preconditions.ts:417`
 
 ### `shaping/a-save-that-does-not-know-keeps-the-comment` — rung 8
 
@@ -1458,6 +1466,14 @@ in the diff that drops it.
 **Why.** the table showed a tool's X and Y from its results file and a state word from this app's record (#286). Gabe, 2026-12-10: "back in the table should be values written to the tpost file" @limit the card must call this with `svc.macroFor(n)` for the row's own tool. That is a source assertion in the same test (rung 3)
 
 `packages/ui/src/shaping/toolMacro.ts:414`
+
+### `shaping/a-travel-move-carries-its-own-deadline` — rung 7
+
+**Mechanism.** branded type — the brand is `unique symbol`-keyed and never exported, so an object literal is not assignable to `Travel` and the only producer is `travel`, which builds the codes and `sendBudgetMs` in one call from the same `to` and `speed`. Every travel `G1` in this file comes from it — the approach, a tool change's approach and a restore's return (a capture pass's positioning move is `captureStep`'s and is timed by `captureTiming`) — and both consumers take the pair whole, so a move cannot be sent under a deadline computed for a different distance or feed. The universal `x as unknown as T` escape is not counted against this rung
+
+**Why.** the first capture step used to be the approach (#256), at that pass's own speed and under a deadline sized for a move of no length. A Sweep's first pass is its slowest: 170 mm at 12.5 mm/s is 13.6 s against an 11.8 s deadline, so a far park failed a run the machine was performing correctly
+
+`packages/ui/src/shaping/procedure.ts:1750`
 
 ### `shaping/a-verify-run-names-the-shaper-it-installs` — rung 8
 
@@ -1599,7 +1615,7 @@ in the diff that drops it.
 
 ### `shaping/every-leg-is-gated-on-its-own-fresh-reading` — rung 7
 
-**Mechanism.** sole-constructor type, borrowed — a leg cannot be run without a `Procedure`, a `Procedure` cannot be built without a `Preconditions`, and a `Preconditions` cannot be built except by `read` over an object model taken at that moment. `runMotion` calls `read` inside the loop, once per plan, so the second ring of a measure run is gated on the machine as it is AFTER the first ring moved it — not on a reading taken before either. There is no way to express "plan both now, run both later": `planProcedure` refuses a reading older than two seconds as `stale`
+**Mechanism.** sole-constructor type, borrowed — a leg cannot be run without a `Procedure`, a `Procedure` cannot be built without a `Preconditions`, and a `Preconditions` cannot be built except by `read` over an object model taken at that moment. `runLegs` (procedure.ts) asks `runMotion`'s `gate` for a reading once per plan, when that leg is about to start, and `gate` calls `read` there — so the second ring of a measure run is gated on the machine as it is AFTER the first ring moved it, not on a reading taken before either. There is no way to express "plan both now, run both later": a later leg has no planner outside `runLegs`, and `plan` refuses a reading older than two seconds as `stale`
 
 **Why.** a measure run is two rings that take a minute between them. A single reading at the top would authorise the second ring on the machine's state a minute ago — the exact window `Preconditions` exists to close, reopened by the loop that uses it
 
@@ -1619,7 +1635,7 @@ in the diff that drops it.
 
 **Why.** red on this line tells the operator the tool's tpost file sets no shaper. A new reading that fell through to red, or to normal, by default would say that, or fail to, with nobody having decided it @limit this covers the decision only. That the card puts the tone on ONE element as a class, and that the class changes colour alone, are source assertions in test/shaping-applied-configured.test.ts (rung 3)
 
-`packages/ui/src/shaping/copy.ts:962`
+`packages/ui/src/shaping/copy.ts:955`
 
 ## shaping/evidence
 
@@ -1715,7 +1731,7 @@ in the diff that drops it.
 
 **Debt — promotion.** the NUMBER is a reading of the wire format, not a measurement: RRF's source is not vendored here and its M956 docs state no bound. Promote by walking a real toolboard up until it refuses and pinning the value that came back, or by citing the firmware's own field width. Until then the claim is only that the UI refuses before the board does, which holds for any true bound at or below this one
 
-`packages/ui/src/shaping/procedure.ts:1035`
+`packages/ui/src/shaping/procedure.ts:1263`
 
 ### `shaping/no-measurement-is-said-only-by-a-read-that-answered` — rung 7
 
@@ -1739,7 +1755,7 @@ in the diff that drops it.
 
 **Why.** the constant this replaced was 1500 ms of dwell beside a free-floating `samples` setting, and on 2026-08-23 a sweep recorded 7.5 s against it — every following pass landed inside the previous pass's file. The two numbers had no way to know about each other, and neither knew about the move
 
-`packages/ui/src/shaping/procedure.ts:1079`
+`packages/ui/src/shaping/procedure.ts:1307`
 
 ### `shaping/one-motion-field-table` — rung 6
 
@@ -1755,7 +1771,7 @@ in the diff that drops it.
 
 **Why.** the checks and the move must not be separable. A card that could assemble its own guard object would be free to omit the homed test, and an unhomed axis under a 200 mm/s G1 is a crash into the frame at full current — the failure this whole feature is built around
 
-`packages/ui/src/shaping/preconditions.ts:106`
+`packages/ui/src/shaping/preconditions.ts:99`
 
 ### `shaping/reset-leaves-a-fresh-screen` — rung 6
 
@@ -1779,11 +1795,11 @@ in the diff that drops it.
 
 ### `shaping/restore-is-structural` — rung 7
 
-**Mechanism.** sole-constructor type — this is a `#`-private field of a class whose only constructor is private and whose only producer is `plan`, which always computes it from the plan and the `runPrior` its caller had to supply. There is no setter, no optional argument and no code path that yields a Procedure with an absent restore, so "was a restore computed?" is not a question a run can be in the wrong answer to. Whether it holds a shaper is not a choice either: `shaperAfter` is total over the plan kinds with a `never` arm, and the word the run reports (`ShaperAfterRun`) comes out of the same arm as the codes, so a run cannot say "put back" over a restore that holds no shaper. What the field holds is fixed at plan time: recomputing it later is not a thing the type offers. `run` sends it from a `finally`, and sends it BEFORE yielding `restored`, so the three ways a run can end early — a thrown send, a refused position check, and a consumer that abandons the generator with `break` or `.return()` — all send it; the last of those works because the awaits complete before execution suspends at that yield, whether or not anyone is still reading. Nothing outside this file can reach these commands to send them itself and skip the `finally`: `preview` renders them as plain strings for display and `sendCode` will not take one. ONE exit does not restore, and it is not one of those three: a run the operator stopped with ABORT or RESET (#254). That is decided by `opts.stop`, a `SendStop` only control/machineAbort.ts can trip (`only-an-operator-stop-skips-a-restore`), and such a run yields no `restored`, so the screen reports the machine as not put back
+**Mechanism.** sole-constructor type — this is a `#`-private field of a class whose only constructor is private and whose only producer is `plan`, which always computes it from the plan and the `runPrior` its caller had to supply. There is no setter, no optional argument and no code path that yields a Procedure with an absent restore, so "was a restore computed?" is not a question a run can be in the wrong answer to. Whether it holds a shaper is not a choice either: `shaperAfter` is total over the plan kinds with a `never` arm, and the word the run reports (`ShaperAfterRun`) comes out of the same arm as the codes, so a run cannot say "put back" over a restore that holds no shaper. What the field holds is fixed at plan time: recomputing it later is not a thing the type offers. `#guarded` — the one `try`/`finally` under both `run` and `runLegs` — sends the restore of the last procedure it walked from its `finally`, and sends it BEFORE yielding `restored`, so the three ways a run can end early — a thrown send, a refused position check, and a consumer that abandons the generator with `break` or `.return()` — all send it; the last of those works because the awaits complete before execution suspends at that yield, whether or not anyone is still reading. Nothing outside this file can reach these commands to send them itself and skip the `finally`: `preview` renders them as plain strings for display and `sendCode` will not take one. ONE exit does not restore, and it is not one of those three: a run the operator stopped with ABORT or RESET (#254). That is decided by `opts.stop`, a `SendStop` only control/machineAbort.ts can trip (`only-an-operator-stop-skips-a-restore`), and such a run yields no `restored`, so the screen reports the machine as not put back
 
-**Why.** the machine's prior shaper and tool are knowable only BEFORE the run changes them. A restore derived from live state after a verify pass would faithfully re-apply the candidate under test and leave the operator believing the machine was back to baseline — a wrong belief about a setting that changes every subsequent print @note `runPrior` is a PARAMETER and not `pre.priorShaping`, and the difference is a live bug in every multi-leg run. A Measure run is two legs (runPlan.ts, one ring per axis), each its own Procedure built from its own fresh `Preconditions.read` — and that read takes the shaper off the POLLED object model, which the run's own codes have been changing. Leg 1 states its shaper, the poll catches up during leg 1's several seconds of captures, and leg 2 reads that statement back as the thing to restore to: the CANDIDATE after a verify leg, so an unproven shaper is left installed under "the machine's shaper is back as it was found" (copy.ts), because the restore was sent and sending it is all the screen can see. (A baseline had the same bug with `none` until #258 stopped it restoring a shaper at all.) Making it an argument forces the caller to say WHICH reading it means, and a run has exactly one to give: the one from before it touched anything. @note the SHAPER and the TOOL are the whole of what this puts back, and the other thing a run touches — the accelerometer — is deliberately absent rather than forgotten (#43). RRF has no command that cancels an armed M956 (reference/duet-gcode.md, M956), so there is nothing this array could hold that would disarm one; a restore that "covers everything the run touched" cannot be written for the accelerometer, only for the shaper. What covers the accelerometer instead is `cmd.captureMove`: an arm and the move that consumes it are ONE command and one request, so a run cannot end with a pending capture on the board and there is no state left for a `finally` to undo. That is the stronger of the two mechanisms and the reason the weaker one is not attempted here — a cleanup built on a guess about what a second M956 does to a pending one would be a remediation nobody had verified, on a machine.
+**Why.** the machine's prior shaper and tool are knowable only BEFORE the run changes them. A restore derived from live state after a verify pass would faithfully re-apply the candidate under test and leave the operator believing the machine was back to baseline — a wrong belief about a setting that changes every subsequent print @note `runPrior` is a PARAMETER and not `pre.priorShaping`, and the difference is a live bug in every multi-leg run. A Measure run is two legs (runPlan.ts, one ring per axis), each its own Procedure built from its own fresh `Preconditions.read` — and that read takes the shaper off the POLLED object model, which the run's own codes have been changing. Leg 1 states its shaper, the poll catches up during leg 1's several seconds of captures, and leg 2 reads that statement back as the thing to restore to: the CANDIDATE after a verify leg, so an unproven shaper is left installed under "the machine's shaper is back as it was found" (copy.ts), because the restore was sent and sending it is all the screen can see. (A baseline had the same bug with `none` until #258 stopped it restoring a shaper at all.) Making it an argument forces the caller to say WHICH reading it means, and a run has exactly one to give: the one from before it touched anything. @note the SHAPER, the TOOL and the head's POSITION are the whole of what this puts back, and the other thing a run touches — the accelerometer — is deliberately absent rather than forgotten (#43). RRF has no command that cancels an armed M956 (reference/duet-gcode.md, M956), so there is nothing this array could hold that would disarm one; a restore that "covers everything the run touched" cannot be written for the accelerometer, only for the shaper. What covers the accelerometer instead is `cmd.captureMove`: an arm and the move that consumes it are ONE command and one request, so a run cannot end with a pending capture on the board and there is no state left for a `finally` to undo. That is the stronger of the two mechanisms and the reason the weaker one is not attempted here — a cleanup built on a guess about what a second M956 does to a pending one would be a remediation nobody had verified, on a machine.
 
-`packages/ui/src/shaping/procedure.ts:391`
+`packages/ui/src/shaping/procedure.ts:426`
 
 ### `shaping/results-file-is-parsed-not-cast` — rung 6
 
@@ -1823,7 +1839,7 @@ in the diff that drops it.
 
 **Debt — promotion.** a third caller in this file could still write the form by hand. Promote: a branded string type that only this function makes, taken by the card's two value elements
 
-`packages/ui/src/shaping/copy.ts:882`
+`packages/ui/src/shaping/copy.ts:875`
 
 ### `shaping/sample-rate-came-from-the-board` — rung 7
 
@@ -1831,7 +1847,7 @@ in the diff that drops it.
 
 **Why.** `samples / rate` is the whole recording. M955's S parameter PERSISTS on the board (reference/duet-gcode.md, M955 notes: "These configuration settings persist until they are changed"), so the rate in force is whatever somebody last set — 1375 Hz on Gabe's toolboard, but nothing in this UI put it there. A constant here would silently mis-size every capture on any machine configured differently, and the error is proportional: at half the assumed rate every recording is twice as long as planned and the dwell derived from it covers half of it
 
-`packages/ui/src/shaping/procedure.ts:907`
+`packages/ui/src/shaping/procedure.ts:1132`
 
 ### `shaping/save-writes-the-line-and-its-comment-in-one-act` — rung 6
 
@@ -1845,11 +1861,11 @@ in the diff that drops it.
 
 ### `shaping/shaping-motion-only-via-procedure` — rung 7
 
-**Mechanism.** sole-constructor type — the constructor is `private` and the class carries a `#`-private field, so neither `new Procedure(...)` nor `{steps, restore, pre} as Procedure` compiles outside this file; the `#` name is what makes the class nominal, since every other member is public and would match structurally. The only static is `plan`, and `planProcedure` is that same function object under the name the rest of the codebase calls it — one route, two names, not two routes. `plan` takes a `Preconditions`, which is itself obtainable only from a fresh object-model read, so a run cannot exist that was not gated on idle, homed, sensor-present and inside-the-box. The commands themselves live in `#steps` and `#restore`, whose names are unwritable outside this file, so no caller anywhere can obtain a `GcodeCommand` belonging to a procedure — the cards get `steps`, a projection carrying labels and capture names, and `preview`, plain `string`s that `sendCode` does not accept. `run` is therefore the only route from a plan to the machine, and the only two things it sends are those two private fields, both built by `plan`: no corrective move, no re-plan, no second command source, so what reaches the machine is exactly what the refusals were evaluated against. The universal `x as unknown as T` escape is not counted against this rung
+**Mechanism.** sole-constructor type — the constructor is `private` and the class carries a `#`-private field, so neither `new Procedure(...)` nor `{steps, restore, pre} as Procedure` compiles outside this file; the `#` name is what makes the class nominal, since every other member is public and would match structurally. The only static that hands one out is `plan`, and `planProcedure` is that same function object under the name the rest of the codebase calls it — one route, two names, not two routes. (`runLegs`, the other static, plans a run's later legs through the same private planner and keeps them to itself.) `plan` takes a `Preconditions`, which is itself obtainable only from a fresh object-model read, so a run cannot exist that was not gated on idle, homed, sensor-present and inside-the-box. The commands themselves live in `#steps` and `#restore`, whose names are unwritable outside this file, so no caller anywhere can obtain a `GcodeCommand` belonging to a procedure — the cards get `steps`, a projection carrying labels and capture names, and `preview`, plain `string`s that `sendCode` does not accept. `run` and `runLegs` are therefore the only routes from a plan to the machine — one private walk and one private `finally` under both — and the only two things they send are those two private fields, both built by the one planner: no corrective move, no re-plan, no second command source, so what reaches the machine is exactly what the refusals were evaluated against. The universal `x as unknown as T` escape is not counted against this rung
 
 **Why.** this is the feature's whole safety story. The lab sends 200 mm/s moves with nobody watching the axis, and the difference between a capture and a crash into the frame is whether those four facts were true at the moment of planning. A second way to build a run is a second place to forget one of them
 
-`packages/ui/src/shaping/procedure.ts:341`
+`packages/ui/src/shaping/procedure.ts:372`
 
 ### `shaping/step-readiness-has-one-answer` — rung 6
 
@@ -1885,13 +1901,13 @@ in the diff that drops it.
 
 ### `shaping/the-state-to-restore-is-read-once-per-run` — rung 6
 
-**Mechanism.** choke-point — `Procedure.plan` takes a `RunPrior` (shaping/preconditions.ts), a branded type whose only producer is `runPriorOf`; a mid-run `Preconditions` is no longer a well-typed thing to pass into that slot, which it was while the parameter was a bare `Shaping`. This file mints exactly one, from a reading taken ABOVE the loop, before any code has gone out. The two invariants above and here pull in opposite directions on purpose and both are right: what AUTHORISES a leg must be as fresh as possible, and what the run PUTS BACK must be as old as the run
+**Mechanism.** choke-point — `Procedure.plan` and `runLegs` take a `RunPrior` (shaping/preconditions.ts), a branded type whose only producer is `runPriorOf`; a mid-run `Preconditions` is no longer a well-typed thing to pass into that slot, which it was while the parameter was a bare `Shaping`. This file mints exactly one, from a reading taken before any code has gone out, and hands that one value to `runLegs` for every leg: the shaper, the mounted tool, and — since #256 — the position the head was found at. The two invariants above and here pull in opposite directions on purpose and both are right: what AUTHORISES a leg must be as fresh as possible, and what the run PUTS BACK must be as old as the run
 
-**Why.** every leg's reading takes the shaper AND the mounted tool from the polled object model, and the run's own codes change both. Leg 1 states its shaper and picks up its head; the poll catches up during leg 1's captures; leg 2's fresh reading returns both of those as the machine's "prior". Restoring to it leaves a verify run with the unproven candidate still installed, and — since #51 — the measured head still on the carriage, under a screen that says the machine is back as it was found. (A baseline no longer restores a shaper at all, #258; its tool still goes back from this prior)
+**Why.** every leg's reading takes the shaper, the mounted tool AND the head's position from the polled object model, and the run's own codes change all three. Leg 1 states its shaper and picks up its head; the poll catches up during leg 1's captures; leg 2's fresh reading returns both of those as the machine's "prior". Restoring to it leaves a verify run with the unproven candidate still installed, and — since #51 — the measured head still on the carriage, under a screen that says the machine is back as it was found. (A baseline no longer restores a shaper at all, #258; its tool still goes back from this prior)
 
-**Debt — promotion.** the brand fixes WHICH reading may become a prior, not HOW MANY: nothing stops a second `runPriorOf` inside the loop. Promote by making the run itself the producer — a handle minted from the opening reading that hands out procedures — so a second prior has no expression rather than merely no call site
+**Debt — promotion.** the brand fixes WHICH reading may become a prior, not HOW MANY: nothing stops a second `runPriorOf` in this file. `runLegs` takes ONE prior for all its legs, so a second could no longer reach a later leg of the same run; what is left is a caller minting the one it passes from a reading that is not the run's first. Promote by having `runLegs` take the opening `Preconditions` and mint the prior itself
 
-`packages/ui/src/shaping/runner.ts:34`
+`packages/ui/src/shaping/runner.ts:36`
 
 ### `shaping/travel-acceleration-follows-the-firmware-line` — rung 6
 
@@ -1901,7 +1917,7 @@ in the diff that drops it.
 
 **Debt — promotion.** promotion to 7: both field names are declared on `Move`, so a direct read still compiles and only the source scan stops it. Taking them off `Move`, as `Heat` does for the bed and chamber lists (om/bedChamberHeaters.ts), would make that read a compile error
 
-`packages/ui/src/shaping/preconditions.ts:347`
+`packages/ui/src/shaping/preconditions.ts:322`
 
 ### `shaping/verified-is-a-type` — rung 7
 

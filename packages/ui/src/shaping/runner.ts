@@ -20,29 +20,34 @@
  * @rung 7  sole-constructor type, borrowed — a leg cannot be run without a
  *          `Procedure`, a `Procedure` cannot be built without a
  *          `Preconditions`, and a `Preconditions` cannot be built except by
- *          `read` over an object model taken at that moment. `runMotion` calls
- *          `read` inside the loop, once per plan, so the second ring of a
- *          measure run is gated on the machine as it is AFTER the first ring
- *          moved it — not on a reading taken before either. There is no way to
- *          express "plan both now, run both later": `planProcedure` refuses a
- *          reading older than two seconds as `stale`
+ *          `read` over an object model taken at that moment. `runLegs`
+ *          (procedure.ts) asks `runMotion`'s `gate` for a reading once per
+ *          plan, when that leg is about to start, and `gate` calls `read`
+ *          there — so the second ring of a measure run is gated on the machine
+ *          as it is AFTER the first ring moved it, not on a reading taken
+ *          before either. There is no way to express "plan both now, run both
+ *          later": a later leg has no planner outside `runLegs`, and `plan`
+ *          refuses a reading older than two seconds as `stale`
  * @why a measure run is two rings that take a minute between them. A single
  *      reading at the top would authorise the second ring on the machine's
  *      state a minute ago — the exact window `Preconditions` exists to close,
  *      reopened by the loop that uses it
  *
  * @invariant the-state-to-restore-is-read-once-per-run
- * @rung 6  choke-point — `Procedure.plan` takes a `RunPrior`
+ * @rung 6  choke-point — `Procedure.plan` and `runLegs` take a `RunPrior`
  *          (shaping/preconditions.ts), a branded type whose only producer is
  *          `runPriorOf`; a mid-run `Preconditions` is no longer a well-typed
  *          thing to pass into that slot, which it was while the parameter was a
  *          bare `Shaping`. This file mints exactly one, from a reading taken
- *          ABOVE the loop, before any code has gone out. The two invariants
- *          above and here pull in opposite directions on purpose and both are
- *          right: what AUTHORISES a leg must be as fresh as possible, and what
- *          the run PUTS BACK must be as old as the run
- * @why every leg's reading takes the shaper AND the mounted tool from the
- *      polled object model, and the run's own codes change both. Leg 1 states
+ *          before any code has gone out, and hands that one value to `runLegs`
+ *          for every leg: the shaper, the mounted tool, and — since #256 — the
+ *          position the head was found at. The two invariants above and here
+ *          pull in opposite directions on purpose and both are right: what
+ *          AUTHORISES a leg must be as fresh as possible, and what the run
+ *          PUTS BACK must be as old as the run
+ * @why every leg's reading takes the shaper, the mounted tool AND the head's
+ *      position from the polled object model, and the run's own codes change
+ *      all three. Leg 1 states
  *      its shaper and picks up its head; the poll catches up during leg 1's
  *      captures; leg 2's fresh reading returns both of those as the machine's
  *      "prior". Restoring to it leaves a verify run with the unproven
@@ -51,10 +56,11 @@
  *      found. (A baseline no longer restores a shaper at all, #258; its tool
  *      still goes back from this prior)
  * @debt the brand fixes WHICH reading may become a prior, not HOW MANY: nothing
- *       stops a second `runPriorOf` inside the loop. Promote by making the run
- *       itself the producer — a handle minted from the opening reading that
- *       hands out procedures — so a second prior has no expression rather than
- *       merely no call site
+ *       stops a second `runPriorOf` in this file. `runLegs` takes ONE prior
+ *       for all its legs, so a second could no longer reach a later leg of the
+ *       same run; what is left is a caller minting the one it passes from a
+ *       reading that is not the run's first. Promote by having `runLegs` take
+ *       the opening `Preconditions` and mint the prior itself
  */
 import type { ConnectorReads, ConnectorWrites } from "@dwc-ng/connector";
 import type { ShapingConfig } from "../config/types.ts";
@@ -66,7 +72,7 @@ import type { Axis, Mode, NoFit } from "./engine/fit.ts";
 import type { Seconds } from "./engine/units.ts";
 import type { MotionOutcome, MotionState, ShaperLeft } from "./motionRun.ts";
 import { Preconditions, runPriorOf, type RunPrior } from "./preconditions.ts";
-import { conditionsOf, planProcedure, readSampleRate, type Plan, type ProcEvent, type SampleRate } from "./procedure.ts";
+import { conditionsOf, readSampleRate, runLegs, type LegGate, type Plan, type RunEvent, type SampleRate } from "./procedure.ts";
 import type { Conditions } from "./evidence/evidence.ts";
 import type { CaptureRecord } from "./results.ts";
 import { plannedCaptureCount, runPlans, type RunKind, type RunRequest } from "./runPlan.ts";
@@ -205,7 +211,7 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 	if (!opening.ok) return finish({ kind: "refused", refusal: opening.refusal });
 	const runPrior: RunPrior = runPriorOf(opening.pre, deps.tool);
 
-	totalSteps = totalStepsOf(plans, runPrior);
+	totalSteps = totalStepsOf(plans);
 
 	/**
 	 * The board's accelerometer sampling rate: ONE M955 per run, read the first
@@ -223,58 +229,87 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 	 * It is a REPORT and not a write: `cmd.accelConfig` sends P alone, which M955
 	 * documents as asking rather than setting, so reading the rate cannot change
 	 * it. It is nevertheless read AFTER the machine's own refusals, so a run that
-	 * is refused — busy, unhomed, parked outside the box — still sends nothing at
+	 * is refused — busy, unhomed, no sensor — still sends nothing at
 	 * all.
 	 */
 	let rate: SampleRate | null = null;
 
-	for (const plan of plans) {
+	/**
+	 * Why the run stopped being offered legs, when it was this file that said
+	 * no: a stop, a cancel, a reading the machine refused, or a plan
+	 * `runLegs` declined. Null while every leg so far was let through.
+	 */
+	let ended: MotionOutcome | null = null;
+
+	/**
+	 * One leg's authorisation, asked for by `runLegs` at the moment that leg is
+	 * about to start. Null ends the run there; the restore of whatever already
+	 * ran still goes out, from `runLegs`, which is the only thing that can
+	 * send it.
+	 */
+	const gate = async (): Promise<LegGate | null> => {
 		// The operator's stop first: it is the stronger of the two, and a run
 		// that was both stopped and cancelled did not restore.
 		const stoppedBefore = deps.stop.stoppedBy;
-		if (stoppedBefore !== null) return finish({ kind: "aborted", by: stoppedBefore });
-		if (deps.signal.aborted) return finish({ kind: "cancelled" });
+		if (stoppedBefore !== null) {
+			ended = { kind: "aborted", by: stoppedBefore };
+			return null;
+		}
+		if (deps.signal.aborted) {
+			ended = { kind: "cancelled" };
+			return null;
+		}
 
 		// FRESH, per leg. See the invariant at the top of this file.
 		const read = Preconditions.read(deps.om(), deps.cfg(), deps.accel, Date.now());
-		if (!read.ok) return finish({ kind: "refused", refusal: read.refusal });
+		if (!read.ok) {
+			ended = { kind: "refused", refusal: read.refusal };
+			return null;
+		}
 
 		if (rate === null) {
 			rate = await readSampleRate(deps.conn, deps.accel);
 			// Asked again after the await: a stop that landed while the board
 			// was answering must not be reported as the board's refusal.
 			const stoppedAsking = deps.stop.stoppedBy;
-			if (stoppedAsking !== null) return finish({ kind: "aborted", by: stoppedAsking });
-			if (rate === null) return finish({ kind: "refused", refusal: { kind: "no-sample-rate" } });
+			if (stoppedAsking !== null) {
+				ended = { kind: "aborted", by: stoppedAsking };
+				return null;
+			}
+			if (rate === null) {
+				ended = { kind: "refused", refusal: { kind: "no-sample-rate" } };
+				return null;
+			}
 		}
 
-		const planned = planProcedure(plan, read.pre, deps.cfg(), Date.now(), rate, runPrior);
-		if (!planned.ok) return finish({ kind: "refused", refusal: planned.refusal });
+		return { pre: read.pre, cfg: deps.cfg(), now: Date.now(), rate };
+	};
 
-		// After the plan was ACCEPTED, so a refused run records nothing about a
-		// state it never reached. A null acceleration records nothing rather
-		// than a stand-in: `planProcedure` refuses `no-acceleration` before it
-		// returns ok, so this branch is unreachable today — and if a future
-		// plan kind makes it reachable, "no conditions" is the answer that
-		// cannot be compared and mislead, while a zero is one that can.
-		const planAccel = read.pre.travelAccel;
-		if (conditions === null && planAccel !== null) conditions = conditionsOf(plan, planAccel);
-
-		let failed: string | null = null;
-		// `for await` and not `.next()` in a while loop: a `break` out of this
-		// calls the generator's `return`, which runs the `finally` that sends the
-		// restore. Driving the generator by hand is where that guarantee is lost.
-		for await (const ev of planned.proc.run(deps.conn, deps.om, { signal: deps.signal, stop: deps.stop, now: deps.now, sleep: deps.sleep })) {
-			const problem = handle(ev);
-			if (problem !== null) failed = problem;
-		}
-		// Before `failed`: whatever a step said while the operator was stopping
-		// it, the fact to report is that it was stopped and nothing was put back.
-		const stoppedRunning = deps.stop.stoppedBy;
-		if (stoppedRunning !== null) return finish({ kind: "aborted", by: stoppedRunning });
-		if (failed !== null) return finish({ kind: "failed", why: failed });
-		if (deps.signal.aborted) return finish({ kind: "cancelled" });
+	let failed: string | null = null;
+	// ONE generator for the whole run, not one per leg: the head returns to
+	// where it was found once, at the end, and nothing is put back between two
+	// legs (#256, `a-run-returns-once-to-the-position-it-found`,
+	// procedure.ts).
+	//
+	// `for await` and not `.next()` in a while loop: a `break` out of this
+	// calls the generator's `return`, which runs the `finally` that sends the
+	// restore. Driving the generator by hand is where that guarantee is lost.
+	for await (const ev of runLegs(plans, runPrior, gate, deps.conn, deps.om, { signal: deps.signal, stop: deps.stop, now: deps.now, sleep: deps.sleep })) {
+		const problem = handle(ev);
+		if (problem !== null) failed = problem;
 	}
+	// Before `failed`: whatever a step said while the operator was stopping
+	// it, the fact to report is that it was stopped and nothing was put back.
+	const stoppedRunning = deps.stop.stoppedBy;
+	if (stoppedRunning !== null) return finish({ kind: "aborted", by: stoppedRunning });
+	// Before `ended`: a restore that failed after a later leg was refused or
+	// cancelled is the worse of the two facts, and the one to act on.
+	if (failed !== null) return finish({ kind: "failed", why: failed });
+	// Read through a function: `ended` is written inside `gate` and `handle`,
+	// and TypeScript would otherwise carry its initial `null` forward to here.
+	const endedAs = ((): MotionOutcome | null => ended)();
+	if (endedAs !== null) return finish(endedAs);
+	if (deps.signal.aborted) return finish({ kind: "cancelled" });
 
 	return finish({ kind: "done" });
 
@@ -296,8 +331,23 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 	}
 
 	/** One event. Returns the failure sentence when this was one, else null. */
-	function handle(ev: ProcEvent): string | null {
+	function handle(ev: RunEvent): string | null {
 		switch (ev.kind) {
+			case "leg": {
+				// A leg that was PLANNED, so a refused run records nothing about
+				// a state it never reached. A null acceleration records nothing
+				// rather than a stand-in: `plan` refuses `no-acceleration` before
+				// a leg is announced, so this branch is unreachable today — and
+				// if a future plan kind makes it reachable, "no conditions" is
+				// the answer that cannot be compared and mislead, while a zero
+				// is one that can.
+				const planAccel = ev.pre.travelAccel;
+				if (conditions === null && planAccel !== null) conditions = conditionsOf(ev.plan, planAccel);
+				return null;
+			}
+			case "refused":
+				ended = { kind: "refused", refusal: ev.refusal };
+				return null;
 			case "step":
 				touched = true;
 				shaper = "not-put-back";
@@ -348,11 +398,11 @@ export async function runMotion(req: RunRequest, deps: RunDeps): Promise<RunResu
 /**
  * How many steps the whole run has, for the progress bar's denominator.
  *
- * Captures plus, on a verify run, the one step that applies the shaper. Derived
+ * Captures plus, per leg, the approach and the step that states the shaper. Derived
  * from `plannedCaptureCount` rather than counted a second way, so the bar's
  * denominator and the button's promise are the same arithmetic.
  */
-function totalStepsOf(plans: readonly Plan[], prior: RunPrior): number {
+function totalStepsOf(plans: readonly Plan[]): number {
 	// EVERY plan prepends exactly one step, whatever the run: `stepsFor` states
 	// the shaper before it records anything (#53), and a verify plan states its
 	// candidate where a ring and a sweep state `none`. So the total is one per
@@ -371,8 +421,11 @@ function totalStepsOf(plans: readonly Plan[], prior: RunPrior): number {
 	// counted up front — the prior is fixed for the whole run, so every leg
 	// makes the same decision and the denominator is exact rather than a guess
 	// that the bar would then run past.
-	const perLeg = prior.tool === prior.mountedTool ? 1 : 2;
-	return plans.length * perLeg + plannedCaptureCount(plans);
+	//
+	// #256 made that second step unconditional: a leg with no tool change still
+	// opens with the approach to its plan's start, as a step of its own. So it
+	// is two per leg, whatever the tool.
+	return plans.length * 2 + plannedCaptureCount(plans);
 }
 
 /**
