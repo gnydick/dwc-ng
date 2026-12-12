@@ -21,7 +21,7 @@ and invariant claim mentions 13 -> 23, so no mechanism was deleted and no
 claim was lost in the gap. From here the ratchets make a dropped rung visible
 in the diff that drops it.
 
-**Totals:** 228 invariants · 201 at rung 6 or above · 27 below rung 6 (ceiling 27).
+**Totals:** 230 invariants · 203 at rung 6 or above · 27 below rung 6 (ceiling 27).
 
 ## bed
 
