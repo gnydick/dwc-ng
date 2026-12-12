@@ -115,20 +115,28 @@ export type CaptureLoader = {
 	/**
 	 * Drop every cached download.
 	 *
-	 * For the one gesture that means "the card is not what I last read": the
-	 * Shaping screen's Reload. A capture re-run under a name that already
-	 * exists is the ordinary way these files change — `importRef` says so about
-	 * the imported half — so a reload that kept the old bytes would re-fit
-	 * yesterday's move and label it with today's file name. Imports are
-	 * unaffected: their text is IN the ref, so there is nothing here to forget.
+	 * For the two gestures that mean "do not trust what this screen holds":
+	 * the Shaping screen's Reload, and its RESET. A capture re-run under a name
+	 * that already exists is the ordinary way these files change — `importRef`
+	 * says so about the imported half — so a screen that kept the old bytes
+	 * would re-fit yesterday's move and label it with today's file name.
+	 * Imports are unaffected: their text is IN the ref, so there is nothing
+	 * here to forget.
+	 *
+	 * A download still in flight when this is called answers whoever asked
+	 * for it and is NOT cached: it was requested before the forget, so it is
+	 * the old screen's reading of the file.
 	 */
 	forget(): void;
 };
 
 export function createCaptureLoader(conn: Pick<ConnectorReads, "download">): CaptureLoader {
 	const cache = new Map<string, string>();
+	// Counts the forgets, so a download can tell it began before one.
+	let forgets = 0;
 	return {
 		forget: (): void => {
+			forgets += 1;
 			cache.clear();
 		},
 		remember: (ref: CaptureRef, text: string): void => {
@@ -138,8 +146,9 @@ export function createCaptureLoader(conn: Pick<ConnectorReads, "download">): Cap
 			if (ref.kind === "import") return ref.text;
 			const hit = cache.get(ref.key);
 			if (hit !== undefined) return hit;
+			const begunAt = forgets;
 			const text = await conn.download(accelPath(ref.file));
-			cache.set(ref.key, text);
+			if (begunAt === forgets) cache.set(ref.key, text);
 			return text;
 		},
 	};

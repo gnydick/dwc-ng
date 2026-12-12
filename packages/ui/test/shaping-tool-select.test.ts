@@ -19,7 +19,7 @@
  *     would fail its very next position check.
  *  2. The run GIVES THE TOOL BACK, to whatever was mounted when it opened —
  *     which may be no tool at all — on every exit path, through the same
- *     `#restore` array that already puts the shaper back. `T-1` is DWC's
+ *     `#restore` array that puts a verify's shaper back. `T-1` is DWC's
  *     answer (RecordMotionProfileDialog.vue:517-525, read-only reference) and
  *     is not ours: it is only correct when nothing was mounted to begin with.
  */
@@ -27,6 +27,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { planProcedure, type ProcEvent, type RingPlan } from "../src/shaping/procedure.ts";
+import { hz } from "../src/shaping/engine/units.ts";
+import type { ShaperSpec } from "../src/shaping/engine/shapers.ts";
 import { Preconditions, runPriorOf, type RunPrior } from "../src/shaping/preconditions.ts";
 import {
 	EI2_PRIOR, NOW, RATE, config, drain, errorOf, fakeBoard, freshPre, kinds, modelWith, ringPlan, testClock,
@@ -57,6 +59,9 @@ type Overrides = {
 	readonly plan?: Partial<RingPlan>;
 	readonly fake?: FakeOptions;
 	readonly shaping?: Shaping;
+	/** Run a VERIFY of this candidate instead of a ring: the one run whose
+	 *  restore holds a shaper (#258 — a ring leaves shaping off). */
+	readonly verify?: ShaperSpec;
 };
 
 function planned(tool: number, mounted: number, over: Overrides = {}) {
@@ -64,7 +69,8 @@ function planned(tool: number, mounted: number, over: Overrides = {}) {
 	const model = modelWith(machine);
 	const pre = freshPre(machine);
 	const prior: RunPrior = runPriorOf(pre, tool);
-	const result = planProcedure(ringPlan({ repeats: 1, ...over.plan }), pre, config(), NOW, RATE, prior);
+	const ring = ringPlan({ repeats: 1, ...over.plan });
+	const result = planProcedure(over.verify === undefined ? ring : { kind: "verify", spec: over.verify, ring }, pre, config(), NOW, RATE, prior);
 	if (!result.ok) throw new Error(`fixture refused: ${JSON.stringify(result.refusal)}`);
 	return { proc: result.proc, model, pre };
 }
@@ -124,12 +130,18 @@ test("a run for the tool already mounted sends no T at all", async () => {
 	assert.deepEqual(tools, [], "a tool change was sent for a tool that was already on the carriage");
 });
 
-test("the tool goes back BEFORE the shaper, because tpost<N>.g may set M593", async () => {
-	const { wire } = await runFor(MEASURED, MOUNTED, { shaping: EI2_PRIOR });
+test("a verify's tool goes back BEFORE its shaper, because tpost<N>.g may set M593", async () => {
+	const { wire } = await runFor(MEASURED, MOUNTED, { shaping: EI2_PRIOR, verify: { type: "zvd", F: hz(40), S: 0.1 } });
 	const back = lastIndex(wire, `T${MOUNTED}`);
 	const shaper = lastIndex(wire, 'M593 P"ei2" F52 S0.075');
 	assert.ok(back >= 0 && shaper >= 0, `restore incomplete: ${JSON.stringify(wire)}`);
 	assert.ok(back < shaper, "the shaper was restored before the tool change that would overwrite it");
+});
+
+test("a ring gives the tool back and sends no shaper after it — only the tool's own macro could set one", async () => {
+	const { wire, currentTool } = await runFor(MEASURED, MOUNTED, { shaping: EI2_PRIOR });
+	assert.equal(currentTool(), MOUNTED);
+	assert.deepEqual(wire.filter(r => r.startsWith("M593")), ['M593 P"none"']);
 });
 
 test("the tool restore goes out when a step fails mid-run", async () => {

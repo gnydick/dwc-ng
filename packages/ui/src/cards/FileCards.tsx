@@ -17,7 +17,7 @@ import { languageFor, type EditorLang } from "../editor/lang.ts";
 import { OmInspector } from "../om/OmInspector.tsx";
 import { baseName, fmtDuration, formatSize } from "../files/format.ts";
 import { describeFileInfoError } from "../files/fileInfoError.ts";
-import { isJobActive } from "../om/job.ts";
+import { MachineStatus, jobViewOf } from "../om/machineStatus.ts";
 import type { CardCtx } from "../compose/ctx.ts";
 
 // ---- Jobs ----
@@ -105,7 +105,18 @@ export function JobsInventoryBody(props: { ctx: CardCtx }) {
 export function JobDetailsBody(props: { ctx: CardCtx }) {
 	const app = useApp();
 	const svc = props.ctx.service("jobsBrowser");
-	const active = createMemo(() => isJobActive(app.om.om.state.status));
+	// Start and Simulate are offered only when the status is one that means no
+	// job is on the machine. A status this build does not know is neither that
+	// nor a running job, so it is named and offers nothing.
+	const jobView = createMemo(() => jobViewOf(MachineStatus.read(app.om.om.state.status)));
+	const blocked = createMemo((): string | null => {
+		const v = jobView();
+		switch (v.kind) {
+			case "none": return null;
+			case "active": return "Job running";
+			case "unknown": return v.text;
+		}
+	});
 	// Read here rather than inside the <Match>: Match's callback form needs a
 	// keyed child, and the memo wants to live in the component's scope anyway so
 	// the error is described once per failure instead of once per render.
@@ -163,9 +174,9 @@ export function JobDetailsBody(props: { ctx: CardCtx }) {
 							</dl>
 						</div>
 						<div class="btn-row detail-actions">
-							<button class="btn btn-go" disabled={active()} onClick={startPrint}>Start print</button>
-							<button class="btn" disabled={active()} onClick={simulate} title="Run the file without heating or moving, to get RRF's own time estimate">Simulate</button>
-							<Show when={active()}><span class="job-empty">Job running</span></Show>
+							<button class="btn btn-go" disabled={blocked() !== null} onClick={startPrint}>Start print</button>
+							<button class="btn" disabled={blocked() !== null} onClick={simulate} title="Run the file without heating or moving, to get RRF's own time estimate">Simulate</button>
+							<Show when={blocked() !== null}><span class="job-empty">{blocked()}</span></Show>
 						</div>
 					</>
 				)}

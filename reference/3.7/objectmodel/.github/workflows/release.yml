@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - v3.7-dev
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.get.outputs.version }}
+      disttag: ${{ steps.get.outputs.disttag }}
+      prerelease: ${{ steps.get.outputs.prerelease }}
+      publish: ${{ steps.get.outputs.publish }}
+      release: ${{ steps.get.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Read version and check what is already released
+        id: get
+        run: |
+          name=$(jq -r .name package.json)
+          version=$(jq -r .version package.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # An alpha, beta or rc goes out under its own dist-tag so that installs without a version keep resolving to the last stable release
+          identifier=${version#*-}
+          case "${identifier%%.*}" in
+            alpha|beta|rc)
+              echo "disttag=${identifier%%.*}" >> "$GITHUB_OUTPUT"
+              echo "prerelease=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "disttag=latest" >> "$GITHUB_OUTPUT"
+              echo "prerelease=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+          # npm exits non-zero both when the version is absent and when the registry cannot be reached,
+          # so only an explicit E404 counts as "not published yet"
+          if published=$(npm view "$name@$version" version 2>&1); then
+            if [ -n "$published" ]; then
+              echo "$version is already on npm, skipping the publish"
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "$version is new, publishing it"
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif printf '%s' "$published" | grep -q E404; then
+            echo "$version is new, publishing it"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$published" >&2
+            echo "Could not reach the npm registry to look up $name@$version" >&2
+            exit 1
+          fi
+          # A lookup that fails for any other reason than a missing tag must stop the run, else an
+          # unreachable remote reads as "not released yet" and releases on top of the one already published
+          if ! tags=$(git ls-remote --tags origin "refs/tags/v$version"); then
+            echo "Could not reach the remote to look up tag v$version" >&2
+            exit 1
+          fi
+          if [ -n "$tags" ]; then
+            echo "v$version is already tagged, skipping the release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "v$version is new, creating a release"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    # Both npm ci and npm publish re-run the prepare script, so every step that may rebuild has to see
+    # this or the rebuild silently drops the documentation again
+    env:
+      DUETAPI_XML: ${{ github.workspace }}/DuetAPI.xml
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # Publishing via OIDC instead of a token requires npm 11.5.1 or newer
+      - name: Update npm
+        run: npm install -g npm@latest
+
+      # DuetAPI.xml is committed by the DSF "Update API documentation" workflow a few minutes after the
+      # push that changed the API, so a release started right after such a push would fetch the previous
+      # file and ship the new object model fields without any documentation. The default token only grants
+      # read access to the public DSF repository, but unauthenticated calls share the 60 requests per hour
+      # of the runner's IP address and fail with 403 most of the time
+      - name: Wait for pending DSF documentation runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 30); do
+            if runs=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/Duet3D/DuetSoftwareFramework/actions/workflows/api-documentation.yml/runs?branch=${{ github.ref_name }}&per_page=20"); then
+              pending=$(printf '%s' "$runs" | jq '[.workflow_runs[] | select(.status != "completed")] | length')
+              if [ "$pending" -eq 0 ]; then
+                exit 0
+              fi
+              echo "Waiting for $pending DSF documentation run(s) to finish"
+            else
+              echo "::warning::Could not query the DSF documentation runs, trying again"
+            fi
+            sleep 30
+          done
+          echo "::error::DSF documentation runs did not finish in time"
+          exit 1
+
+      # DuetAPI.xml supplies the descriptions for documentation.json. It is a build artifact of the DSF
+      # repository, which commits it to its documentation output, so fetch it instead of building DSF
+      # here. Read from the branch of the same name rather than the documentation site: that site only
+      # ever serves one branch, so releasing for an older line would document it against the newer API.
+      # Fetched through the API because raw.githubusercontent.com serves branch content from a five
+      # minute cache, which hands out the previous file right after the documentation run pushed
+      - name: Fetch DuetAPI documentation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/Duet3D/DuetSoftwareFramework/contents/docs/DuetAPI.xml?ref=${{ github.ref_name }}" -o "$DUETAPI_XML"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish
+        run: npm publish --tag ${{ needs.version.outputs.disttag }}
+
+  release:
+    needs: [version, publish]
+    if: ${{ !cancelled() && needs.version.outputs.release == 'true' && needs.publish.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ needs.version.outputs.prerelease }}" = "true" ]; then
+            prerelease=--prerelease
+          fi
+          gh release create "v${{ needs.version.outputs.version }}" --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Version ${{ needs.version.outputs.version }}" --generate-notes $prerelease

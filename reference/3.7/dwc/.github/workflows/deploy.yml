@@ -1,0 +1,89 @@
+name: Build and deploy DWC
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (optional)"
+        required: false
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Set up NodeJS
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The version from package.json is shown in the UI and decides whether the build ships
+      # sourcemaps, so it has to be set before the build runs
+      - name: Adjust version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -n "$(echo "$VERSION" | tr -d '[:space:]')" ]; then
+            npm version --no-git-tag-version --allow-same-version "$VERSION"
+          else
+            echo "No version supplied, leaving package.json unchanged"
+          fi
+          echo "Deploying $(jq -r .version package.json)"
+
+      - name: Build DWC
+        run: npm run build
+
+      # The build checks the software BOM for the fields BSI TR-03183-2 requires, this step against the CycloneDX schema
+      - name: Validate software BOM
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/cyclonedx https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.33.1/cyclonedx-linux-x64
+          sudo chmod +x /usr/local/bin/cyclonedx
+          cyclonedx validate --input-file ./dist/DuetWebControl-sbom.json --input-format json --input-version v1_7 --fail-on-errors
+
+      # Besides the SD and SBC zips this picks up srcmaps.zip, which only stable
+      # versions build - prerelease builds ship their maps inside the bundles
+      - name: Arrange files
+        run: |
+          mkdir upload
+          cp ./dist/DuetWebControl-*.zip ./dist/DuetWebControl-sbom.json ./upload/
+          ls -l ./upload
+
+      - name: Attach zips
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: zips
+          path: ./upload/*.zip
+          compression-level: 0
+
+      - name: Attach software BOM
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sbom
+          path: ./upload/DuetWebControl-sbom.json
+
+      # The host key is pinned, so a changed key fails the upload instead of being trusted
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.PKG_DEPLOY_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$KEY" > ~/.ssh/pkg_deploy)
+          echo 'pkg.duet3d.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGx8fRQrknblBJ6x41/L06akEsaPG4mlzEy6V4ScYS8M' > ~/.ssh/known_hosts
+          printf '%s\n' 'Host pkg' '  HostName pkg.duet3d.com' '  User pkg' '  IdentityFile ~/.ssh/pkg_deploy' '  IdentitiesOnly yes' '  StrictHostKeyChecking yes' '  BatchMode yes' > ~/.ssh/config
+
+      - name: Upload files to testing directory
+        env:
+          REMOTE: /var/www/reprapfirmware/testing/${{ github.ref_name }}
+        run: |
+          ssh pkg mkdir -p "'$REMOTE'"
+          scp upload/* "pkg:$REMOTE/"
+
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f ~/.ssh/pkg_deploy

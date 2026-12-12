@@ -6,11 +6,16 @@ import { parseOverlay } from "../src/config/parse.ts";
 import { DEFAULT_CONFIG, DEFAULT_THERMAL_COLORS } from "../src/config/types.ts";
 import { heaterSeries, BED_COLOR, TOOL_COLORS } from "../src/om/heaterSeries.ts";
 import { deltaE, isHexColor, expandHex, nearestCollision, MIN_SEPARATION } from "../src/util/colorDistance.ts";
+import { bedChamberHeatersOf } from "../src/om/bedChamberHeaters.ts";
+
+/** A 3.6.3 board's bed and chamber arrays, read the one way the app reads them
+ *  (om/bedChamberHeaters.ts); the 3.7 shape is bed-chamber-heaters.test.ts's. */
+const on36 = (bedHeaters: number[], chamberHeaters: number[]) =>
+	bedChamberHeatersOf({ boards: [{ firmwareVersion: "3.6.3" }], heat: { bedHeaters, chamberHeaters, heaters: [] } } as never);
 
 const model = (heaterCount: number, bed: number[] = [0]) => ({
 	heaters: Array.from({ length: heaterCount }, () => ({ current: 20 })) as never,
-	bedHeaters: bed,
-	chamberHeaters: [],
+	bedChamber: on36(bed, []),
 	tools: [],
 });
 

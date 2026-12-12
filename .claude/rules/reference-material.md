@@ -17,8 +17,4 @@ is deliberately not restated: machinery plugin: rules/reference-sources.md § Re
   dependency opened in order to study it (`@sindarius/gcodeviewer`, Babylon examples), and
   any code seen on a board, in a repository or on the web. Exact refs and provenance are
   in `reference/README.md`.
-- The vendored set is pinned to the 3.6.3 line in the Duet3D repository ecosystem — an
-  established project constraint, not a moving target: `@duet3d/objectmodel` 3.6.3,
-  `@duet3d/connectors` 3.6.0 (its 3.6.x release), DuetWebControl v3.6.3. Updating means
-  re-downloading at a new pinned ref, replacing the directory wholesale, and updating the
-  provenance table in `reference/README.md`.
+- When pinning, vendoring or checking compatibility against the Duet3D ecosystem, pin by RRF release number only: the supported lines are RRF 3.6.3 and RRF 3.7.1, both at once. For each line, take every associated Duet3D library and support release (DuetWebControl, DSF, `@duet3d/objectmodel`, `@duet3d/connectors`) as the set Duet3D ships for that RRF release, and keep no further compatibility matrix. The 3.6.3 line sits at the top of `reference/` and the 3.7.1 line under `reference/3.7/`; neither replaces the other, and the exact refs are in `reference/README.md`. (Gabe, 2026-12-08: "we're now pinning RRF 3.6.3 and 3.7.1 for compatability. Duet generally releases all associated versions of all of the libraries and support based on the RRF release number so we don't have to have any further compatability matrix to track")

@@ -14,15 +14,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cmd } from "../src/control/commands.ts";
 import { parseAccelReport, nyquistOf } from "../src/shaping/accelReport.ts";
-import { accelAddr } from "../src/control/commands.ts";
+import { board, modelWith, targetOn } from "./helpers/shapingMachine.ts";
 
 const REAL = "Accelerometer 20:0 type LIS3DH with orientation 41 samples at 1344Hz with 10-bit resolution";
 
-/** "20.0" as the two numbers M955's P parameter is built from. */
-const addr = (s: string) => {
-	const [board, device] = s.split(".").map(Number);
-	return accelAddr(board!, device!);
-};
+/** "20.0" as a 3.6.3 machine with a sensor on that board addresses it. The
+ *  3.7.1 forms of these same builders are in test/accel-resolve.test.ts. */
+const addr = (s: string) =>
+	targetOn(modelWith({ boards: [board(0, false), board(Number(s.split(".")[0]), true)] }), s);
 
 test("reporting sends P alone, so asking cannot change anything", () => {
 	// These settings persist on the board. A builder that could set while

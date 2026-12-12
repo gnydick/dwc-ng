@@ -20,11 +20,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { POSITION_FRAMES, axisReading, type PositionFrame } from "../src/om/position.ts";
+import { appStyles } from "./helpers/styles.ts";
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const cardTsx = read("../src/cards/PositionCard.tsx");
 const registryTsx = read("../src/compose/cards.tsx");
-const appCss = read("../src/app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+const appCss = appStyles().replace(/\/\*[\s\S]*?\*\//g, "");
 
 // T0 on the bundled toolchanger: offset 40.273, so user 100 is machine 59.727.
 const AXIS = { userPosition: 100, machinePosition: 59.727 };

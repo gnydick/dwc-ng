@@ -4,6 +4,15 @@ import { executeGCode } from "./gcode.ts";
 import { AccelBank, advanceCaptures } from "./accelerometer.ts";
 import { bindAxes, moveToUser } from "./axisPosition.ts";
 import type { Scenario, ScenarioEvent } from "./scenarios/types.ts";
+import { DEFAULT_FIRMWARE, bedHeaterNumbers, bindMotionSystems, shapeModel, unknownFirmware, type FirmwareVersion } from "./firmware.ts";
+
+/**
+ * The statuses RRF 3.7.1 reports in preference to a feed hold: reading the
+ * configuration, flashing, halted and powered down all rank above it
+ * (RepRap::GetStatusIndex, src/Platform/RepRap.cpp at tag 3.7.1). Every other
+ * status is hidden by one.
+ */
+const SHOWN_OVER_A_HOLD: readonly string[] = ["starting", "updating", "halted", "off"];
 
 /**
  * Simulated machine: object model + seqs counters + a virtual clock.
@@ -22,12 +31,59 @@ export class Machine {
 	 * first one, with no second step to remember.
 	 */
 	#om!: Om;
+	/** The firmware line this machine is, for its whole life (firmware.ts). */
+	readonly firmware: FirmwareVersion;
 	get om(): Om {
 		return this.#om;
 	}
 	set om(model: Om) {
 		bindAxes(model);
+		bindMotionSystems(model, this.firmware);
+		this.bindStatus(model);
 		this.#om = model;
+	}
+	/** A feed hold is active. Only `feedHold` sets it, and only at 3.7.1. */
+	#feedHeld = false;
+	get feedHeld(): boolean {
+		return this.#feedHeld;
+	}
+
+	/**
+	 * Make `state.status` report a feed hold without storing one.
+	 *
+	 * @invariant held-status-is-a-view-over-the-status-beneath
+	 * @rung 6  choke-point — the om setter is the only way a model becomes the
+	 *          served model and it binds every one here, so state.status is an
+	 *          accessor: reads answer "held" while the hold flag is set (unless
+	 *          the status beneath outranks a hold), and writes go to the status
+	 *          beneath. The hold flag is private to Machine, set only by
+	 *          feedHold, whose 3.6.3 arm cannot set it, and cleared only by
+	 *          releaseFeedHold, finishJob and reset. So there is no saved
+	 *          "status before the hold" to go stale: a handler that writes
+	 *          state.status during a hold (M112 halting, a job ending) changes
+	 *          what the release goes back to, and a 3.6.3 machine has no way
+	 *          to read "held"
+	 * @why the firmware does not have a held state among the others either: it
+	 *      reports held while the hold is active and whatever the pause and
+	 *      print states say once it is not ("If the job was paused before the
+	 *      hold, it stays paused"). Storing "held" in the field would need the
+	 *      old status remembered beside it, and every one of the handlers that
+	 *      write the field directly would have to know to update the copy
+	 * @debt promotion to 7 needs a typed model: Om is Record<string, any>, so
+	 *       nothing at compile time stops a handler replacing om.state with a
+	 *       fresh object that has no accessor (the same limit as
+	 *       motion-system-mirrors-are-read-not-stored in firmware.ts).
+	 */
+	private bindStatus(model: Om): void {
+		const state = model.state as Om | undefined;
+		if (state == null) return;
+		let beneath: unknown = state.status;
+		Object.defineProperty(state, "status", {
+			enumerable: true,
+			configurable: true,
+			get: (): unknown => (this.#feedHeld && !SHOWN_OVER_A_HOLD.includes(String(beneath)) ? "held" : beneath),
+			set: (next: unknown): void => { beneath = next; },
+		});
 	}
 	sd: VirtualSD;
 	seqs: Record<string, number> = {};
@@ -85,15 +141,19 @@ export class Machine {
 	private bootTime = Date.parse("2026-07-12T12:00:00");
 	private messageBoxSeq = 0;
 
-	constructor(scenario?: Scenario, baseModel?: Om, configVersion?: ConfigSeedVersion, frozenScreen?: boolean, unidentified?: boolean) {
+	constructor(scenario?: Scenario, baseModel?: Om, configVersion?: ConfigSeedVersion, frozenScreen?: boolean, unidentified?: boolean, firmware: FirmwareVersion = DEFAULT_FIRMWARE) {
+		// Before the first `om` assignment: the setter reads it.
+		this.firmware = firmware;
 		this.sd = new VirtualSD(configVersion, frozenScreen);
 		// Stripped on the PRISTINE model, before `om` is cloned from it: every
 		// surface (rr_model, the DSF REST routes, the WS push loop) reads `om`,
 		// and a scenario reset re-clones from `pristine`, so stripping at any
 		// serve site would leave a path that hands the identity back.
-		this.pristine = unidentified === true
-			? stripIdentity(baseModel ?? createBaseModel())
-			: baseModel ?? createBaseModel();
+		// Shaped for the firmware line here, once, for the same reason: every
+		// model a surface serves is a clone of `pristine` (firmware.ts
+		// model-shape-follows-firmware).
+		const shaped = shapeModel(baseModel ?? createBaseModel(), firmware);
+		this.pristine = unidentified === true ? stripIdentity(shaped) : shaped;
 		this.om = structuredClone(this.pristine);
 		this.volSeqs = (this.om.volumes as Om[]).map(() => 0);
 		for (const key of POLLED_KEYS) this.seqs[key] = 1;
@@ -158,6 +218,7 @@ export class Machine {
 		this.extruderRelative = false;
 		this.modeStack = [];
 		this.feedRateMmPerMin = 6000;
+		this.#feedHeld = false;
 		// The board forgets its M955/M956 state across a reset; the carriage
 		// does not forget how it rings, so the modes survive.
 		this.accel.reset();
@@ -194,9 +255,10 @@ export class Machine {
 
 	private advanceHeaters(ms: number): void {
 		const heaters: Om[] = this.om.heat.heaters;
+		const beds = bedHeaterNumbers(this.om, this.firmware);
 		heaters.forEach((heater, index) => {
 			if (heater === null) return;
-			const isBed = this.om.heat.bedHeaters.includes(index);
+			const isBed = beds.includes(index);
 			let target = AMBIENT;
 			if (heater.state === "active") target = heater.active;
 			else if (heater.state === "standby") target = heater.standby;
@@ -352,6 +414,84 @@ export class Machine {
 		this.bump("state");
 	}
 
+	/**
+	 * M25.1, feed hold. RRF 3.7.1 and later only (reference/3.7/duet-gcode.md,
+	 * M25.1): motion stops, nothing is discarded, no macro runs, heaters are
+	 * left alone, and the status is "held" until M24.
+	 *
+	 * RRF 3.6.3 has no such code. Its M-code handler sends a code with a
+	 * fraction it does not implement to a macro file of that name, and with no
+	 * M25.1.g answers a warning (src/GCodes/GCodes2.cpp at tag 3.6.3:
+	 * HandleMcode, TryMacroFile, HandleResult). The mock runs no macros.
+	 *
+	 * "M25.1 S1" is stop and abort (same section): "the motion stops in the same
+	 * way but nothing is kept. A job in progress is aborted, which turns all
+	 * heaters off without running stop.g or cancel.g, and all running macros
+	 * are aborted. The motors stay energised and the axes stay homed". Here
+	 * that is `abortJob` plus the end of any hold — nothing is kept, so there
+	 * is nothing for M24 to carry on with.
+	 *
+	 * Not modelled: the hold stops only the job, the one motion the mock has
+	 * that takes time. A G0/G1 from a console is applied whole when it
+	 * arrives, so there is never a queued move for S1 to discard, and the mock
+	 * runs no macros for it to abort.
+	 */
+	feedHold(abort: boolean): string {
+		switch (this.firmware) {
+			case "3.6.3":
+				return "Warning: M25.1: Command is not supported";
+			case "3.7.1":
+				if (abort) {
+					this.abortJob();
+					// With no job there was nothing for abortJob to end, and a
+					// hold with no job is still a hold.
+					if (this.#feedHeld) {
+						this.#feedHeld = false;
+						this.bump("state");
+					}
+					return "";
+				}
+				if (this.#feedHeld) return "";
+				this.#feedHeld = true;
+				this.bump("state");
+				return "";
+			default:
+				return unknownFirmware(this.firmware);
+		}
+	}
+
+	/**
+	 * End the print file where it is, with no macro run.
+	 *
+	 * The one thing both of the Shaping screen's ABORT codes do to a job
+	 * (GIT_254): `M25.1 S1` at 3.7.1 ("abort the current job") and the `abort`
+	 * meta-command at either line ("the current print file (if any) to be
+	 * terminated"). One method, so the two cannot come to mean different
+	 * things to the object model.
+	 *
+	 * It is `finishJob(true)` and nothing more, which is right for what the
+	 * documentation states — the job is gone, the status is idle, and M25.1's
+	 * "turns all heaters off" is what finishJob already does. What a real
+	 * board reports in `job.lastFileAborted` and `job.lastFileCancelled`
+	 * afterwards is unmeasured; the mock reports them as it does for M0
+	 * (docs/mock-parity.md).
+	 */
+	abortJob(): void {
+		this.finishJob(true);
+	}
+
+	/**
+	 * M24 during a feed hold only releases the hold: the status goes back to
+	 * whatever is beneath it, so a job paused before the hold is still paused
+	 * (reference/3.7/duet-gcode.md, M24). False when there was no hold.
+	 */
+	releaseFeedHold(): boolean {
+		if (!this.#feedHeld) return false;
+		this.#feedHeld = false;
+		this.bump("state");
+		return true;
+	}
+
 	resumeJob(): void {
 		if (this.om.state.status !== "paused") return;
 		this.om.state.status = "processing";
@@ -373,6 +513,8 @@ export class Machine {
 		job.layer = null;
 		job.layerTime = null;
 		job.timesLeft = { filament: null, file: null, slicer: null };
+		// Stopping the moves ends a feed hold with them ("M0 cancels a held job").
+		this.#feedHeld = false;
 		this.om.state.status = "idle";
 		// A stopped machine reports zeros, not the last move's speeds.
 		this.clearCurrentMove();

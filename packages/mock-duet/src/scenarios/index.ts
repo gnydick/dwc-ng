@@ -71,6 +71,20 @@ const shaping: Scenario = {
 		// It is NOT part of the base seed: a board that never ran M956 does not
 		// have it, and the UI has to survive listing a directory that is absent.
 		machine.sd.ensureDir("0:/sys/accelerometer", String(machine.om.state.time ?? ""));
+		// The tool macros the UI's Shaping status card reads its table from
+		// (#286): one row per tool, every cell from that tool's tpost file.
+		// Three files, so each kind of row can be seen beside the others: an
+		// M593 with the comment the UI's SAVE writes beside it, an M593 alone,
+		// and a file with no M593. T3 has no file, which is an ordinary machine.
+		// test/shaping-tpost-seed.test.ts reads these with the UI's own parser.
+		const tposts: Record<number, string[]> = {
+			0: ["; tpost0.g", "M116 P0", "; dwc-ng shaping: X 18.1Hz z0.049, Y 51.6Hz z0.075, measured 2026-12-10", 'M593 P"ei2" F52 S0.075'],
+			1: ["; tpost1.g", "M116 P1", 'M593 P"zvd" F40 S0.1'],
+			2: ["; tpost2.g", "M116 P2"],
+		};
+		for (const [tool, lines] of Object.entries(tposts)) {
+			machine.sd.write(`0:/sys/tpost${tool}.g`, new TextEncoder().encode(`${lines.join("\n")}\n`), String(machine.om.state.time ?? ""));
+		}
 		// The Shaping Lab refuses to move an unhomed machine, so a scenario
 		// that exists to be driven by it starts homed.
 		for (const axis of machine.om.move.axes) axis.homed = true;

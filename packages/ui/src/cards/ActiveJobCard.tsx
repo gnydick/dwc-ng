@@ -3,7 +3,8 @@ import { useApp } from "../shell/context.ts";
 import { cmd } from "../control/commands.ts";
 import { GcodeButton } from "../control/GcodeButton.tsx";
 import { headlineRemaining, estimateSources } from "../om/estimates.ts";
-import { isJobActive, jobFileOf } from "../om/job.ts";
+import { jobFileOf } from "../om/job.ts";
+import { MachineStatus, jobViewOf } from "../om/machineStatus.ts";
 import { baseName, fmtDuration } from "../files/format.ts";
 
 /**
@@ -23,7 +24,19 @@ export function ActiveJobBody(props: { detailed?: boolean }) {
 	const app = useApp();
 	const job = () => app.om.om.job;
 	const jobFile = createMemo(() => jobFileOf(job()));
-	const isActive = createMemo(() => isJobActive(app.om.om.state.status));
+	// The status is read once (om/machineStatus.ts) and everything below asks
+	// the reading: whether a job is on the machine, the chip's colour, and
+	// which of Pause and Resume is offered.
+	const status = createMemo(() => MachineStatus.read(app.om.om.state.status));
+	const view = createMemo(() => jobViewOf(status()));
+	const active = createMemo(() => {
+		const v = view();
+		return v.kind === "active" ? v : null;
+	});
+	const unknownStatus = createMemo(() => {
+		const v = view();
+		return v.kind === "unknown" ? v.text : null;
+	});
 	const progress = createMemo(() => {
 		const j = job();
 		const f = jobFile();
@@ -38,8 +51,11 @@ export function ActiveJobBody(props: { detailed?: boolean }) {
 
 	return (
 		<Show
-			when={isActive()}
+			when={active()}
 			fallback={
+				// A status this build does not know is shown by the name the board
+				// gave it and offers nothing: it is not "No job", so not Reprint.
+				<Show when={unknownStatus() === null} fallback={<p class="job-empty">{unknownStatus()}</p>}>
 				<Show when={app.om.om.job.lastFileName} fallback={<p class="job-empty">No job</p>}>
 					{last => (
 						<>
@@ -58,15 +74,17 @@ export function ActiveJobBody(props: { detailed?: boolean }) {
 						</>
 					)}
 				</Show>
+				</Show>
 			}
 		>
-			<Show when={jobFile()} fallback={<p class="job-empty">{app.om.om.state.status}…</p>}>
+			{on => (
+			<Show when={jobFile()} fallback={<p class="job-empty">{status().text}…</p>}>
 				{file => (
 					<>
 						<div class="job-active-head">
 							<span class="fname">{baseName(file().fileName)}</span>
-							<span class={`chip chip-${app.om.om.state.status === "paused" ? "warn" : "busy"}`}>
-								<span class="dot" />{app.om.om.state.status}
+							<span class={`chip chip-${on().tone}`}>
+								<span class="dot" />{status().text}
 							</span>
 						</div>
 						<Show when={progress() !== null}>
@@ -100,10 +118,10 @@ export function ActiveJobBody(props: { detailed?: boolean }) {
 								    job-toggle still reserves the wider label's width so Cancel
 								    can't slide under the pointer when the job changes state. */}
 								<Switch>
-									<Match when={app.om.om.state.status === "paused"}>
+									<Match when={on().toggle === "resume"}>
 										<GcodeButton label="Resume" command={cmd.resumePrint()} class="job-toggle" stamp={false} />
 									</Match>
-									<Match when={true}>
+									<Match when={on().toggle === "pause"}>
 										<GcodeButton label="Pause" command={cmd.pausePrint()} class="job-toggle" stamp={false} />
 									</Match>
 								</Switch>
@@ -132,6 +150,7 @@ export function ActiveJobBody(props: { detailed?: boolean }) {
 					</>
 				)}
 			</Show>
+			)}
 		</Show>
 	);
 }

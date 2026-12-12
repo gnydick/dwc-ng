@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { appStyles } from "./helpers/styles.ts";
 
 /**
  * WHERE A CARD'S SLACK GOES, asserted against the stylesheet source.
@@ -35,7 +34,7 @@ import { fileURLToPath } from "node:url";
 
 const stripComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const appCss = stripComments(
-	readFileSync(fileURLToPath(new URL("../src/app.css", import.meta.url)), "utf8"),
+	appStyles(),
 );
 
 /** The declaration block of the LAST rule whose selector list contains `sel`.
@@ -144,8 +143,10 @@ test("no rule touching .panel-body or .card-head declares a vertical auto margin
  *                         between scale 0.75 and 1.5.
  *
  * The list is what stops a SECOND region being half-declared. The two members
- * below share one declaration block in app.css precisely so the four cannot
- * drift apart; this test is what notices if someone splits them.
+ * share one declaration block so the four rules cannot drift apart; this test
+ * is what notices if someone splits them. `.shp-tools-region` wraps the Shaping
+ * card's tools table, which is on the card EMPTY (#286; Gabe, 2026-12-10: "no
+ * put the table back, but don't populate it").
  */
 const FIXED_REGIONS = [".shp-scroll", ".shp-tools-region"];
 
@@ -154,8 +155,8 @@ for (const sel of FIXED_REGIONS) {
 		const body = declarationsFor(sel);
 		assert.match(body, /flex:\s*0\s+0\s+auto/, `${sel} must not shrink with the card`);
 		// EITHER bound, and exactly one of them: `.shp-scroll` holds a list of
-		// unknown length, so its bound is a ceiling; `.shp-tools-region` holds a
-		// disclosure that must not change size at all, so its bound is a height.
+		// unknown length, so its bound is a ceiling; `.shp-tools-region` must
+		// not change size at all, so its bound is a height.
 		// Two declarations of the same number would be two places to change it.
 		const bounds = [...body.matchAll(/(?:^|[;{\s])((?:max-)?height):\s*([^;]+)/g)];
 		assert.equal(bounds.length, 1,

@@ -9,7 +9,7 @@
  * controls (the float-right zone), also declared here so a composed card and
  * its legacy wrapper share one implementation.
  */
-import { lazy, Suspense, type JSX } from "solid-js";
+import { createSignal, lazy, Suspense, type JSX } from "solid-js";
 import { PositionBody, PositionFrameChip } from "../cards/PositionCard.tsx";
 import { FilamentEditorBody } from "../cards/FilamentEditor.tsx";
 import { ToolsHeatersBody } from "../cards/ToolsHeatersCard.tsx";
@@ -40,7 +40,8 @@ import { ConsoleBody } from "../shell/ConsolePanel.tsx";
 import { CameraBody, CameraHideAction } from "../shell/CameraPanel.tsx";
 import type { CardId } from "./defs.ts";
 import type { CardCtx } from "./ctx.ts";
-import { provideShapingService } from "./shapingSlot.ts";
+import { provideShapingService, shapingLabReady } from "./shapingSlot.ts";
+import { abortFromHeader, type HeaderDeps, type HeaderNote, headerNoteBad, headerNoteText, resetFromHeader } from "./shapingHeader.ts";
 
 /**
  * The Shaping Lab's eight bodies, behind ONE dynamic import.
@@ -94,8 +95,22 @@ async function loadShapingLab(): Promise<typeof import("../cards/ShapingCards.ts
 	return bodies;
 }
 
-const lazyShaping = <K extends keyof typeof import("../cards/ShapingCards.tsx")>(name: K) =>
-	lazy(async () => ({ default: (await loadShapingLab())[name] as (props: { ctx: CardCtx }) => JSX.Element }));
+/**
+ * One Lab body, as the registry mounts it: inside the screen's SESSION.
+ *
+ * Every body goes through here and nothing else hands one to the registry, so
+ * this is where "RESET leaves a fresh screen" is made true for the cards
+ * (shaping/screenReset.ts `reset-leaves-a-fresh-screen`): the body is wrapped
+ * in the Lab's `ShapingSessionScope`, which mounts it anew for every session.
+ * A body cannot be registered without it, because the name it is asked for by
+ * is the only thing a caller supplies.
+ */
+type LabBody = Extract<keyof typeof import("../cards/ShapingCards.tsx"), `Shaping${string}Body`>;
+const lazyShaping = (name: LabBody) =>
+	lazy(async () => {
+		const lab = await loadShapingLab();
+		return { default: (props: { ctx: CardCtx }): JSX.Element => lab.ShapingSessionScope({ ctx: props.ctx, body: lab[name] }) };
+	});
 
 const ShapingStatusBody = lazyShaping("ShapingStatusBody");
 const ShapingCaptureBody = lazyShaping("ShapingCaptureBody");
@@ -140,6 +155,63 @@ function Lazy(props: { component: (p: { ctx: CardCtx }) => JSX.Element; ctx: Car
 		<Suspense fallback={<div class="card-lazy" aria-busy="true" />}>
 			<props.component ctx={props.ctx} />
 		</Suspense>
+	);
+}
+
+/**
+ * The Shaping screen's header controls: Reload, RESET, ABORT.
+ *
+ * RESET and ABORT are the screen's, not this card's (Gabe, 2026-12-09, #254:
+ * "they would naturally sit together as global for the screen"). They are HERE
+ * because this card is already where the screen-wide controls live — the one
+ * tool picker, and Reload — and because the header is chrome: it is drawn in
+ * every state of the body, its height is fixed, and adding to it moves nothing
+ * on the canvas. Neither carries a `disabled`, in any state: "cancel should
+ * cancel, period".
+ *
+ * What a click does is `compose/shapingHeader.ts`, not written here: ABORT
+ * sends whether or not the Lab's chunk has landed, and RESET says so when the
+ * chunk cannot be loaded. The header has no room for a sentence, so what a
+ * click without the Lab came to is the button's colour (`hdr-bad`, `hdr-ok`:
+ * colour only, no geometry) and its tooltip.
+ */
+function ShapingHeaderActions(props: { ctx: CardCtx }): JSX.Element {
+	const [note, setNote] = createSignal<HeaderNote>({ kind: "none" });
+	const deps: HeaderDeps = {
+		service: () => (shapingLabReady() ? props.ctx.service("shaping") : null),
+		load: loadShapingLab,
+		target: () => ({ connector: props.ctx.connector, om: props.ctx.om.om }),
+		note: setNote,
+	};
+	const said = (kind: HeaderNote["kind"]): boolean => note().kind === kind;
+	return (
+		<>
+			{/* Re-read this tool's results file. It lives on the SD card beside
+			    config.g, so the operator can put one there or edit one out from
+			    under the screen — the same reason the height map carries a
+			    Reload. Through `loadShapingLab` and not straight at the service:
+			    the service cannot be built until that chunk has filled the slot,
+			    so an early click reloads a beat later instead of throwing. */}
+			<button class="link-btn" onClick={() => void loadShapingLab().then(() => props.ctx.service("shaping").reload())}>
+				Reload
+			</button>
+			<button
+				class="btn"
+				classList={{ "hdr-bad": said("reset-failed") }}
+				title={said("reset-failed") ? headerNoteText(note()) : "Reset this screen's run state. Sends nothing to the machine."}
+				onClick={() => void resetFromHeader(deps)}
+			>
+				RESET
+			</button>
+			<button
+				class="btn btn-danger"
+				classList={{ "hdr-bad": said("abort") && headerNoteBad(note()), "hdr-ok": said("abort") && !headerNoteBad(note()) }}
+				title={said("abort") ? headerNoteText(note()) : "Stop all machine motion. The tool and the shaper are not put back."}
+				onClick={() => void abortFromHeader(deps)}
+			>
+				ABORT
+			</button>
+		</>
 	);
 }
 
@@ -227,19 +299,9 @@ export const CARD_RENDER: Record<CardId, CardRender> = {
 	// about which tool is being tuned — see compose/services.ts `shaping`.
 	"shaping-status": {
 		body: ctx => <Lazy component={ShapingStatusBody} ctx={ctx} />,
-		// Re-read this tool's results file. It lives on the SD card beside
-		// config.g, so the operator can put one there or edit one out from under
-		// the screen — the same reason the height map carries a Reload.
-		// Through `loadShapingLab` and not straight at the service: this header
-		// action is EAGER (the chrome is on screen before the body's chunk has
-		// landed), and the service cannot be built until that chunk has filled
-		// the slot. Awaiting the same already-in-flight import means an early
-		// click reloads a beat later instead of throwing.
-		actions: ctx => (
-			<button class="link-btn" onClick={() => void loadShapingLab().then(() => ctx.service("shaping").reload())}>
-				Reload
-			</button>
-		),
+		// The header is EAGER chrome: on screen before the body's chunk has
+		// landed, and still on screen if it never does (ShapingHeaderActions).
+		actions: ctx => <ShapingHeaderActions ctx={ctx} />,
 	},
 	"shaping-capture": { body: ctx => <Lazy component={ShapingCaptureBody} ctx={ctx} /> },
 	"shaping-decay": { body: ctx => <Lazy component={ShapingDecayBody} ctx={ctx} /> },

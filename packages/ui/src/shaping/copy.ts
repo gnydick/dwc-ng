@@ -27,14 +27,16 @@
 import { ACCEL_DIR } from "./captures.ts";
 import { RESULTS_PATH } from "./results.ts";
 import { cmd } from "../control/commands.ts";
-import { toolMacroPath } from "./toolMacro.ts";
+import { type Configured, type MeasuredAxis, toolMacroPath, type ToolRow } from "./toolMacro.ts";
+import type { Applied } from "./shapingOff.ts";
 import type { Liveness, Rescan } from "./captures.ts";
 import type { Fingerprint } from "./engine/fit.ts";
 import type { Caveat } from "./evidence/caveat.ts";
 import type { Refusal } from "./preconditions.ts";
 import type { Provenance, Supersede } from "./evidence/evidence.ts";
 import type { StepBlock, StepNeed, StepStatus } from "./steps.ts";
-import type { MotionOutcome, MotionState } from "./motionRun.ts";
+import type { MotionOutcome, MotionState, ShaperLeft } from "./motionRun.ts";
+import type { StoppedBy } from "../control/machineAbort.ts";
 import type { RunKind, RunRequest } from "./runPlan.ts";
 import type { BatchPurpose } from "../compose/shapingService.ts";
 import type { ApplyHow, ApplyIntent, ApplyState } from "./applyRun.ts";
@@ -80,6 +82,17 @@ export function refusalText(r: Refusal): string {
 			return r.addr === ""
 				? "no accelerometer chosen for this tool — pick one in Settings › Input shaping"
 				: `no accelerometer at ${r.addr} — check Settings › Input shaping`;
+		case "firmware-unknown":
+			// Which M955/M956 form to send depends on the firmware, and the board's
+			// own report is the only evidence of it — so without one nothing is
+			// addressed at all, and the sentence says what was (not) seen.
+			return r.reported === ""
+				? "the board has not reported its firmware version yet"
+				: `firmware version "${r.reported}" is not one this build can read`;
+		case "one-per-board":
+			// 3.7 only. The setting's device half cannot be anything but 0 there,
+			// so the sentence gives the one address that board has.
+			return `RRF 3.7 has one accelerometer per board — set ${String(r.board)}.0, not ${r.stored}, in Settings › Input shaping`;
 		case "no-envelope":
 			return "set the motion envelope in Settings › Input shaping";
 		case "head-outside-envelope":
@@ -549,18 +562,48 @@ const captureTally = (captured: number, expected: number): string =>
 	`${captured} of ${expected} ${expected === 1 ? "capture" : "captures"}`;
 
 /**
- * What a finished run left behind, in one clause.
+ * What a finished run left the shaper as, in one clause.
  *
- * The restore clause is not decoration and is not conditional on the run having
- * gone well: `Procedure.run` sends the restore from a `finally`, so it happens
- * on a cancel and on a failure too, and whether it LANDED is a fact about the
- * machine the operator prints with next. A "done" that did not mention it is a
- * report that hides the one thing the operator cannot see for themselves.
+ * The clause is not decoration and is not conditional on the run having gone
+ * well: `Procedure.run` sends the restore from a `finally`, so it happens on a
+ * cancel and on a failure too, and what the board was LEFT with is a fact about
+ * the machine the operator prints with next. A "done" that did not mention it
+ * is a report that hides the one thing the operator cannot see for themselves.
+ *
+ * Three sentences for three machines, with a `never` arm (#258). The middle
+ * one is a Measure or a Sweep doing what it is for, so it is said in ordinary
+ * type: the capitals stay reserved for a restore that did not happen (ABORT,
+ * RESET, a dropped run — Gabe, 2026-12-09: "keep the warning"). It says what
+ * the run DID, not what the board now has: a tool given back runs its own
+ * macro, which may set a shaper, and the status card's warning reads the board.
  */
-const restoreClause = (restored: boolean): string =>
-	restored
-		? " The machine's shaper is back as it was found."
-		: " THE SHAPER WAS NOT PUT BACK — check M593 before printing.";
+function restoreClause(shaper: ShaperLeft): string {
+	switch (shaper) {
+		case "put-back":
+			return " The machine's shaper is back as it was found.";
+		case "left-off":
+			return " The run put no shaper back — apply one before printing.";
+		case "not-put-back":
+			return " THE SHAPER WAS NOT PUT BACK — check M593 before printing.";
+		default: {
+			const unhandled: never = shaper;
+			throw new Error(`unknown shaper state: ${String(unhandled)}`);
+		}
+	}
+}
+
+function abortedLead(by: StoppedBy): string {
+	switch (by) {
+		case "abort":
+			return "Aborted";
+		case "reset":
+			return "Dropped by RESET";
+		default: {
+			const unhandled: never = by;
+			throw new Error(`unknown stop: ${String(unhandled)}`);
+		}
+	}
+}
 
 function outcomeText(outcome: MotionOutcome, captured: number, expected: number): string {
 	switch (outcome.kind) {
@@ -568,6 +611,14 @@ function outcomeText(outcome: MotionOutcome, captured: number, expected: number)
 			return `Ran ${captureTally(captured, expected)}.`;
 		case "cancelled":
 			return `Cancelled after ${captureTally(captured, expected)}.`;
+		case "aborted":
+			// A stopped run's restore goes nowhere (control/machineAbort.ts),
+			// and a restore is two things: the tool and (a verify's) the shaper. The tool is
+			// said here; the shaper is `restoreClause`'s sentence, which follows
+			// this one whenever the run had touched the machine. The two
+			// openings differ because the two buttons do: ABORT sent the machine
+			// a stop, and RESET sent it nothing at all.
+			return `${abortedLead(outcome.by)} after ${captureTally(captured, expected)} — nothing more was sent, so the tool was not put back.`;
 		case "refused":
 			// The planner's own words, unchanged: one refusal, one sentence,
 			// wherever it is shown.
@@ -609,7 +660,9 @@ export function motionStateText(state: MotionState): string {
 		case "running":
 			return `${runKindText(state.run)} step ${state.step} of ${state.steps}: ${state.label} · ${captureTally(state.captured, state.expected)} recorded`;
 		case "restoring":
-			return `Putting the machine's shaper back — ${captureTally(state.captured, state.expected)} recorded.`;
+			// Not "putting the shaper back": only a verify does that now (#258),
+			// and this state is every run's.
+			return `Finishing the run — ${captureTally(state.captured, state.expected)} recorded.`;
 		case "fitting":
 			return `Fitting ${state.done + 1} of ${state.total} — one ring-down per capture.`;
 		case "ended":
@@ -617,7 +670,7 @@ export function motionStateText(state: MotionState): string {
 			// refusal reaches the machine with nothing, and a report discussing
 			// the machine's shaper after one would describe a run that never
 			// happened.
-			return `${runKindText(state.run)}: ${outcomeText(state.outcome, state.captured, state.expected)}${state.touched ? restoreClause(state.restored) : ""}`;
+			return `${runKindText(state.run)}: ${outcomeText(state.outcome, state.captured, state.expected)}${state.touched ? restoreClause(state.shaper) : ""}`;
 		default: {
 			const unhandled: never = state;
 			throw new Error(`unknown motion state: ${String((unhandled as { kind: unknown }).kind)}`);
@@ -643,9 +696,12 @@ export function armedRunText(req: RunRequest, captures: number, distMm: number, 
 	// identical to a baseline — same distance, same speed, same repeats — so a
 	// sentence without the shaper describes a run the operator cannot tell
 	// apart from the one they already did.
+	// And each says what it leaves the shaper as, because that is a change to
+	// the machine the operator is consenting to: a verify puts it back, a
+	// Measure and a Sweep leave shaping off (#258).
 	return req.kind === "verify"
 		? `Confirm verify: install ${cmd.inputShaping(req.spec)} and re-measure — ${what}. The shaper is put back afterwards. Escape cancels.`
-		: `Confirm ${runKindText(req.kind).toLowerCase()}: ${what}. Escape cancels.`;
+		: `Confirm ${runKindText(req.kind).toLowerCase()}: ${what}. Shaping is left off afterwards. Escape cancels.`;
 }
 
 /**
@@ -800,7 +856,176 @@ export function applyStateText(s: ApplyState): string {
  * outranks a failed rank or run, because the unreadable file makes everything
  * else the card shows suspect. Empty when neither has anything to say, which
  * is the ordinary case and the one #98 stopped reserving a row for.
+ *
+ * What ABORT did is NOT one of the sources (#272). This line is mounted only
+ * when it has something to say, so a sentence routed through it adds a line to
+ * the card; ABORT's sentence has a slot of its own that is always there
+ * (`.shp-said`, cards/ShapingCards.tsx), and it is never behind an older
+ * sentence because it does not share a line with one.
  */
 export function statusMessageText(storeError: string, problem: string): string {
 	return storeError || problem;
+}
+
+// `abortStateText` lives with `AbortState` (control/machineAbort.ts): the
+// screen's EAGER header says the same sentence when the Lab's chunk has not
+// loaded, and it may not import this module.
+export { abortStateText } from "../control/machineAbort.ts";
+
+/**
+ * One shaper as the status card says it: `ZVDDD · F17.5 · S0.100`.
+ *
+ * A frequency or a damping that is null is left out, separator and all. No
+ * default stands in for it: the tpost line may not give one, and a number the
+ * file does not hold is not this card's to state.
+ *
+ * @invariant running-and-saved-say-a-shaper-in-one-form
+ * @rung 6  choke-point — `runningText` and `savedText` both build their shaper
+ *          arm with this function and with nothing else, so the separator and
+ *          the two precisions exist once. It is not exported: no other module
+ *          can format a shaper for those two lines.
+ *          test/shaping-applied-configured.test.ts compares the two lines for
+ *          the same shaper, and has a red check for one that differs
+ * @why RUNNING and SAVED sit one above the other so the operator can compare
+ *      the board's shaper with the tpost file's (#288; Gabe, 2026-12-10: "yes,
+ *      add S to SAVED"). SAVED said `ZVDDD F17.5` under RUNNING's
+ *      `ZVDDD · F17.5 · S0.100`: one shaper read as two, and a damping that
+ *      differed did not show at all
+ * @debt a third caller in this file could still write the form by hand.
+ *       Promote: a branded string type that only this function makes, taken by
+ *       the card's two value elements
+ */
+function shaperText(type: string, F: number | null, S: number | null): string {
+	const parts = [type.toUpperCase()];
+	if (F !== null) parts.push(`F${F.toFixed(1)}`);
+	if (S !== null) parts.push(`S${S.toFixed(3)}`);
+	return parts.join(" · ");
+}
+
+/**
+ * The status card's RUNNING line: the shaper the board runs for this tool now.
+ *
+ * Takes the reading `appliedTo` made (shaping/shapingOff.ts) and nothing else.
+ * The dash is the board not having reported; "none" is a board that has.
+ */
+export function runningText(running: Applied, tool: number): string {
+	switch (running.kind) {
+		case "unreported":
+			return "—";
+		case "none":
+			return "none";
+		case "not-current":
+			return `none — T${tool} is not the current tool`;
+		case "shaper":
+			return shaperText(running.board.type, running.board.frequency, running.board.damping);
+		default: {
+			const unhandled: never = running;
+			throw new Error(`unknown running reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/**
+ * The status card's SAVED line: what the tool's `tpost<N>.g` holds.
+ *
+ * A shaper is said in RUNNING's form (`shaperText`), so the two lines compare
+ * at a glance. The file's own M593 line is the hover on it.
+ */
+export function savedText(saved: Configured): string {
+	switch (saved.kind) {
+		case "pending":
+			return "reading tpost…";
+		case "none":
+			return "none";
+		case "unknown":
+			return "tpost unknown";
+		case "shaper":
+			return shaperText(saved.type, saved.F, saved.S);
+		default: {
+			const unhandled: never = saved;
+			throw new Error(`unknown saved reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/** How the SAVED line is coloured: the card's normal text, or its fault red. */
+export type SavedTone = "normal" | "fault";
+
+/**
+ * The colour of the status card's SAVED line.
+ *
+ * Owner ruling (Gabe, 2026-12-10: "just make "no shaper configured" red and
+ * the other values the normal color"). A tpost file with no shaper in it is
+ * the fault. A file that could not be read, or is still being read, is not
+ * known to hold no shaper, so it is not red.
+ *
+ * @invariant every-saved-reading-has-a-tone
+ * @rung 7  totality — `savedTone` switches on the `Configured` discriminant
+ *          with a `never` arm and no default, so a reading added to
+ *          `Configured` (shaping/toolMacro.ts) stops compilation here until
+ *          its colour is decided. The tone is decided from the reading's kind,
+ *          not from the words `savedText` gives it, so a change of words
+ *          cannot change the colour
+ * @why red on this line tells the operator the tool's tpost file sets no
+ *      shaper. A new reading that fell through to red, or to normal, by
+ *      default would say that, or fail to, with nobody having decided it
+ * @limit this covers the decision only. That the card puts the tone on ONE
+ *        element as a class, and that the class changes colour alone, are
+ *        source assertions in test/shaping-applied-configured.test.ts (rung 3)
+ */
+export function savedTone(saved: Configured): SavedTone {
+	switch (saved.kind) {
+		case "none":
+			return "fault";
+		case "pending":
+		case "unknown":
+		case "shaper":
+			return "normal";
+		default: {
+			const unhandled: never = saved;
+			throw new Error(`unknown saved reading: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+/** The five value cells of one row of the status card's tools table. */
+export type ToolRowText = { readonly shaper: string; readonly f: string; readonly s: string; readonly x: string; readonly y: string };
+
+/** One measured axis in a cell: frequency in Hz, then damping. */
+const axisText = (axis: MeasuredAxis | null): string => (axis === null ? "" : `${axis.f.toFixed(1)} / ${axis.zeta.toFixed(3)}`);
+
+/**
+ * The words of one tools-table row (shaping/toolMacro.ts `toolRowOf`).
+ *
+ * A row that is not a shaper says, in its Shaper cell, exactly what the SAVED
+ * line says of the same file (`savedText`), and its other cells are empty. A
+ * value the file does not give is an empty cell, never a dash or a zero.
+ */
+export function toolRowText(row: ToolRow): ToolRowText {
+	if (row.kind !== "shaper") return { shaper: savedText(row), f: "", s: "", x: "", y: "" };
+	return {
+		shaper: row.type.toUpperCase(),
+		f: row.F === null ? "" : row.F.toFixed(1),
+		s: row.S === null ? "" : row.S.toFixed(3),
+		x: axisText(row.X),
+		y: axisText(row.Y),
+	};
+}
+
+/** The colour of a row's Shaper cell: `savedTone`'s answer for the same kind,
+ *  so the table and the SAVED line colour one file one way. */
+export function toolRowTone(row: ToolRow): SavedTone {
+	return savedTone(row.kind === "shaper" ? { kind: "shaper", type: row.type, F: row.F, S: row.S } : row);
+}
+
+/** The hover on a row's measured cells: what the comment line states, in
+ *  words, or "" when it states nothing. */
+export function toolRowMeasuredText(row: ToolRow): string {
+	if (row.kind !== "shaper" || (row.X === null && row.Y === null)) return "";
+	const parts: string[] = [];
+	for (const axis of ["X", "Y"] as const) {
+		const mode = row[axis];
+		if (mode !== null) parts.push(`${axis} ${mode.f.toFixed(1)} Hz, damping ${mode.zeta.toFixed(3)}`);
+	}
+	return `${parts.join("; ")}${row.measured === null ? "" : `; measured ${row.measured}`}`;
 }

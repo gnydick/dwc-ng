@@ -99,7 +99,8 @@ export interface CurrentMove {
  * dropping bad elements out of one of them.
  */
 export interface Shaping {
-	/** "none" | "zvd" | "mzv" | "ei2" | "ei3" | "custom" | … (board's word). */
+	/** "none" | "zvd" | "mzv" | "ei2" | "ei3" | "custom" | … (board's word).
+	 *  "" until the board has reported one (`emptyModel`). */
 	readonly type: string;
 	/** Centre frequency in Hz. 0 when no shaper is configured. */
 	readonly frequency: number;
@@ -108,6 +109,17 @@ export interface Shaping {
 	readonly amplitudes: readonly number[];
 	/** Seconds, cumulative from the first impulse (which is always 0). */
 	readonly delays: readonly number[];
+}
+
+/**
+ * One entry of 3.7's `move.motionSystems[]`
+ * (reference/3.7/objectmodel/src/move/MotionSystem.ts:17-31), lean: only what
+ * dwc-ng reads. 3.6 has no such list.
+ */
+export interface MotionSystem {
+	/** M204 T for this motion system, mm/s², or null when the board did not
+	 *  give a number. Nullable for the reason `Move.travelAcceleration` is. */
+	readonly travelAcceleration: number | null;
 }
 
 export interface Move {
@@ -123,6 +135,12 @@ export interface Move {
 	 * number defaulting to 10000; Gabe's board reports 8000 in
 	 * packages/mock-duet/captures/om-snapshot-2026-07-12.json).
 	 *
+	 * THE 3.6 HOME ONLY. 3.7 marks this field obsolete
+	 * (reference/3.7/objectmodel/src/move/index.ts:67-70) and reports the value
+	 * under `motionSystems` below. Neither is read from here directly:
+	 * `travelAcceleration` in shaping/preconditions.ts picks the home by
+	 * firmware line and is the one reader of both.
+	 *
 	 * NULLABLE HERE, unlike the vendored shape, for the same reason
 	 * CurrentMove's numbers are: absent means "the board has not said", and a
 	 * card showing a defaulted 10000 would state a fact about this machine
@@ -131,6 +149,12 @@ export interface Move {
 	 * as "—" rather than as a confident wrong number.
 	 */
 	readonly travelAcceleration: number | null;
+	/**
+	 * 3.7 only (reference/3.7/objectmodel/src/move/index.ts:55). ABSENT on 3.6,
+	 * and absent stays absent: the parse never makes a list a board did not
+	 * send. An entry that is not an object is null.
+	 */
+	readonly motionSystems?: readonly (MotionSystem | null)[];
 }
 
 /** reference/objectmodel/src/heat/Heater.ts */
@@ -145,8 +169,11 @@ export interface Heater {
 
 /** reference/objectmodel/src/heat/index.ts (Heat) */
 export interface Heat {
-	bedHeaters: number[];
-	chamberHeaters: number[];
+	// NOT DECLARED HERE, on purpose: which heaters are the bed's and the
+	// chamber's. 3.6 keeps that in two flat arrays and 3.7 in two mappings,
+	// and om/bedChamberHeaters.ts is the one reader, choosing by firmware line
+	// (GIT_240). With no property to name, a card reading one of them off
+	// `heat` does not compile.
 	heaters: (Heater | null)[];
 }
 
@@ -192,7 +219,8 @@ export interface MessageBox {
 
 /** reference/objectmodel/src/state/index.ts (State) */
 export interface MachineState {
-	/** "idle" | "processing" | "paused" | "halted" | "busy" | … */
+	/** The board's own word, which a later firmware can add to. Never compared
+	 *  to a literal: read it with MachineStatus.read (om/machineStatus.ts). */
 	status: string;
 	currentTool: number;
 	machineMode: string;
@@ -379,6 +407,17 @@ export interface Sensors {
 	endstops: (Endstop | null)[];
 	filamentMonitors: (FilamentMonitor | null)[];
 	probes: (Probe | null)[];
+	/**
+	 * RRF 3.7 and later ONLY: the accelerometers, indexed by their M955/M956 P
+	 * number, null where a number is unused. Absent on 3.6, where each sensor
+	 * is `boards[n].accelerometer` instead.
+	 *
+	 * `unknown`, deliberately. The key is outside the vendored 3.6 shape and
+	 * its entries reach a G-code line, so the one module that reads it
+	 * (shaping/accelPresence.ts) parses every field it uses rather than taking
+	 * a declared shape on trust.
+	 */
+	accelerometers?: unknown;
 }
 
 export interface KnownModel {
@@ -401,7 +440,7 @@ export function emptyModel(): ObjectModel {
 	return {
 		boards: [],
 		fans: [],
-		heat: { bedHeaters: [], chamberHeaters: [], heaters: [] },
+		heat: { heaters: [] },
 		job: { file: null, filePosition: null, duration: null, layer: null, layers: [], lastFileName: null, timesLeft: { filament: null, file: null, slicer: null }, build: null },
 		move: {
 			axes: [],
@@ -409,7 +448,11 @@ export function emptyModel(): ObjectModel {
 			speedFactor: 1,
 			extruders: [],
 			compensation: { type: "none", file: null, meshDeviation: null, fadeHeight: null },
-			shaping: { type: "none", frequency: 0, damping: 0, amplitudes: [], delays: [] },
+			// "" and not "none": the board has not reported its shaper yet, and
+			// "none" is the board's own word for off (shaping/shapingOff.ts
+			// reads "" as unreported, so nothing says "none" of an unshaped machine
+			// on no evidence).
+			shaping: { type: "", frequency: 0, damping: 0, amplitudes: [], delays: [] },
 			travelAcceleration: null,
 		},
 		network: { interfaces: [] },
@@ -425,6 +468,12 @@ const arrayOr = (value: unknown, fallback: unknown[]): unknown[] =>
 /** The one object test in this file: an OM node, not an array, not null. */
 const isObject = (v: unknown): v is Record<string, unknown> =>
 	typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** One `move.motionSystems[]` entry: every field the board sent is kept, and
+ *  the one dwc-ng reads is a number or null. */
+function conformMotionSystem(entry: unknown): Record<string, unknown> | null {
+	return isObject(entry) ? { ...entry, travelAcceleration: numberOrNull(entry.travelAcceleration) } : null;
+}
 
 /** Same gate as numberOrNull, with a promised value instead of null — used
  *  wherever the declared type is a plain `number` and absence is not a state. */
@@ -458,7 +507,8 @@ const conformCurrentMove = (value: unknown): CurrentMove => {
 
 /**
  * move.shaping is a promised object, never absent: "no shaper" is the type
- * "none" with empty impulse vectors, not a missing key. A board that omits the
+ * "none" with empty impulse vectors, not a missing key. A `type` the board did
+ * not send stays the fallback's, which is "" — not reported — from `emptyModel`. A board that omits the
  * subtree (or serves the shaper as a bare string, as an older firmware might)
  * therefore costs the SHAPER, not the whole move subtree — same rule as
  * compensation above.
@@ -559,8 +609,15 @@ export function conformModelKey(key: string, value: unknown): { ok: true; value:
 			const d = defaults.heat;
 			return { ok: true, value: {
 				...value,
-				bedHeaters: arrayOr(value.bedHeaters, d.bedHeaters),
-				chamberHeaters: arrayOr(value.chamberHeaters, d.chamberHeaters),
+				// Both lines' bed and chamber lists are completed, so a wholesale
+				// heat subtree that omits one REPLACES the store's copy with "none"
+				// instead of leaving a stale list behind (3.7 rr_model omits the
+				// flat pair; 3.6 has no mappings). The Heat type does not declare
+				// them: om/bedChamberHeaters.ts is their one reader.
+				bedHeaters: arrayOr(value.bedHeaters, []),
+				chamberHeaters: arrayOr(value.chamberHeaters, []),
+				bedHeaterMapping: arrayOr(value.bedHeaterMapping, []),
+				chamberHeaterMapping: arrayOr(value.chamberHeaterMapping, []),
 				heaters: arrayOr(value.heaters, d.heaters),
 			} };
 		}
@@ -577,9 +634,14 @@ export function conformModelKey(key: string, value: unknown): { ok: true; value:
 		case "move": {
 			if (!isObject(value)) return { ok: false };
 			const d = defaults.move;
+			// motionSystems is taken out of the spread and put back only as a
+			// parsed list: a 3.6 move has none and is not given one, and a value
+			// that is not a list is dropped rather than carried as rubbish.
+			const { motionSystems, ...rest } = value;
 			return { ok: true, value: {
 				...d,
-				...value,
+				...rest,
+				...(Array.isArray(motionSystems) ? { motionSystems: motionSystems.map(conformMotionSystem) } : {}),
 				axes: arrayOr(value.axes, []),
 				extruders: arrayOr(value.extruders, []),
 				currentMove: conformCurrentMove(value.currentMove),

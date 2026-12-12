@@ -38,20 +38,21 @@
  *
  * Nothing about WHAT the service does changed when it moved.
  */
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createEffect, createMemo, onCleanup, untrack } from "solid-js";
 import { createShapingStore, verifyAnalysis } from "../shaping/store.ts";
 import { type CaptureRecord, fingerprintOf, RESULTS_PATH, type ToolResults } from "../shaping/results.ts";
 import { Preconditions, type Refusal, travelAcceleration } from "../shaping/preconditions.ts";
 import type { Conditions, MachineNow, Provenance } from "../shaping/evidence/evidence.ts";
-import { findShapingLine, replaceShapingLine, toolMacroPath } from "../shaping/toolMacro.ts";
+import { type MacroRead, macroReadOf, type ShapingNoteWrite, shapingNoteWrite, toolMacroPath, writeShaping } from "../shaping/toolMacro.ts";
 import type { ShapingStep } from "../shaping/steps.ts";
 import { candidateFor, shortlist } from "../shaping/engine/rank.ts";
 import { type Selection, selectionOf, specKey, type SpecKey } from "../shaping/selection.ts";
 import { useEngine } from "../shaping/useEngine.ts";
 import { ACCEL_DIR, type BoardListingState, boardRef, byNewest, captureLiveness, captureNameParts, type CaptureRef, createCaptureLoader, type ImportedCapture, importedCount, importRef, isCaptureFile, type Liveness, MAX_BATCH, MAX_SWEEP, speedFamilies, type SweepFamily } from "../shaping/captures.ts";
-import { accelAddrFor } from "./accelService.ts";
+import type { AccelResolution } from "../shaping/accelPresence.ts";
+import { accelResolutionFor } from "./accelService.ts";
 import { disarmAll } from "../control/armed.ts";
+import { abandonRun, abortMachine, type AbortState, SendStop } from "../control/machineAbort.ts";
 import { type FileListEntry, FileNotFoundError } from "@dwc-ng/connector";
 import { aggregate, type Axis, type Fingerprint, type Mode, type NoFit } from "../shaping/engine/fit.ts";
 import { type FullStep, fullStepPerMm } from "../shaping/fullStep.ts";
@@ -61,26 +62,13 @@ import type { ApplyState } from "../shaping/applyRun.ts";
 import type { ShaperSpec } from "../shaping/engine/shapers.ts";
 import { cmd } from "../control/commands.ts";
 import { sweepSentence, type SweepPhase, type SweepState } from "../shaping/sweepRun.ts";
-import { motionBusy, type MotionState } from "../shaping/motionRun.ts";
+import { motionBusy, type MotionState, stoppedShort } from "../shaping/motionRun.ts";
+import { resetScreen } from "../shaping/screenReset.ts";
+import { latestRead } from "../util/latestRead.ts";
+import { type Lease, Session } from "../util/epoch.ts";
 import { createFitCache } from "../shaping/fitCache.ts";
 import type { ServiceBaseCtx } from "./services.ts";
 
-/**
- * What a tool's `tpost<N>.g` had to say about shaping — including the two
- * states that exist before anyone has asked.
- *
- * `absent` and `unreadable` are separate on purpose: a tool with no post-select
- * macro is an ordinary machine, and a download that failed is a transfer to
- * retry. Collapsing them would tell an operator to create a file that already
- * exists.
- */
-export type MacroRead =
-	| { kind: "closed" }
-	| { kind: "reading" }
-	| { kind: "line"; line: string }
-	| { kind: "no-line" }
-	| { kind: "absent" }
-	| { kind: "unreadable" };
 
 /**
  * Whether a fitted batch may be written against a tool — carrying the records
@@ -235,7 +223,54 @@ const RANKED_KEPT = 40;
  */
 export function shapingService(base: ServiceBaseCtx) {
 	const store = createShapingStore(base.connector);
-	const [tool, setToolNow] = createSignal(0);
+	/**
+	 * Which generation of this screen a write belongs to (util/epoch.ts).
+	 *
+	 * Two epochs, one mechanism. `screen` is the session's own epoch, advanced
+	 * by RESET (`session.restart`) and by nothing else. `runs` is its child,
+	 * advanced when a run takes the motion slot — so a newer run supersedes the
+	 * last run's late writes, and a RESET supersedes everything, runs included.
+	 *
+	 * `session` is also where every signal of this service is made
+	 * (util/epoch.ts `Session`): `session.signal` for state a RESET puts back
+	 * to how a fresh load starts it, `session.kept` for the few that outlive a
+	 * RESET on purpose. This file does not import Solid's own signal or store
+	 * factory at all (test/shaping-reset.test.ts), so a new piece of state
+	 * cannot be added without saying which of the two it is
+	 * (shaping/screenReset.ts `reset-leaves-a-fresh-screen`).
+	 *
+	 * @invariant a-superseded-write-lands-nowhere
+	 * @rung 6  choke-point — every piece of session state RESET clears (the
+	 *          run, abort, apply, rank and problem state, the batch and sweep
+	 *          phases, and since #278 the tool, the picks, the imports, the
+	 *          board listing and the remembered fits) is a
+	 *          `session.signal`: its plain setter is never returned, so the
+	 *          only way to write one is with a `Lease`, and a lease taken
+	 *          before a RESET (or, for a run, before a newer run) writes
+	 *          nothing. An asynchronous flow takes ONE
+	 *          lease when it starts (`screen.task`) and awaits through
+	 *          `lease.hold`, which ends the flow at the first step that
+	 *          finishes after it was superseded — so it also sends and stores
+	 *          nothing further. The flows that change the board are the one
+	 *          exception, and it is deliberate: see
+	 *          `a-board-effect-is-always-recorded`. test/shaping-supersede.test.ts holds a send or
+	 *          an upload open across a RESET and across a new run, lets it
+	 *          finish, and reads the state
+	 * @why the work in flight cannot be taken back — a code on the wire, a fit
+	 *      in the worker, an upload. Before this an apply that finished after a
+	 *      RESET wrote `done` over the reset screen, and an aborted run's fit
+	 *      could replace the batch of the run started after it
+	 * @debt a flow that asked for a FRESH lease after an `await` would write as
+	 *       if it were new — a bypass route, which is what rung 6 fails to.
+	 *       Promote to 7 by making `Epoch.lease` private to `task` and to the
+	 *       synchronous `act`, so a lease cannot be taken mid-flow
+	 */
+	const session = new Session();
+	const screen = session.epoch;
+	const runs = screen.child();
+	/** For a write made in the same tick as the gesture that caused it. */
+	const now = (): Lease => screen.lease();
+	const [tool, setToolNow] = session.signal(0);
 	/**
 	 * The spec the operator tapped, held as the spec's KEY rather than a row
 	 * index, and `null` while nobody has tapped anything.
@@ -247,7 +282,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * position. What the key resolves to is `selection` below, which is the one
 	 * value every acting card reads (shaping/selection.ts).
 	 */
-	const [specPick, setSpecPick] = createSignal<SpecKey | null>(null);
+	const [specPick, setSpecPick] = session.signal<SpecKey | null>(null);
 
 	/**
 	 * Which capture the Decay card is drawing, held as the source's KEY rather
@@ -259,7 +294,8 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * capture the moment either half grows. `null` is "nothing picked", which
 	 * is the state the card opens in and the state a tool change returns it to.
 	 */
-	const [capturePick, setCapturePick] = createSignal<string | null>(null);
+	const [capturePick, setCapturePickNow] = session.signal<string | null>(null);
+	const setCapturePick = (key: string | null): void => { setCapturePickNow(now(), key); };
 
 	/**
 	 * CSVs the operator brought in from their own computer this session.
@@ -270,7 +306,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * this tool's data would make the next fingerprint a mixture of the two.
 	 * They live for as long as the screen does and no longer.
 	 */
-	const [imports, setImports] = createSignal<readonly ImportedCapture[]>([]);
+	const [imports, setImports] = session.signal<readonly ImportedCapture[]>([]);
 	let importSeq = 0;
 
 	/**
@@ -287,25 +323,36 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * and carries the engine's own reason (`worker.ts describe`), because
 	 * "nothing appeared" and "this file has overflows in it" are the two
 	 * outcomes an operator most needs told apart.
+	 *
+	 * Two calls, not one: `beginImport()` when the operator picks the files,
+	 * and what it returns once per file as each is read. It answers null for a
+	 * file that arrives after a RESET.
 	 */
-	const addImport = (file: string, text: string): string => {
-		const ref = importRef(importSeq++, file, text);
-		const parts = captureNameParts(file);
-		setImports(list => [...list, { ref, axis: parts.axis, dir: parts.dir, rep: parts.rep, fit: null, problem: "" }]);
-		// The row is replaced rather than patched in place: `ImportedCapture` is
-		// readonly through and through, so the only way to change one is to make
-		// another, and a half-updated row cannot exist.
-		const settle = (change: Partial<ImportedCapture>): void => {
-			setImports(list => list.map(c => (c.ref.key === ref.key ? { ...c, ...change } : c)));
+	const beginImport = (): ((file: string, text: string) => string | null) => {
+		// The lease is taken with the GESTURE, before the browser has read a
+		// byte of the file. A file picked before a RESET and read after it
+		// belongs to the screen that is gone, and is not imported.
+		const lease = now();
+		return (file, text) => {
+			if (!lease.live) return null;
+			const ref = importRef(importSeq++, file, text);
+			const parts = captureNameParts(file);
+			setImports(lease, [...imports(), { ref, axis: parts.axis, dir: parts.dir, rep: parts.rep, fit: null, problem: "" }]);
+			// The row is replaced rather than patched in place: `ImportedCapture` is
+			// readonly through and through, so the only way to change one is to make
+			// another, and a half-updated row cannot exist.
+			const settle = (change: Partial<ImportedCapture>): void => {
+				setImports(lease, imports().map(c => (c.ref.key === ref.key ? { ...c, ...change } : c)));
+			};
+			void (async () => {
+				try {
+					settle({ fit: (await useEngine().fit(text, parts.axis)).fit });
+				} catch (err) {
+					settle({ problem: err instanceof Error ? err.message : String(err) });
+				}
+			})();
+			return ref.key;
 		};
-		void (async () => {
-			try {
-				settle({ fit: (await useEngine().fit(text, parts.axis)).fit });
-			} catch (err) {
-				settle({ problem: err instanceof Error ? err.message : String(err) });
-			}
-		})();
-		return ref.key;
 	};
 	const loader = createCaptureLoader(base.connector);
 
@@ -323,10 +370,13 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * again, and a fresh connection clears it because the SD card may not be
 	 * the same one.
 	 */
-	const [board, setBoard] = createSignal<readonly FileListEntry[]>([]);
-	const [boardState, setBoardState] = createSignal<BoardListingState>("unread");
-	const [boardError, setBoardError] = createSignal("");
+	const [board, setBoard] = session.signal<readonly FileListEntry[]>([]);
+	const [boardState, setBoardState] = session.signal<BoardListingState>("unread");
+	const [boardError, setBoardError] = session.signal("");
 	let boardWanted = false;
+	// A fresh load has asked for no listing, so neither has a reset screen: the
+	// next card that wants one asks the board again (#278).
+	session.held(() => { boardWanted = false; });
 
 	/** The listing as a set of names, rebuilt once per listing rather than once
 	 *  per row asked about — the Decay card asks 259 times per render. */
@@ -346,20 +396,23 @@ export function shapingService(base: ServiceBaseCtx) {
 
 	const readBoard = (): void => {
 		if (boardState() === "reading") return;
-		setBoardState("reading");
-		setBoardError("");
+		// One lease for the whole read: a listing that answers after a RESET
+		// is about a screen that is gone, and writes nothing.
+		const lease = now();
+		setBoardState(lease, "reading");
+		setBoardError(lease, "");
 		void (async () => {
 			try {
 				const entries = await base.connector.list(ACCEL_DIR);
-				setBoard(byNewest(entries.filter(isCaptureFile)));
-				setBoardState("read");
+				setBoard(lease, byNewest(entries.filter(isCaptureFile)));
+				setBoardState(lease, "read");
 			} catch (err) {
 				// A directory that does not exist is the ordinary state of a
 				// machine that has never run a capture, and it is not the same
 				// news as a transfer that failed — but the connector cannot tell
 				// them apart here, so the message says what was attempted.
-				setBoardError(`could not list ${ACCEL_DIR}: ${err instanceof Error ? err.message : String(err)}`);
-				setBoardState("failed");
+				setBoardError(lease, `could not list ${ACCEL_DIR}: ${err instanceof Error ? err.message : String(err)}`);
+				setBoardState(lease, "failed");
 			}
 		})();
 	};
@@ -382,9 +435,9 @@ export function shapingService(base: ServiceBaseCtx) {
 	createEffect(() => {
 		if (base.connected()) return;
 		boardWanted = false;
-		setBoard([]);
-		setBoardState("unread");
-		setBoardError("");
+		setBoard(now(), []);
+		setBoardState(now(), "unread");
+		setBoardError(now(), "");
 	});
 
 	/**
@@ -412,10 +465,30 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * Unbounded on purpose: the whole directory is 276 files and a fit is five
 	 * numbers, so the cap would cost more thought than the memory it saved.
 	 */
-	const [fits, setFits] = createSignal<ReadonlyMap<string, Mode | NoFit>>(new Map());
-	const fitCache = createFitCache(setFits);
+	const [fits, setFits] = session.signal<ReadonlyMap<string, Mode | NoFit>>(new Map());
+	const fitCache = createFitCache(next => { setFits(now(), next); });
+	/**
+	 * Let go of what this screen has read out of capture files: the downloaded
+	 * bytes and the fits taken from them. ONE statement for both, because they
+	 * are one fact held twice — a fit is a function of those bytes — and a
+	 * caller that dropped only one would show a fit beside bytes it no longer
+	 * matches. Two gestures call it: Reload ("the card is not what I last
+	 * read") and RESET, where a fit beside a row is on the screen and a fresh
+	 * load shows none, and a capture re-run under the same name must not be
+	 * redrawn from the old bytes (#278). It sends nothing: the next pick
+	 * downloads.
+	 */
+	const forgetCaptures = (): void => {
+		loader.forget();
+		fitCache.forget();
+	};
+	session.held(forgetCaptures);
+	// Unsaved results go with the session: what the card's files said stays.
+	session.held(() => { store.discardUnsaved(); });
 
-	const [runState, setRunState] = createSignal<BatchState>({ kind: "idle" });
+	const whyOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+	const [runState, setRunState] = session.signal<BatchState>({ kind: "idle" });
 
 	/**
 	 * Fit a set of captures and aggregate them into a fingerprint, WITHOUT
@@ -441,25 +514,25 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * `contributed` says how many of how many, which is the figure that keeps a
 	 * partial aggregate from reading as a complete one.
 	 */
-	const fitCaptures = async (refs: readonly CaptureRef[], purpose: BatchPurpose = { kind: "baseline" }): Promise<void> => {
+	const fitCaptures = (refs: readonly CaptureRef[], purpose: BatchPurpose = { kind: "baseline" }): Promise<void> => screen.task(async lease => {
 		if (refs.length === 0 || runState().kind === "running") return;
 		// The cap lives HERE rather than on the button, so the one route that
 		// downloads a batch is the one that refuses an unreasonable one. A
 		// disabled button is a suggestion; this is the thing that would issue
 		// the requests.
 		if (refs.length > MAX_BATCH) {
-			setRunState({ kind: "failed", why: `${refs.length} captures is more than one measurement run — filter to at most ${MAX_BATCH} before fitting.` });
+			setRunState(lease, { kind: "failed", why: `${refs.length} captures is more than one measurement run — filter to at most ${MAX_BATCH} before fitting.` });
 			return;
 		}
 		const records: CaptureRecord[] = [];
 		for (const [index, ref] of refs.entries()) {
-			setRunState({ kind: "running", done: index, total: refs.length, file: ref.file });
+			setRunState(lease, { kind: "running", done: index, total: refs.length, file: ref.file });
 			const parts = captureNameParts(ref.file);
 			try {
 				// One route whatever the origin: the cached loader answers a board
 				// file with a download and an import from the bytes it already
 				// holds, so this loop cannot care which it was handed.
-				const result = await useEngine().fit(await loader.text(ref), parts.axis);
+				const result = await lease.hold(useEngine().fit(await lease.hold(loader.text(ref)), parts.axis));
 				records.push({ file: ref.file, axis: parts.axis, dir: parts.dir, rep: parts.rep, fit: result.fit, tStop: result.tStop });
 				// Remembered as it lands rather than at the end, so a batch that
 				// fails on its ninth file keeps the eight it already paid for. By
@@ -467,13 +540,13 @@ export function shapingService(base: ServiceBaseCtx) {
 				// imports can share a file name and neither is the board's file.
 				fitCache.remember(ref.key, result.fit);
 			} catch (err) {
-				setRunState({ kind: "failed", why: `${ref.file}: ${err instanceof Error ? err.message : String(err)}` });
+				setRunState(lease, { kind: "failed", why: `${ref.file}: ${err instanceof Error ? err.message : String(err)}` });
 				return;
 			}
 		}
 		const fingerprint = aggregate(records.map(r => ({ axis: r.axis, fit: r.fit })));
 		const imported = importedCount(refs);
-		setRunState({
+		setRunState(lease, {
 			kind: "fitted",
 			fingerprint,
 			purpose,
@@ -503,7 +576,7 @@ export function shapingService(base: ServiceBaseCtx) {
 			contributed: fingerprint.n.X + fingerprint.n.Y,
 			total: records.length,
 		});
-	};
+	});
 
 	/**
 	 * Write a fitted batch against a tool. The tool is an ARGUMENT rather than
@@ -520,7 +593,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * writers, and a signature that read the signal internally would force
 	 * both of them, and any future caller, through it to get one.
 	 */
-	const saveMeasurement = async (tool: number): Promise<void> => {
+	const saveMeasurement = (tool: number): Promise<void> => {
 		const run = runState();
 		// Both halves are the type's, not a policy written here: there are no
 		// records to write unless the run is `fitted` AND its captures were this
@@ -529,28 +602,39 @@ export function shapingService(base: ServiceBaseCtx) {
 		// a verify run's fingerprint describes the machine WITH a shaper on it
 		// and must never be written as this tool's baseline. It has its own
 		// writer below.
-		if (run.kind !== "fitted" || run.purpose.kind !== "baseline" || run.attribution.kind !== "machine") return;
-		setRunState({ kind: "saving", tool });
-		try {
-			store.setMeasurement(tool, {
-				fingerprint: run.fingerprint,
-				captures: run.attribution.records,
-				provenance: run.attribution.provenance,
-			});
-			await store.save(tool);
-			setRunState({ kind: "saved", tool, contributed: run.contributed, total: run.total });
-			// The screen follows the tool just measured: every other card on it
-			// is about `tool()`, and leaving them on a different head after a
-			// save would show the operator someone else's fingerprint.
-			setToolNow(tool);
-			setCapturePick(null);
-		} catch (err) {
-			setRunState({ kind: "failed", why: `could not write ${RESULTS_PATH(tool)}: ${err instanceof Error ? err.message : String(err)}` });
-		}
+		if (run.kind !== "fitted" || run.purpose.kind !== "baseline" || run.attribution.kind !== "machine") return Promise.resolve();
+		const { fingerprint, attribution, contributed, total } = run;
+		return screen.commit({
+			prepare: lease => { setRunState(lease, { kind: "saving", tool }); },
+			// The store and the file together, with no lease in reach: once
+			// the measurement is in the store the file has to end up saying
+			// the same, whatever a RESET does meanwhile. A save that fails
+			// leaves it staged in the store (shaping/store.ts), which is the
+			// store's own record that the card does not have it yet.
+			effect: async () => {
+				store.setMeasurement(tool, { fingerprint, captures: attribution.records, provenance: attribution.provenance });
+				await store.save(tool);
+			},
+			screen: (lease, outcome) => {
+				if (!outcome.ok) {
+					setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(tool)}: ${whyOf(outcome.error)}` });
+					return;
+				}
+				setRunState(lease, { kind: "saved", tool, contributed, total });
+				// The screen follows the tool just measured: every other card on
+				// it is about `tool()`, and leaving them on a different head
+				// after a save would show the operator someone else's
+				// fingerprint. Through the lease, like every screen write: after
+				// a RESET the screen does not jump to a tool because an old save
+				// finished.
+				setToolNow(lease, tool);
+				setCapturePickNow(lease, null);
+			},
+		});
 	};
 
 	const clearRun = (): void => {
-		setRunState({ kind: "idle" });
+		setRunState(now(), { kind: "idle" });
 	};
 
 	/* ------------------------------------------------------------- speed sweep */
@@ -575,7 +659,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 */
 	const fullStepFor = (axis: Axis): FullStep => fullStepPerMm(base.om.om.move.axes, axis);
 
-	const [sweepPhase, setSweepPhase] = createSignal<SweepPhase>({ kind: "idle" });
+	const [sweepPhase, setSweepPhase] = session.signal<SweepPhase>({ kind: "idle" });
 
 	/**
 	 * Turn one family of speed-suffixed captures into a `SweepMatrix`.
@@ -602,24 +686,24 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * then). Nothing is written to the card here; `saveSweep` is the separate,
 	 * explicit act, for the same reason `saveMeasurement` is.
 	 */
-	const buildSweep = async (family: SweepFamily): Promise<void> => {
+	const buildSweep = (family: SweepFamily): Promise<void> => screen.task(async lease => {
 		const state = sweepPhase().kind;
 		if (state === "loading" || state === "computing") return;
 		if (family.members.length === 0) return;
 		// The cap lives here, on the one route that would issue the requests —
 		// a disabled button is a suggestion, this is the thing that downloads.
 		if (family.members.length > MAX_SWEEP) {
-			setSweepPhase({ kind: "failed", why: `${family.id} has ${family.members.length} captures; a sweep is capped at ${MAX_SWEEP}.` });
+			setSweepPhase(lease, { kind: "failed", why: `${family.id} has ${family.members.length} captures; a sweep is capped at ${MAX_SWEEP}.` });
 			return;
 		}
 		const step = fullStepFor(family.axis);
 		if (!step.known) {
-			setSweepPhase({ kind: "failed", why: step.why });
+			setSweepPhase(lease, { kind: "failed", why: step.why });
 			return;
 		}
 		const distMm = base.config.config.shaping.defaults.distMm;
 		if (!(Number.isFinite(distMm) && distMm > 0)) {
-			setSweepPhase({ kind: "failed", why: "the excitation move has no length — set one in Settings › Input shaping." });
+			setSweepPhase(lease, { kind: "failed", why: "the excitation move has no length — set one in Settings › Input shaping." });
 			return;
 		}
 		const n = tool();
@@ -627,22 +711,22 @@ export function shapingService(base: ServiceBaseCtx) {
 		const rows: Array<{ speed: ReturnType<typeof mmPerS>; csv: string; moveS: ReturnType<typeof seconds>; axis: 0 | 1 | 2 }> = [];
 		try {
 			for (const [index, member] of family.members.entries()) {
-				setSweepPhase({ kind: "loading", done: index, total: family.members.length, file: member.file });
+				setSweepPhase(lease, { kind: "loading", done: index, total: family.members.length, file: member.file });
 				rows.push({
 					speed: mmPerS(member.speed),
-					csv: await loader.text(boardRef(member.file)),
+					csv: await lease.hold(loader.text(boardRef(member.file))),
 					moveS: seconds(distMm / member.speed),
 					axis: channel,
 				});
 			}
-			setSweepPhase({ kind: "computing", total: rows.length });
-			const matrix = await useEngine().sweep(rows, step.perMm);
+			setSweepPhase(lease, { kind: "computing", total: rows.length });
+			const matrix = await lease.hold(useEngine().sweep(rows, step.perMm));
 			store.setSweep(n, matrix);
-			setSweepPhase({ kind: "built", tool: n, family: family.id });
+			setSweepPhase(lease, { kind: "built", tool: n, family: family.id });
 		} catch (err) {
-			setSweepPhase({ kind: "failed", why: `${family.id}: ${err instanceof Error ? err.message : String(err)}` });
+			setSweepPhase(lease, { kind: "failed", why: `${family.id}: ${err instanceof Error ? err.message : String(err)}` });
 		}
-	};
+	});
 
 	/**
 	 * Write the selected tool's results — sweep included — to the card.
@@ -652,16 +736,16 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * upload to put on RRF's embedded server without being asked. The card
 	 * states the size beside the button.
 	 */
-	const saveSweep = async (): Promise<void> => {
+	const saveSweep = (): Promise<void> => screen.task(async lease => {
 		const n = tool();
-		setSweepPhase({ kind: "saving", tool: n });
+		setSweepPhase(lease, { kind: "saving", tool: n });
 		try {
-			await store.save(n);
-			setSweepPhase({ kind: "saved", tool: n });
+			await lease.hold(store.save(n));
+			setSweepPhase(lease, { kind: "saved", tool: n });
 		} catch (err) {
-			setSweepPhase({ kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
+			setSweepPhase(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
 		}
-	};
+	});
 
 	/**
 	 * Changing tool changes which captures exist, so the selections reset with
@@ -700,14 +784,14 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *      could fire a write, the control has already reverted to unarmed.
 	 */
 	const setTool = (next: number): void => {
-		setToolNow(next);
+		setToolNow(now(), next);
 		setCapturePick(null);
 		// The pick is dropped as well, though it is not what keeps a selection
 		// off the wrong tool — `selection` resolving against the tool on screen
 		// is (shaping/selection.ts). Dropping it is what makes the tap itself
 		// per-tool: a spec both tools happen to rank would otherwise read as
 		// having been tapped on a head nobody tapped it on.
-		setSpecPick(null);
+		setSpecPick(now(), null);
 		disarmAll();
 	};
 
@@ -718,7 +802,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * tools exist — and it did nothing for the tools the operator was not
 	 * looking at, which is most of the status card.
 	 */
-	const [revision, setRevision] = createSignal(0);
+	const [revision, setRevision] = session.kept(0);
 	const loaded = new Set<number>();
 	let lastRevision = -1;
 	createEffect(() => {
@@ -790,7 +874,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	/** Tap a row: the sole route to a pick, and it takes a SPEC rather than a
 	 *  key, so no card is in a position to spell one that names nothing. */
 	const select = (spec: ShaperSpec): void => {
-		setSpecPick(specKey(spec));
+		setSpecPick(now(), specKey(spec));
 	};
 
 	/** Whether this spec is the selected one — asked by the Candidates table of
@@ -810,18 +894,18 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * the card is not one this build understands". Collapsing them would make a
 	 * transient worker failure look like a corrupt file.
 	 */
-	const [problem, setProblem] = createSignal("");
+	const [problem, setProblem] = session.signal("");
 
 	/**
-	 * The selected tool's accelerometer, as the M955/M956 builders address one,
-	 * or null when config names none for it.
+	 * What the selected tool's accelerometer setting resolves to on this
+	 * machine: an address as its firmware's M955/M956 take one, or why not.
 	 *
-	 * The SAME derivation the accel service uses (shaping/accelService.ts), not
-	 * a second `parseAccelAddr` call: one address, two readers. Internal — a
+	 * The SAME derivation the accel service uses (compose/accelService.ts), not
+	 * a second `resolveAccel` call: one resolution, two readers. Internal — a
 	 * card that wants the address asks `ctx.service("accel")` for it, so there
 	 * is one answer on the screen rather than one per service.
 	 */
-	const accelFor = (n: number): ReturnType<typeof accelAddrFor> => accelAddrFor(base, n);
+	const accelResolution = (n: number): AccelResolution => accelResolutionFor(base, n);
 
 	/**
 	 * May the machine move for this tool right now, and if not, why?
@@ -834,26 +918,116 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *
 	 * The one refusal this constructs itself is `no-accelerometer` with an EMPTY
 	 * address, which is not a machine verdict but a missing setting: with no
-	 * `accelByTool` entry there is no address to ask the board about. The copy
-	 * table (shaping/copy.ts) answers that case in its own words.
+	 * usable `accelByTool` entry there is no address to ask the board about. The
+	 * copy table (shaping/copy.ts) answers that case in its own words.
+	 *
+	 * Every other unresolved case — a setting that names a board with no sensor,
+	 * a board that has not said which firmware it runs — goes to `read` with the
+	 * rest, so it is reported in the same order as the machine's own refusals.
 	 */
 	const gate = createMemo((): Refusal | null => {
-		const addr = accelFor(tool());
-		if (addr === null) return { kind: "no-accelerometer", addr: "" };
-		const read = Preconditions.read(base.om.om, base.config.config.shaping, addr, Date.now());
+		const sensor = accelResolution(tool());
+		if (!sensor.ok && (sensor.why.kind === "unmapped" || sensor.why.kind === "malformed")) {
+			return { kind: "no-accelerometer", addr: "" };
+		}
+		const read = Preconditions.read(base.om.om, base.config.config.shaping, sensor, Date.now());
 		return read.ok ? null : read.refusal;
 	});
 
 	/**
-	 * What `tpost<N>.g` has to say about shaping, read ONLY when the operator
-	 * opens that tool's row.
+	 * What `tpost<N>.g` has to say about shaping: the screen's copy of a file on
+	 * the card, one entry per tool.
 	 *
-	 * Lazily, and that is the whole design: a four-tool machine would otherwise
-	 * cost four downloads on mount, on a board whose HTTP server tolerates very
-	 * few requests, to fill a column most sessions never look at.
+	 * Every tool's file is read on load, on a connection and on Reload, for the
+	 * status card's table (`every-tools-tpost-is-read-into-the-one-copy`,
+	 * below). After an action, only the selected tool's file and a file this
+	 * app wrote are read again: a four-tool machine would otherwise cost four
+	 * downloads at every check, on a board whose HTTP server tolerates very few
+	 * requests.
+	 *
+	 * `kept`, not a session signal: this is what the card says, and a RESET does
+	 * not change the card. It is read again after one (the check effect below),
+	 * and the last reading stands until that answer arrives.
+	 *
+	 * @invariant the-tpost-reading-is-the-latest-read
+	 * @rung 7  sole-constructor — the copy lives in `macroReads`
+	 *          (util/latestRead.ts), which is handed the signal and returns no
+	 *          setter. A reading is stored only by the function `begin` hands
+	 *          a read that is going out, and that function is dead once a later
+	 *          read of the tool begins or the copy is forgotten. So a slow read
+	 *          cannot land over a later one, and a read from a connection that
+	 *          has gone cannot land at all: the disconnect's `forgetAll`
+	 *          empties the copy and retires the reads in one call.
+	 *          test/shaping-configured-read.test.ts answers two reads in the
+	 *          wrong order, and answers one after a disconnect
+	 * @why every action that can change the file is followed by a read (#286),
+	 *      so two reads are often out at once. The older one landing last
+	 *      would put back a file the card no longer holds. And a disconnect
+	 *      emptied the copy while the old connection's read was still out,
+	 *      which then showed the old machine's line on the new connection
+	 * @limit this is about the one copy. Nothing stops a new flow downloading
+	 *        `toolMacroPath` for itself and holding a second one; a type for
+	 *        the macro's text that only `checkMacro` can make would
 	 */
-	const [macros, setMacros] = createStore<Record<number, MacroRead>>({});
-	const macroFor = (n: number): MacroRead => macros[n] ?? { kind: "closed" };
+	const macroReads = latestRead<MacroRead>(session.kept<Readonly<Record<number, MacroRead>>>({}));
+	const macroFor = (n: number): MacroRead => macroReads.get(n) ?? { kind: "unread" };
+	/**
+	 * Read a tool's macro from the card and hold what it says.
+	 *
+	 * The reading on screen stays until the answer is in: only a tool nobody
+	 * has read shows `reading`, so a check after an action that did not write
+	 * the file does not blank a line that is most often still true.
+	 */
+	const checkMacro = async (n: number): Promise<void> => {
+		const land = macroReads.begin(n);
+		if (macroFor(n).kind === "unread") land({ kind: "reading" });
+		try {
+			// The line and its comment, from one text (shaping/toolMacro.ts
+			// `macroReadOf`).
+			land(macroReadOf(await base.connector.download(toolMacroPath(n))));
+		} catch (err) {
+			// A tool with no post-select macro is ordinary, and is not the same
+			// news as a transfer that failed — the operator can create the one
+			// and can only retry the other.
+			land(err instanceof FileNotFoundError ? { kind: "absent" } : { kind: "unreadable" });
+		}
+	};
+	/**
+	 * This app's write of a tool's macro has just ended, whichever way.
+	 *
+	 * What the screen held was read before the write, and so was every read
+	 * still out: both go. Nothing is put in their place — the line this app
+	 * sent is what it MEANT the file to hold, not what the file holds. The
+	 * count is an input of the check effect (below), which reads the file
+	 * again: at once if nothing is under way, else when that ends.
+	 *
+	 * @invariant configured-after-a-write-is-a-read-made-after-it
+	 * @rung 6  choke-point — `applyShaper` is the one flow that uploads
+	 *          `toolMacroPath`, and it calls this in the `finally` of that
+	 *          upload. `forget` (util/latestRead.ts) empties the tool's copy
+	 *          and retires the reads out for it in one call, so the next value
+	 *          the copy can hold comes from a read begun after this.
+	 *          test/shaping-configured-read.test.ts resets the screen while
+	 *          the upload is on the wire, on a card that does not keep the
+	 *          write
+	 * @why a RESET during the upload read the old file and ended the apply's
+	 *      hold on the screen, so no check followed the write. The apply then
+	 *      stored the line it had sent as the file's reading (#286)
+	 * @debt a NEW flow that uploads the macro must call this itself. Promote
+	 *       with `the-tpost-file-is-checked-after-every-action`'s promotion:
+	 *       hand the connector's write methods out only inside
+	 *       `Epoch.commit`'s `effect`, and make this part of that step
+	 */
+	const [macroWrites, setMacroWrites] = session.kept(0);
+	/** The tools whose file this app wrote and has not read since. The check
+	 *  effect reads each of them, whichever tool is selected: the table shows
+	 *  every tool's row, and SAVE may be for any of them. */
+	const writtenUnread = new Set<number>();
+	const macroWritten = (n: number): void => {
+		macroReads.forget(n);
+		writtenUnread.add(n);
+		setMacroWrites(writes => writes + 1);
+	};
 
 /**
 	 * What installing a shaper is doing right now.
@@ -864,7 +1038,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * would take away the only confirmation the operator gets that the machine
 	 * will still be shaped after the next toolchange.
 	 */
-	const [applyState, setApplyState] = createSignal<ApplyState>({ kind: "idle" });
+	const [applyState, setApplyState] = session.signal<ApplyState>({ kind: "idle" });
 
 	/**
 	 * Install a shaper, one of the two ways there are.
@@ -884,40 +1058,115 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * at the next toolchange or changed their machine permanently by accident,
 	 * and neither is recoverable by looking at the screen afterwards.
 	 */
-	const applyShaper = async (n: number, spec: ShaperSpec, how: "send" | "macro"): Promise<void> => {
-		if (applyState().kind === "working") return;
+	/**
+	 * @invariant a-board-effect-is-always-recorded
+	 * @rung 6  choke-point — the three flows here that change the board or
+	 *          the card (`applyShaper`, `saveMeasurement`, `saveVerified`) run
+	 *          through `Epoch.commit` (util/epoch.ts), which is the one place
+	 *          the order is written: `prepare` is held on the lease, then
+	 *          `effect` and `record` run to the end and are handed NO lease —
+	 *          so there is nothing in their scope to stop them with — and only
+	 *          `screen` gets the lease back. A RESET during `prepare` ends the
+	 *          flow with nothing changed; a RESET after it cannot stop the
+	 *          record. test/shaping-supersede.test.ts holds the effect open
+	 *          across a RESET, lets the board accept it, and reads the store,
+	 *          the macro cache and the uploads; test/epoch.test.ts pins
+	 *          `commit` itself
+	 * @why RESET supersedes what is in flight, and a flow that stopped dead on
+	 *      being superseded left an M593 on the machine, or a rewritten
+	 *      tpost<N>.g on the card, with no record of it anywhere and nothing
+	 *      on the reset screen to say so
+	 * @note `applyShaper` has an effect and NO record step. What it changes
+	 *       is the board's shaper or the tool's tpost file, and each of those
+	 *       is its own record: the screen reads RUNNING from the board and
+	 *       SAVED from the file. The results file is not written by an apply
+	 *       (Gabe, 2026-12-10, #286: "remove it, the machine is the source.";
+	 *       shaping/results.ts `the-results-file-holds-no-applied-record`).
+	 *       It still runs through `commit`, for `prepare`'s rule: a RESET
+	 *       before the change ends the apply with nothing done
+	 * @note a RUN is the fourth thing that changes the board's shaper, and it
+	 *       is not one of these flows: it is `Procedure.run`, which has no
+	 *       lease at all. What it changes is NOT written down anywhere: the
+	 *       board reports its own shaper, and the screen's RUNNING line reads that
+	 *       and nothing else (#258, #286, shaping/shapingOff.ts)
+	 * @debt nothing makes a NEW board-changing flow use `commit` rather than
+	 *       `task` — a new bypass route, which is what rung 6 fails to.
+	 *       Promote to 7 by handing the connector's write methods to this
+	 *       service only inside `commit`'s `effect`, so a write outside one
+	 *       does not compile
+	 */
+	const applyShaper = (n: number, spec: ShaperSpec, how: "send" | "macro"): Promise<void> => {
+		if (applyState().kind === "working") return Promise.resolve();
 		const line = cmd.inputShaping(spec);
-		setApplyState({ kind: "working", how });
-		try {
-			if (how === "send") {
-				await base.connector.sendCode(line);
-			} else {
-				const path = toolMacroPath(n);
+		const path = toolMacroPath(n);
+		return screen.commit({
+			// Before anything on the board has changed. A RESET in here ends
+			// the apply with nothing done — so a second apply started after the
+			// RESET is the only one that goes on to change the machine.
+			prepare: async (lease): Promise<string | null> => {
+				setApplyState(lease, { kind: "working", how });
+				if (how === "send") return null;
 				// Read-modify-write against the file that is there NOW. Never a
 				// cached copy: `macroFor` may hold a line read minutes ago, and
 				// writing a whole file back from a stale read would silently
 				// discard anything edited in between.
-				let text = "";
 				try {
-					text = await base.connector.download(path);
+					return await base.connector.download(path);
 				} catch (err) {
 					// A tool with no post-select macro is an ordinary machine, so
 					// this creates one. Any other failure is a transfer to retry
 					// and must not be turned into an overwrite of a file we could
 					// not read.
 					if (!(err instanceof FileNotFoundError)) throw err;
-					text = `; created by dwc-ng for T${n}\n`;
+					return `; created by dwc-ng for T${n}\n`;
 				}
-				await base.connector.upload(path, replaceShapingLine(text, line));
-				// The card's own reading of the file is now stale by definition.
-				if (macroFor(n).kind !== "closed") setMacros(n, { kind: "line", line });
-			}
-			store.setApplied(n, spec);
-			await store.save(n);
-			setApplyState({ kind: "done", how, line });
-		} catch (err) {
-			setApplyState({ kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${err instanceof Error ? err.message : String(err)}` });
-		}
+			},
+			// The machine, or the card, changes here.
+			effect: async (text): Promise<void> => {
+				if (text === null) await base.connector.sendCode(line);
+				else {
+					// The line, and beside it the comment the tools table reads
+					// this tool's measured X and Y from: the tool's measurement
+					// as this page holds it now, with its own date. A tool the
+					// card says has no measurement gets no comment, and a stale
+					// one is removed. A tool whose results file this page has
+					// not read, could not read or cannot parse keeps the
+					// comment its file has (shaping/toolMacro.ts
+					// `ShapingNoteWrite`, shaping/store.ts `MeasurementHeld`).
+					const held = store.measurementOf(n);
+					let note: ShapingNoteWrite;
+					switch (held.kind) {
+						case "measured":
+							note = shapingNoteWrite(held.measurement.fingerprint, held.measurement.provenance.kind === "measured" ? held.measurement.provenance.at : null);
+							break;
+						case "none":
+							note = { kind: "remove" };
+							break;
+						case "unknown":
+							note = { kind: "keep" };
+							break;
+					}
+					// Accepted or not, the file may no longer be what was read.
+					try {
+						await base.connector.upload(path, writeShaping(text, line, note));
+					} finally {
+						macroWritten(n);
+					}
+				}
+			},
+			// No `record`: nothing is written down, because the machine is the
+			// record (Gabe, 2026-12-10, #286: "remove it, the machine is the
+			// source."). RUNNING reads the board and SAVED reads the tpost
+			// file, which a SAVE has just asked for again (`macroWritten`). The
+			// results file is not written here at all (shaping/results.ts
+			// `the-results-file-holds-no-applied-record`), so there is no
+			// "changed but not recorded" outcome to report.
+			screen: (lease, outcome) => {
+				setApplyState(lease, outcome.ok
+					? { kind: "done", how, line }
+					: { kind: "failed", why: `${how === "send" ? "sending" : "writing"} ${line}: ${whyOf(outcome.error)}` });
+			},
+		});
 	};
 
 /**
@@ -934,44 +1183,31 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * fingerprints here and are never asserted, so a file cannot claim a shaper
 	 * was verified.
 	 */
-	const saveVerified = async (n: number): Promise<void> => {
+	const saveVerified = (n: number): Promise<void> => {
 		const run = runState();
-		if (run.kind !== "fitted" || run.purpose.kind !== "verify" || run.attribution.kind !== "machine") return;
-		setRunState({ kind: "saving", tool: n });
-		try {
-			store.addVerified(n, verifyAnalysis(run.purpose.baseline, candidateFor(run.purpose.spec, run.purpose.baseline), run.fingerprint));
-			await store.save(n);
-			setRunState({ kind: "saved", tool: n, contributed: run.contributed, total: run.total });
-			setToolNow(n);
-		} catch (err) {
-			setRunState({ kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${err instanceof Error ? err.message : String(err)}` });
-		}
+		if (run.kind !== "fitted" || run.purpose.kind !== "verify" || run.attribution.kind !== "machine") return Promise.resolve();
+		const { purpose, fingerprint, contributed, total } = run;
+		return screen.commit({
+			prepare: lease => { setRunState(lease, { kind: "saving", tool: n }); },
+			effect: async () => {
+				store.addVerified(n, verifyAnalysis(purpose.baseline, candidateFor(purpose.spec, purpose.baseline), fingerprint));
+				await store.save(n);
+			},
+			screen: (lease, outcome) => {
+				if (!outcome.ok) {
+					setRunState(lease, { kind: "failed", why: `could not write ${RESULTS_PATH(n)}: ${whyOf(outcome.error)}` });
+					return;
+				}
+				setRunState(lease, { kind: "saved", tool: n, contributed, total });
+				setToolNow(lease, n);
+			},
+		});
 	};
 
 	// The accelerometer's rate and resolution used to live here. They are
 	// `ctx.service("accel")` now (shaping/accelService.ts): the EAGER Settings
 	// card needs them, and reaching them through THIS service is what dragged
 	// the whole Lab onto every cold load (#126).
-
-	const toggleMacro = (n: number): void => {
-		if (macroFor(n).kind !== "closed") {
-			setMacros(n, { kind: "closed" });
-			return;
-		}
-		setMacros(n, { kind: "reading" });
-		const path = toolMacroPath(n);
-		void (async () => {
-			try {
-				const line = findShapingLine(await base.connector.download(path));
-				setMacros(n, line === null ? { kind: "no-line" } : { kind: "line", line });
-			} catch (err) {
-				// A tool with no post-select macro is ordinary, and is not the same
-				// news as a transfer that failed — the operator can create the one
-				// and can only retry the other.
-				setMacros(n, err instanceof FileNotFoundError ? { kind: "absent" } : { kind: "unreadable" });
-			}
-		})();
-	};
 
 	/**
 	 * Rank the selected tool's fingerprint through the worker.
@@ -982,29 +1218,29 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * with itself. Pure compute: no motion, so the gate does not apply; the only
 	 * precondition is a fingerprint to rank.
 	 */
-	const [ranking, setRanking] = createSignal(false);
-	const rank = async (): Promise<void> => {
+	const [ranking, setRanking] = session.signal(false);
+	const rank = (): Promise<void> => screen.task(async lease => {
 		const n = tool();
 		const fingerprint = fingerprintOf(resultsFor(n));
 		if (fingerprint === null || ranking()) return;
-		setRanking(true);
-		setProblem("");
+		setRanking(lease, true);
+		setProblem(lease, "");
 		try {
 			// The Pareto front, not the top N by residual. A plain slice of the
 			// residual order returned forty rows of ONE shaper on Gabe's
 			// machine (engine/rank.ts `shortlist`), which hid that a trade
 			// between ringing and smoothing existed at all.
-			store.setCandidates(n, shortlist(await useEngine().rank(fingerprint), RANKED_KEPT));
+			store.setCandidates(n, shortlist(await lease.hold(useEngine().rank(fingerprint)), RANKED_KEPT));
 		} catch (err) {
 			// A worker that failed is not a machine that refused, and the
 			// operator has to be able to tell them apart: a silent failure here
 			// reads as "Rank does nothing", which is how the store-proxy clone
 			// bug survived being written.
-			setProblem(`ranking failed: ${err instanceof Error ? err.message : String(err)}`);
+			setProblem(lease, `ranking failed: ${err instanceof Error ? err.message : String(err)}`);
 		} finally {
-			setRanking(false);
+			setRanking(lease, false);
 		}
-	};
+	});
 
 	/* ------------------------------------------------------------ the machine */
 
@@ -1024,56 +1260,222 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *          setter is closed over and never handed out, so "two cards each
 	 *          driving the machine and each reporting over the other" is not
 	 *          expressible. A reporter also stops working once its own run has
-	 *          reported a terminal state, so a late event from an abandoned run
-	 *          cannot overwrite a fresh one's progress
+	 *          ended — by its own terminal report or by ABORT — and it writes
+	 *          through its run's lease (`a-superseded-write-lands-nowhere`), so
+	 *          a late event from an abandoned run cannot overwrite a fresh
+	 *          one's progress
 	 * @why the run this screen starts sends a 200 mm/s G1 with nobody's hand on
 	 *      the jog wheel. Two of them interleaved would each be re-checking the
 	 *      carriage against ITS plan's expected position and finding the other
 	 *      one's move — every step refused, the machine moving anyway, and two
 	 *      restores racing at the end
 	 */
-	const [motion, setMotionNow] = createSignal<MotionState>({ kind: "idle" });
-	let motionAbort: AbortController | null = null;
+	const [motion, setMotion] = session.signal<MotionState>({ kind: "idle" });
 
-	const beginMotion = (): { readonly signal: AbortSignal; readonly report: (state: MotionState) => void } | null => {
+	/**
+	 * The run that holds the slot, as the three things the service may do to it.
+	 *
+	 * `stop` is the operator's (ABORT, RESET): nothing more is sent, the restore
+	 * included. `cancel` is the screen's (it went away): the run ends early and
+	 * the restore still goes out. They are separate values on purpose — one
+	 * skips a restore and one may not — and `end` finishes the run's say over
+	 * the motion slot without touching the machine at all.
+	 */
+	type LiveRun = {
+		readonly stop: SendStop;
+		readonly cancel: AbortController;
+		/**
+		 * The slot's last word from this run: it shows `state`, the slot is
+		 * free, and nothing this run reports afterwards reaches the screen. The
+		 * ONE way a run leaves the slot — its own terminal report and ABORT both
+		 * come through here.
+		 */
+		readonly end: (state: MotionState) => void;
+	};
+	let current: LiveRun | null = null;
+
+	/**
+	 * A run's handle on the screen: the only writer of the motion slot, the
+	 * only route by which a run's captures become a batch, and the two signals
+	 * that end it.
+	 */
+	type MotionSlot = {
+		readonly signal: AbortSignal;
+		/** Read-only here: tripping it is control/machineAbort.ts's alone. */
+		readonly stop: SendStop;
+		readonly report: (state: MotionState) => void;
+		/**
+		 * Hand over what THIS run measured.
+		 *
+		 * On the slot and not on the service, so that a superseded run has
+		 * nowhere to deliver to: the batch writer is reachable only through a
+		 * slot, and it writes through the run's lease — dead after a RESET, and
+		 * dead once a NEWER run has taken the slot. An aborted run with nothing
+		 * newer after it still delivers, which is what the old Cancel did with
+		 * a stopped run's partial captures.
+		 */
+		readonly fitted: (records: readonly CaptureRecord[], purpose?: BatchPurpose, under?: Conditions | null) => void;
+		/**
+		 * Bytes this run already paid for, put where the Decay card looks.
+		 *
+		 * On the slot for the reason `fitted` is, with one difference: it is
+		 * dead after a RESET and NOT after a newer run. A file's bytes and its
+		 * fit are true whichever run is on screen; they are only unwanted on a
+		 * screen that was reset, which is to show no fit at all (#278).
+		 */
+		readonly remember: (file: string, csv: string, fit: Mode | NoFit) => void;
+		/**
+		 * This run wrote capture files, so the listing is out of date: read it
+		 * again. Not after a RESET — a reset screen has asked for no listing,
+		 * and a dropped run asking for one would be RESET's own request to the
+		 * board, a moment late.
+		 */
+		readonly listingChanged: () => void;
+	};
+
+	const beginMotion = (): MotionSlot | null => {
 		if (motionBusy(motion())) return null;
-		const controller = new AbortController();
-		motionAbort = controller;
-		let live = true;
+		// A new run supersedes the last one: whatever that run, or an ABORT of
+		// it, still has in flight writes nowhere from here on.
+		const lease = runs.advance();
+		// The session this run began in, for what must outlive a newer run but
+		// not a RESET (`remember`, `listingChanged`).
+		const begunIn = now();
+		const cancel = new AbortController();
+		const stop = new SendStop();
+		let reporting = true;
+		const run: LiveRun = {
+			stop,
+			cancel,
+			end: (state: MotionState): void => {
+				reporting = false;
+				if (current === run) current = null;
+				setMotion(lease, state);
+			},
+		};
+		current = run;
+		// A new run is a new subject: what the last ABORT did is no longer the
+		// thing to read under the bar.
+		setAbortState(lease, { kind: "idle" });
 		return {
-			signal: controller.signal,
+			signal: cancel.signal,
+			stop,
 			report: (state: MotionState): void => {
-				if (!live) return;
-				setMotionNow(state);
+				if (!reporting) return;
 				// A run that has reported a terminal state is finished with the
 				// slot. Freeing it here rather than in the caller means a caller
 				// that forgot cannot leave the screen unable to run again.
-				if (!motionBusy(state)) {
-					live = false;
-					if (motionAbort === controller) motionAbort = null;
-				}
+				if (motionBusy(state)) setMotion(lease, state);
+				else run.end(state);
+			},
+			fitted: (records, purpose = { kind: "baseline" }, under = null): void => {
+				setFitted(lease, records, purpose, under);
+			},
+			remember: (file, csv, fit): void => {
+				begunIn.write(() => {
+					const ref = boardRef(file);
+					loader.remember(ref, csv);
+					fitCache.remember(ref.key, fit);
+				});
+			},
+			listingChanged: (): void => {
+				begunIn.write(refreshBoard);
 			},
 		};
 	};
 
-	/**
-	 * Stop the run. Both cancellation routes end in `Procedure.run`'s `finally`,
-	 * so the shaper still goes back — the abort is checked between steps and
-	 * inside the capture wait, and neither path can skip the restore.
-	 */
-	const cancelMotion = (): void => {
-		motionAbort?.abort();
-	};
-
 	// A screen that goes away takes its run with it. Services die with their
 	// screen (see the module header), and an unattended run whose progress
-	// nobody can see is worse than a cancelled one — the restore is sent either
-	// way, because the abort reaches the generator's `finally`.
-	onCleanup(cancelMotion);
+	// nobody can see is worse than a cancelled one. This is `cancel` and not
+	// `stop`: nobody asked for the machine to be left as it is, so the restore
+	// is sent — the abort reaches the generator's `finally`.
+	//
+	// It is also the ONLY cancel left. The Capture card's own Cancel button was
+	// removed (Gabe, 2026-12-09, #254: "Remove it"); ABORT and RESET below are
+	// what the operator has instead.
+	onCleanup(() => current?.cancel.abort());
+
+	/**
+	 * What ABORT is doing or did. Its own signal, like `applyState`: it is a
+	 * fact about the machine, and it has to be sayable when no run exists.
+	 */
+	const [abortState, setAbortState] = session.signal<AbortState>({ kind: "idle" });
+
+	/**
+	 * ABORT: stop all machine motion (Gabe, 2026-12-09, #254).
+	 *
+	 * Always callable — there is no state it refuses in, which is the ruling
+	 * ("cancel should cancel, period"). In order, and the first three are
+	 * synchronous:
+	 *
+	 *  1. every armed confirm is disarmed, so the next click cannot start a run;
+	 *  2. this tab's run, if there is one, is stopped — it sends nothing more,
+	 *     and NOT its restore, which is a tool change and a move
+	 *     (control/machineAbort.ts trips it before the code goes out);
+	 *  3. the screen shows that run as ended by ABORT, from the tally it had
+	 *     itself reported, and the slot is free — in EVERY state, the browser's
+	 *     own fitting included (`stoppedShort` cannot return a busy state). Not
+	 *     when the run notices: a run stuck on a board that is not answering
+	 *     never would;
+	 *  4. the firmware line's stop command is sent, through the same connector
+	 *     every other code uses — so the dev write guard applies to it.
+	 *
+	 * What the board answers is written through a lease on the run generation
+	 * ABORT was pressed in. A run started before the answer arrives, or a RESET,
+	 * supersedes it: the answer is about a run that is no longer on the screen.
+	 */
+	const abort = async (): Promise<void> => {
+		disarmAll();
+		const run = current;
+		const lease = runs.lease();
+		const sending = abortMachine(
+			{ connector: base.connector, om: base.om.om },
+			run === null ? [] : [run.stop],
+			state => { setAbortState(lease, state); },
+		);
+		const rest = stoppedShort(motion(), "abort");
+		if (run === null) setMotion(lease, rest);
+		else run.end(rest);
+		await sending;
+	};
+
+	/**
+	 * RESET: put the screen back to what a fresh page load shows, and send the
+	 * machine NOTHING (Gabe, 2026-12-09, #254 and #278).
+	 *
+	 * This is `resetScreen` (shaping/screenReset.ts) and nothing beside it:
+	 * what a reset does and in what order are decided there, in a module that
+	 * is handed these four members and no connector (`reset-sends-nothing`).
+	 * So nothing is added HERE — a line after the call would be a line that
+	 * can reach `base.connector`.
+	 *
+	 * There is no list of things to clear, here or there. `restart` is the
+	 * session's own: every `session.signal` and `session.held` above goes back
+	 * to how it began, because the session made it
+	 * (`reset-leaves-a-fresh-screen`).
+	 */
+	const reset = (): void => resetScreen({
+		disarm: disarmAll,
+		motion,
+		dropRun: (): boolean => {
+			const run = current;
+			if (run === null) return false;
+			abandonRun(run.stop);
+			current = null;
+			return true;
+		},
+		// Everything in flight from before this point — a run's reports and its
+		// fit, an apply, a rank, a save, an ABORT's answer — writes nowhere
+		// from here on (`a-superseded-write-lands-nowhere`), and every piece of
+		// session state is as a fresh load starts it.
+		restart: () => { session.restart(); },
+		setMotion: state => { setMotion(now(), state); },
+	});
 
 	/**
 	 * Hand a finished measure run's captures to the batch state the Decay card
-	 * already reports and saves from.
+	 * already reports and saves from. Reached only through a run's own slot
+	 * (`MotionSlot.fitted` above) — it is not a member of the service.
 	 *
 	 * Two states rather than one, on purpose. `MotionState` is what the MACHINE
 	 * did; `BatchState` is what the MEASUREMENT came to, and it is the thing
@@ -1082,12 +1484,13 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * fitted, and fitting them is not a motion.
 	 */
 	const setFitted = (
+		lease: Lease,
 		records: readonly CaptureRecord[],
 		purpose: BatchPurpose = { kind: "baseline" },
 		under: Conditions | null = null,
 	): void => {
 		const fingerprint = aggregate(records.map(r => ({ axis: r.axis, fit: r.fit })));
-		setRunState({
+		setRunState(lease, {
 			kind: "fitted",
 			fingerprint,
 			purpose,
@@ -1122,7 +1525,8 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * The machine in front of the operator, as the evidence layer's two facts.
 	 *
 	 * On the SERVICE and not in a card, for the reason `fullStepFor` is: a card
-	 * that read `move.travelAcceleration` for itself would be a second
+	 * that read the travel acceleration for itself (`move.travelAcceleration`
+	 * on 3.6, `move.motionSystems[0]` on 3.7) would be a second
 	 * derivation of the number a stored measurement is checked against, and the
 	 * two would eventually disagree about whether a fingerprint is current.
 	 * `travelAcceleration` is the same sole reader `Preconditions.read` uses to
@@ -1130,13 +1534,6 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * with come off one expression.
 	 */
 	const machineNow = (): MachineNow => ({ tool: tool(), accelMmPerS2: travelAcceleration(base.om.om) });
-
-	/** Bytes a run already paid for, put where the Decay card looks. */
-	const rememberCapture = (file: string, csv: string, fit: Mode | NoFit): void => {
-		const ref = boardRef(file);
-		loader.remember(ref, csv);
-		fitCache.remember(ref.key, fit);
-	};
 
 	/**
 	 * Which cards on THIS screen can actually carry out which step.
@@ -1152,7 +1549,7 @@ export function shapingService(base: ServiceBaseCtx) {
 	 * operator's, and a Shaping screen they have removed the Capture card from
 	 * genuinely cannot measure. Saying which card does it is the useful answer.
 	 */
-	const [offered, setOffered] = createSignal<readonly ShapingStep[]>([]);
+	const [offered, setOffered] = session.kept<readonly ShapingStep[]>([]);
 	const handlers = new Map<ShapingStep, () => void>();
 	const offer = (step: ShapingStep, run: () => void): (() => void) => {
 		handlers.set(step, run);
@@ -1173,6 +1570,127 @@ export function shapingService(base: ServiceBaseCtx) {
 	// special case for the one step that is always available.
 	offer("rank", () => void rank());
 
+	/**
+	 * CHECK THE FILE: read the selected tool's `tpost<N>.g` again at every
+	 * moment it may have changed, or the screen's copy of it may be old.
+	 *
+	 * Gabe, 2026-12-09 (#286): "the truth needs to be represented, so on screen
+	 * load we check, after a send, we check, any action that should change the
+	 * setting on the tool or the file, should check both the tool and the file".
+	 * The TOOL's half is `move.shaping`, which the object model streams, so it
+	 * needs no read. This is the file's half.
+	 *
+	 * The moments are this effect's inputs, and there is no list of call sites
+	 * beside it: a connection, the selected tool, Reload (`revision`), RESET
+	 * (`session.generation`), this app's write of the file ending
+	 * (`macroWrites`), and `acting` going false — which is a Measure,
+	 * Sweep or Verify ending or being stopped, an Apply by either act
+	 * finishing, and an ABORT's answer arriving. Nothing is read WHILE one of
+	 * those is under way: the board is busy, and the answer would be old at
+	 * once.
+	 *
+	 * One download per check, of one small file, and never on a timer.
+	 *
+	 * @invariant the-tpost-file-is-checked-after-every-action
+	 * @rung 6  choke-point — the flows that change the board's shaper or the
+	 *          macro all show themselves in `motion`, `applyState` or
+	 *          `abortState`, and this effect reads all three through `acting`.
+	 *          test/shaping-configured-read.test.ts drives load, tool select,
+	 *          both applies, a run's end, Reload and RESET
+	 * @why the screen showed a shaper from this app's own note of what it once
+	 *      did (#286). A file edited by hand, a write the card did not keep, or
+	 *      a run that changed the board left the screen stating something the
+	 *      machine did not hold, with nothing to correct it until a reload
+	 * @debt a NEW flow that changes the macro and is not one of those three
+	 *       signals is not followed by a check — a new bypass route. Promote
+	 *       by making the check part of `Epoch.commit`'s `screen` step
+	 */
+	const acting = createMemo((): boolean =>
+		motionBusy(motion()) || applyState().kind === "working" || abortState().kind === "sending");
+	createEffect(() => {
+		// Tracked, never compared: each is a reason to read again.
+		revision();
+		session.generation();
+		macroWrites();
+		if (!base.connected()) {
+			// A new connection may be a different machine. Its files are not
+			// these, and neither is the answer to a read still out.
+			macroReads.forgetAll();
+			writtenUnread.clear();
+			return;
+		}
+		const n = tool();
+		if (acting()) return;
+		// The selected tool, and any tool whose file this app has written
+		// since it was last read: SAVE may be for a tool that is not selected.
+		const due = [n, ...[...writtenUnread].filter(written => written !== n)];
+		writtenUnread.clear();
+		untrack(() => { for (const each of due) void checkMacro(each); });
+	});
+
+	/**
+	 * THE OTHER TOOLS' FILES: the status card's table has a row for every
+	 * tool, and each row is that tool's `tpost<N>.g` (Gabe, 2026-12-10, #286:
+	 * "back in the table should be values written to the tpost file").
+	 *
+	 * The effect above reads the SELECTED tool's file at every moment it may
+	 * have changed. This one reads every other tool's, at the three moments
+	 * the owner approved for them: screen load, a connection, and Reload
+	 * (`revision`). A tool that appears in the object model later is read
+	 * when it appears. One at a time, in tool order, and never on a timer:
+	 * the board's HTTP server tolerates very few requests.
+	 *
+	 * Both effects store through `checkMacro`, into the one copy
+	 * (`macroReads`). There is no second cache.
+	 *
+	 * @invariant every-tools-tpost-is-read-into-the-one-copy
+	 * @rung 6  choke-point — `checkMacro` is the one function that downloads
+	 *          `toolMacroPath` for the screen and the one writer of
+	 *          `macroReads`; this effect and the one above are its two
+	 *          callers. test/shaping-tpost-table-reads.test.ts drives load,
+	 *          Reload, a reconnect, tool select and a SAVE for a tool that is
+	 *          not selected, and counts the downloads
+	 * @why the copy held the selected tool's file alone, so a table with a
+	 *      row per tool had nothing to show for the others
+	 * @debt the selected tool's read and this walk are two readers, so two
+	 *       tpost downloads can be out at once. Promote by one queue for
+	 *       every read of the card that this service makes
+	 */
+	const otherTools = createMemo((): readonly number[] => {
+		const selected = tool();
+		return (base.om.om.tools ?? []).flatMap(t => (t === null || t.number === selected ? [] : [t.number]));
+	}, [], { equals: (a, b) => a.length === b.length && a.every((n, i) => n === b[i]) });
+	const walked = new Set<number>();
+	let walkedRevision = -1;
+	let walk = 0;
+	createEffect(() => {
+		const rev = revision();
+		if (!base.connected()) {
+			walked.clear();
+			walkedRevision = -1;
+			walk += 1;
+			return;
+		}
+		// A new revision reads every other tool again. A re-run caused by the
+		// tool list or the selection reads only a file not read on this
+		// connection: the newly selected tool is the effect above's.
+		if (rev !== walkedRevision) walked.clear();
+		walkedRevision = rev;
+		const selected = untrack(tool);
+		walked.add(selected);
+		const due = otherTools().filter(n => !walked.has(n));
+		if (due.length === 0) return;
+		for (const n of due) walked.add(n);
+		const mine = ++walk;
+		void (async () => {
+			for (const n of due) {
+				// A disconnect, or a later walk, ends this one.
+				if (mine !== walk || !untrack(base.connected)) return;
+				await checkMacro(n);
+			}
+		})();
+	});
+
 	/** Re-read every tool's file from the card. The results live in files the
 	 *  operator can also edit or copy in, exactly like the height map.
 	 *
@@ -1182,21 +1700,25 @@ export function shapingService(base: ServiceBaseCtx) {
 	 *  already exists is the ordinary way these files change, and a reload that
 	 *  kept either would show yesterday's ring-down under today's file name. */
 	const reload = (): void => {
-		loader.forget();
-		fitCache.forget();
+		forgetCaptures();
 		setRevision(r => r + 1);
 	};
 
 	return {
 		store, tool, setTool, resultsFor, reload,
-		motion, beginMotion, cancelMotion, setFitted, rememberCapture,
+		motion, beginMotion, abort, abortState, reset,
+		// Which session of the screen this is: a new value after every RESET.
+		// The Lab's loader keys every card body on it (cards/ShapingCards.tsx
+		// `ShapingSessionScope`), so a card's own signals and charts are
+		// thrown away with the session rather than cleared one by one.
+		session: session.generation,
 		results: (): ToolResults => resultsFor(tool()),
-		capturePick, setCapturePick, imports, addImport, loadCapture: loader.text,
+		capturePick, setCapturePick, imports, beginImport, loadCapture: loader.text,
 		board, boardState, boardError, wantBoard, refreshBoard, liveness,
 		runState, fitCaptures, saveMeasurement, clearRun, machineNow,
 		fits, families, fullStepFor, sweepState, sweepHeld, buildSweep, saveSweep,
 		selection, select, isSelected, specPick,
-		gate, macroFor, toggleMacro, rank, ranking, problem, offer, runStep,
+		gate, macroFor, rank, ranking, problem, offer, runStep,
 		applyShaper, applyState, saveVerified,
 		offers: (step: ShapingStep): boolean => offered().includes(step),
 		// Whether a step's OWNING card is on the screen at all, which is a

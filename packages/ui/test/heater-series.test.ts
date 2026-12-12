@@ -2,6 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { heaterSeries, BED_COLOR, CHAMBER_COLOR, TOOL_COLORS } from "../src/om/heaterSeries.ts";
 import type { Heater, Tool } from "../src/om/types.ts";
+import { bedChamberHeatersOf } from "../src/om/bedChamberHeaters.ts";
+
+/** A 3.6.3 board's bed and chamber arrays, read the one way the app reads them
+ *  (om/bedChamberHeaters.ts); the 3.7 shape is bed-chamber-heaters.test.ts's. */
+const on36 = (bedHeaters: number[], chamberHeaters: number[]) =>
+	bedChamberHeatersOf({ boards: [{ firmwareVersion: "3.6.3" }], heat: { bedHeaters, chamberHeaters, heaters: [] } } as never);
 
 const heater = (): Heater => ({ active: 0, standby: 0, current: 20, max: 300, state: "off" });
 
@@ -11,8 +17,7 @@ const tool = (number: number, name: string, heaters: number[]): Tool =>
 /** Gabe's toolchanger: bed on heater 0, four tools on heaters 1-4. */
 const toolchanger = {
 	heaters: [heater(), heater(), heater(), heater(), heater()],
-	bedHeaters: [0, -1, -1],
-	chamberHeaters: [-1],
+	bedChamber: on36([0, -1, -1], [-1]),
 	tools: [
 		tool(0, "T0", [1]),
 		tool(1, "T1", [2]),
@@ -54,8 +59,7 @@ test("tool colours start at the top of the palette even though the bed holds ind
 test("a bed at a non-zero index still does not shift the tool palette", () => {
 	const series = heaterSeries({
 		heaters: [heater(), heater(), heater()],
-		bedHeaters: [2],
-		chamberHeaters: [],
+		bedChamber: on36([2], []),
 		tools: [tool(0, "T0", [0]), tool(1, "T1", [1])],
 	}, {}, "dark");
 	assert.deepEqual(series.map(s => s.stroke), [TOOL_COLORS[0], TOOL_COLORS[1], BED_COLOR]);
@@ -71,8 +75,7 @@ test("tool heaters take their tool's name", () => {
 test("an unnamed tool falls back to its number, not the heater index", () => {
 	const series = heaterSeries({
 		heaters: [heater(), heater()],
-		bedHeaters: [0],
-		chamberHeaters: [],
+		bedChamber: on36([0], []),
 		tools: [tool(3, "", [1])],
 	}, {}, "dark");
 	assert.equal(series[1]!.label, "Tool 3");
@@ -81,8 +84,7 @@ test("an unnamed tool falls back to its number, not the heater index", () => {
 test("a heater belonging to no tool is labelled by its own index", () => {
 	const series = heaterSeries({
 		heaters: [heater(), heater()],
-		bedHeaters: [0],
-		chamberHeaters: [],
+		bedChamber: on36([0], []),
 		tools: [],
 	}, {}, "dark");
 	assert.equal(series[1]!.label, "Heater 1");
@@ -91,8 +93,7 @@ test("a heater belonging to no tool is labelled by its own index", () => {
 test("a chamber heater is named and coloured as a chamber, not as a tool", () => {
 	const series = heaterSeries({
 		heaters: [heater(), heater(), heater()],
-		bedHeaters: [0],
-		chamberHeaters: [1],
+		bedChamber: on36([0], [1]),
 		tools: [tool(0, "T0", [2])],
 	}, {}, "dark");
 	assert.deepEqual(series.map(s => s.label), ["Bed", "Chamber", "T0"]);
@@ -111,8 +112,7 @@ test("there is exactly one series per heater, in heater order", () => {
 test("a null heater slot still produces a series so column alignment holds", () => {
 	const series = heaterSeries({
 		heaters: [heater(), null, heater()],
-		bedHeaters: [0],
-		chamberHeaters: [],
+		bedChamber: on36([0], []),
 		tools: [tool(0, "T0", [2])],
 	}, {}, "dark");
 	assert.equal(series.length, 3);
@@ -121,8 +121,7 @@ test("a null heater slot still produces a series so column alignment holds", () 
 test("the sentinel -1 in bedHeaters never marks heater 0 as a bed", () => {
 	const series = heaterSeries({
 		heaters: [heater()],
-		bedHeaters: [-1, -1],
-		chamberHeaters: [-1],
+		bedChamber: on36([-1, -1], [-1]),
 		tools: [tool(0, "T0", [0])],
 	}, {}, "dark");
 	assert.equal(series[0]!.label, "T0");
@@ -133,8 +132,7 @@ test("more tools than palette entries wraps rather than running out", () => {
 	const many = Array.from({ length: TOOL_COLORS.length + 2 }, () => heater());
 	const series = heaterSeries({
 		heaters: many,
-		bedHeaters: [],
-		chamberHeaters: [],
+		bedChamber: on36([], []),
 		tools: many.map((_, i) => tool(i, `T${i}`, [i])),
 	}, {}, "dark");
 	assert.equal(series.length, many.length);

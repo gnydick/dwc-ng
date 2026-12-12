@@ -1,5 +1,6 @@
 import { Show, createMemo } from "solid-js";
 import { useApp } from "../shell/context.ts";
+import { bedChamberHeatersOf, bedChamberNotice } from "../om/bedChamberHeaters.ts";
 import { heaterSeries } from "../om/heaterSeries.ts";
 import { groundOf, theme } from "../shell/theme.ts";
 import { TemperatureChart, type ChartSeries } from "../charts/TemperatureChart.tsx";
@@ -15,18 +16,25 @@ import { TemperatureChart, type ChartSeries } from "../charts/TemperatureChart.t
  */
 export function TemperaturesBody() {
 	const app = useApp();
+	const bedChamber = createMemo(() => bedChamberHeatersOf(app.om.om));
 	const chartSeries = createMemo<ChartSeries[]>(() =>
 		heaterSeries({
 			heaters: app.om.om.heat.heaters,
-			bedHeaters: app.om.om.heat.bedHeaters,
-			chamberHeaters: app.om.om.heat.chamberHeaters,
+			bedChamber: bedChamber(),
 			tools: app.om.om.tools,
 		}, app.config.config.heaterColors, groundOf(theme())),
 	);
 
 	return (
-		<Show when={chartSeries().length} fallback={<p class="job-empty">Waiting…</p>}>
-			<TemperatureChart data={app.temps.data} series={chartSeries()} />
-		</Show>
+		<>
+			{/* Only on a firmware line this build does not know: no line is then
+			    drawn as the bed, and the card says why instead of guessing one. */}
+			<Show when={bedChamberNotice(bedChamber())}>
+				{text => <p class="hint">{text()}</p>}
+			</Show>
+			<Show when={chartSeries().length} fallback={<p class="job-empty">Waiting…</p>}>
+				<TemperatureChart data={app.temps.data} series={chartSeries()} />
+			</Show>
+		</>
 	);
 }

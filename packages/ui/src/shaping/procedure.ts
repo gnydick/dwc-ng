@@ -4,9 +4,10 @@
  * A `Plan` is what the operator asked for: a ring, a speed sweep, or a verify
  * pass with a candidate shaper applied. A `Procedure` is what the machine will
  * actually be sent — a fixed list of steps, each carrying the position the
- * carriage must already be at, plus the restore that puts the machine's shaper
- * back the way it was found. Turning the first into the second is the one
- * place every refusal is decided.
+ * carriage must already be at, plus the restore: the tool the run found on the
+ * carriage, and — for a verify only — the shaper it found. A ring and a sweep
+ * leave shaping OFF (#258). Turning the first into the second is the one place
+ * every refusal is decided.
  *
  * No position-set command appears here or anywhere under `src/shaping/`: the
  * carriage's whereabouts are read from the object model and the plan is
@@ -16,7 +17,8 @@
  */
 
 import type { ConnectorReads, ConnectorWrites, GcodeCommand } from "@dwc-ng/connector";
-import { cmd, type AccelAddr } from "../control/commands.ts";
+import { cmd } from "../control/commands.ts";
+import type { SendStop } from "../control/machineAbort.ts";
 import type { Envelope, ShapingConfig } from "../config/types.ts";
 import type { ObjectModel, Shaping } from "../om/types.ts";
 import { LEAD_IN_S, parseCapture } from "./engine/capture.ts";
@@ -25,7 +27,7 @@ import { DECAY_FLOOR, FIT_DEFAULTS } from "./engine/fit.ts";
 import { hz, mm, mmPerS, seconds, type Hz, type Mm, type MmPerS, type MmPerS2, type Seconds } from "./engine/units.ts";
 import type { Conditions } from "./evidence/evidence.ts";
 import { inside, planarPosition, Preconditions, type Point, type Refusal, type RunPrior } from "./preconditions.ts";
-import { accelerometerOf } from "./accelPresence.ts";
+import { type AccelTarget, accelLabel, accelerometerOf } from "./accelPresence.ts";
 import { ACCEL_DIR } from "./captures.ts";
 
 /** A `Preconditions` read longer ago than this is refused as `stale`. One
@@ -274,20 +276,33 @@ export type StepView = {
 };
 
 /**
+ * What a run that reached its end did about the shaper.
+ *
+ * Two words and not a boolean, because they are two different machines to
+ * print with (#258). `put-back` is a verify: the shaper the run found is on
+ * the board again. `left-off` is a ring or a sweep: the run stated
+ * `M593 P"none"` to measure the bare machine and sent no shaper after it, on
+ * purpose — the operator applies a contender next (Gabe, 2026-12-09: "Stay
+ * off, with a warning").
+ */
+export type ShaperAfterRun = "put-back" | "left-off";
+
+/**
  * What a run tells its watcher.
  *
- * `restored` is the last thing a run that was followed to the end emits. A run
- * the consumer abandons stops wherever it was and the restore still goes out —
- * it just has nobody left to tell.
+ * `restored` is the last thing a run that was followed to the end emits, and
+ * it says what the restore did about the shaper. A run the consumer abandons
+ * stops wherever it was and the restore still goes out — it just has nobody
+ * left to tell.
  *
  * `done` and `failed` are not exclusive: a run can finish every step and THEN
- * fail to put the shaper back. Those are two separate facts about the machine
+ * fail to put the machine back. Those are two separate facts about the machine
  * and are reported as two events rather than collapsed into one verdict.
  */
 export type ProcEvent =
 	| { readonly kind: "step"; readonly index: number; readonly label: string }
 	| { readonly kind: "capture"; readonly file: string; readonly csv: string }
-	| { readonly kind: "restored" }
+	| { readonly kind: "restored"; readonly shaper: ShaperAfterRun }
 	| { readonly kind: "done" }
 	| { readonly kind: "failed"; readonly error: string };
 
@@ -300,12 +315,18 @@ export type RunConnector = Pick<ConnectorReads, "list" | "download"> & Pick<Conn
 
 /**
  * Seams, all optional. `sleep`/`now` exist so the capture budget can be
- * exercised in a test without the suite sleeping for ten seconds; `signal` is
- * for the operator's Cancel, which has to interrupt a poll rather than wait
- * one out. None of them can skip the restore.
+ * exercised in a test without the suite sleeping for ten seconds; `signal`
+ * ends the run early when its screen goes away, and has to interrupt a poll
+ * rather than wait one out. None of those three can skip the restore.
+ *
+ * `stop` is the one thing that can, and it is not a seam: it is the operator's
+ * ABORT or RESET (control/machineAbort.ts, `only-an-operator-stop-skips-a-
+ * restore`). Once it reads stopped this run sends NOTHING more — not the rest
+ * of a step, not the next step, not the restore.
  */
 export type RunOptions = {
 	readonly signal?: AbortSignal;
+	readonly stop?: SendStop;
 	readonly sleep?: (ms: number) => Promise<void>;
 	readonly now?: () => number;
 };
@@ -362,29 +383,43 @@ export class Procedure {
 	readonly #steps: readonly Step[];
 
 	/**
-	 * The commands that put the shaper back as it was found.
+	 * The commands that put the machine back, and what they do about the
+	 * shaper: a verify's prior shaper goes back; a ring and a sweep leave
+	 * shaping off and say so (#258, `shaperAfter`). The tool goes back for
+	 * all three.
 	 *
 	 * @invariant restore-is-structural
 	 * @rung 7  sole-constructor type — this is a `#`-private field of a class
 	 *          whose only constructor is private and whose only producer is
-	 *          `plan`, which always computes it from the `runPrior` its caller
- *          had to supply. There
+	 *          `plan`, which always computes it from the plan and the
+	 *          `runPrior` its caller had to supply. There
 	 *          is no setter, no optional argument and no code path that yields
-	 *          a Procedure with an empty or absent restore, so "was a restore
+	 *          a Procedure with an absent restore, so "was a restore
 	 *          computed?" is not a question a run can be in the wrong answer
-	 *          to. What the field holds is fixed at plan time: recomputing it
+	 *          to. Whether it holds a shaper is not a choice either:
+	 *          `shaperAfter` is total over the plan kinds with a `never`
+	 *          arm, and the word the run reports (`ShaperAfterRun`) comes out
+	 *          of the same arm as the codes, so a run cannot say "put back"
+	 *          over a restore that holds no shaper. What the field holds is
+	 *          fixed at plan time: recomputing it
 	 *          later is not a thing the type offers. `run` sends it from a
 	 *          `finally`, and sends it BEFORE yielding `restored`, so the
 	 *          three ways a run can end early — a thrown send, a refused
 	 *          position check, and a consumer that abandons the generator with
-	 *          `break` or `.return()` — all put the shaper back; the last of
+	 *          `break` or `.return()` — all send it; the last of
 	 *          those works because the awaits complete before execution
 	 *          suspends at that yield, whether or not anyone is still reading.
 	 *          Nothing outside this file can reach these commands to send them
 	 *          itself and skip the `finally`: `preview` renders them as plain
-	 *          strings for display and `sendCode` will not take one
-	 * @why the machine's prior shaper is knowable only BEFORE the run changes
-	 *      it. A restore derived from live state after a verify pass would
+	 *          strings for display and `sendCode` will not take one.
+	 *          ONE exit does not restore, and it is not one of those three: a
+	 *          run the operator stopped with ABORT or RESET (#254). That is
+	 *          decided by `opts.stop`, a `SendStop` only
+	 *          control/machineAbort.ts can trip
+	 *          (`only-an-operator-stop-skips-a-restore`), and such a run yields
+	 *          no `restored`, so the screen reports the machine as not put back
+	 * @why the machine's prior shaper and tool are knowable only BEFORE the
+	 *      run changes them. A restore derived from live state after a verify pass would
 	 *      faithfully re-apply the candidate under test and leave the operator
 	 *      believing the machine was back to baseline — a wrong belief about a
 	 *      setting that changes every subsequent print
@@ -395,15 +430,16 @@ export class Procedure {
 	 *      the shaper off the POLLED object model, which the run's own codes
 	 *      have been changing. Leg 1 states its shaper, the poll catches up
 	 *      during leg 1's several seconds of captures, and leg 2 reads that
-	 *      statement back as the thing to restore to: `none` after a baseline,
-	 *      so the operator's shaper is silently gone; the CANDIDATE after a
-	 *      verify leg, so an unproven shaper is left installed. Both end on
+	 *      statement back as the thing to restore to: the CANDIDATE after a
+	 *      verify leg, so an unproven shaper is left installed under
 	 *      "the machine's shaper is back as it was found" (copy.ts), because
 	 *      the restore was sent and sending it is all the screen can see.
+	 *      (A baseline had the same bug with `none` until #258 stopped it
+	 *      restoring a shaper at all.)
 	 *      Making it an argument forces the caller to say WHICH reading it
 	 *      means, and a run has exactly one to give: the one from before it
 	 *      touched anything.
-	 * @note the SHAPER is the whole of what this puts back, and the other thing
+	 * @note the SHAPER and the TOOL are the whole of what this puts back, and the other thing
 	 *      a run touches — the accelerometer — is deliberately absent rather
 	 *      than forgotten (#43). RRF has no command that cancels an armed M956
 	 *      (reference/duet-gcode.md, M956), so there is nothing this array could
@@ -469,7 +505,7 @@ export class Procedure {
 	}
 
 	/**
-	 * Send the steps, retrieve each capture, and put the shaper back.
+	 * Send the steps, retrieve each capture, and send the restore.
 	 *
 	 * Three things this deliberately does NOT do. It does not correct a
 	 * position: a carriage that is not where the plan expects ends the run,
@@ -487,10 +523,14 @@ export class Procedure {
 	 * whole point of the check is to see what the machine is doing NOW.
 	 */
 	async *run(conn: RunConnector, om: () => ObjectModel, opts: RunOptions = {}): AsyncGenerator<ProcEvent, void, void> {
-		const clock: Clock = { sleep: opts.sleep ?? realSleep, now: opts.now ?? Date.now, signal: opts.signal };
-		// A function, not a narrowed read: the same question is asked again after
+		// Functions, not narrowed reads: the same questions are asked again after
 		// an await, and TypeScript would otherwise carry the first answer forward.
-		const cancelled = (): boolean => opts.signal?.aborted === true;
+		// `halted` is the operator's stop and ends the run with nothing further
+		// sent; `cancelled` is every reason to take no further STEP, of which a
+		// halt is one.
+		const halted = (): boolean => opts.stop?.stopped === true;
+		const cancelled = (): boolean => halted() || opts.signal?.aborted === true;
+		const clock: Clock = { sleep: opts.sleep ?? realSleep, now: opts.now ?? Date.now, cancelled };
 		try {
 			for (const [index, step] of this.#steps.entries()) {
 				if (cancelled()) return;
@@ -525,7 +565,11 @@ export class Procedure {
 				// of whether it records: a recording step gets the budget its own
 				// recording produced, a tool change gets a dock cycle's worth, and
 				// a step that only states a shaper keeps the flat default.
-				const rejected = await sendAll(conn, step.codes, step.sendBudgetMs);
+				const rejected = await sendAll(conn, step.codes, halted, step.sendBudgetMs);
+				// Stopped part-way through the step's codes, or while the last of
+				// them was on the wire. Whatever the transport said about a send
+				// the operator cut short is not this run's failure to report.
+				if (halted()) return;
 
 				if (watching.kind === "none") {
 					if (rejected === null) continue;
@@ -554,9 +598,19 @@ export class Procedure {
 			// suspends at the yield, whether or not anyone is still listening.
 			// Nothing here consults `signal`, because a cancelled run is exactly
 			// the case that must still be undone.
-			const problem = await sendAll(conn, this.#restore.codes, this.#restore.sendBudgetMs);
-			if (problem === null) yield { kind: "restored" };
-			else yield { kind: "failed", error: `restore failed: ${describeSend(problem)}` };
+			//
+			// A HALTED run is the one exception, and it is the operator's own:
+			// ABORT stops the machine and RESET sends it nothing, and this
+			// restore is a tool change and a move (control/machineAbort.ts).
+			// `sendAll` asks again before every code, so a halt that lands while
+			// the restore is going out stops it there — and no `restored` is
+			// yielded for a restore that did not finish, which is what makes the
+			// screen say the machine was not put back.
+			const problem = await sendAll(conn, this.#restore.codes, halted, this.#restore.sendBudgetMs);
+			if (!halted()) {
+				if (problem === null) yield { kind: "restored", shaper: this.#restore.shaper };
+				else yield { kind: "failed", error: `restore failed: ${describeSend(problem)}` };
+			}
 		}
 	}
 
@@ -596,7 +650,7 @@ export class Procedure {
 		// machine's acceleration and the board's sampling rate rather than the
 		// geometry. A pass whose capture cannot be expressed as an M956 is refused
 		// here rather than sent and rejected mid-run, which would leave the
-		// carriage parked halfway through a plan with a shaper still applied.
+		// carriage parked halfway through a plan.
 		// WHAT THE RUN DOES ABOUT THE TOOL, decided here and used three times:
 		// by the step that picks it up, by the origin every later step chains
 		// from, and by the restore that gives it back. One decision, because a
@@ -626,7 +680,7 @@ export class Procedure {
 			proc: new Procedure(
 				now,
 				stepsFor(plan, pre, timed.passes, change, origin),
-				restoreFor(runPrior, change, pre.position, feedOf(topSpeed(plan))),
+				restoreFor(plan, runPrior, change, pre.position, feedOf(topSpeed(plan))),
 				pre,
 			),
 		};
@@ -901,7 +955,7 @@ export function sampleRateFrom(reply: string): SampleRate | null {
  *
  * A rejected request or an unreadable reply is null, and the caller refuses.
  */
-export async function readSampleRate(conn: Pick<ConnectorWrites, "sendCode">, addr: AccelAddr): Promise<SampleRate | null> {
+export async function readSampleRate(conn: Pick<ConnectorWrites, "sendCode">, addr: AccelTarget): Promise<SampleRate | null> {
 	try {
 		return sampleRateFrom(await conn.sendCode(cmd.accelConfig(addr)));
 	} catch {
@@ -1077,7 +1131,8 @@ export type CaptureTiming = CaptureWindow & {
  * all of which make the real move LONGER, so this is a lower bound and the
  * margins above sit on top of it.
  *
- * `accel` is `move.travelAcceleration` as the board reported it; there is no
+ * `accel` is the travel acceleration as the board reported it, read from where
+ * its firmware line keeps it (`travelAcceleration`, preconditions.ts); there is no
  * fallback, which is why `plan` refuses `no-acceleration` when the model has
  * none.
  */
@@ -1396,7 +1451,7 @@ const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
  * whole module was reshaped for: those used to be a setting and a run of
  * constants, and nothing related any of them to the move between them.
  */
-function captureStep(pass: Pass, addr: AccelAddr, timing: CaptureTiming): Step {
+function captureStep(pass: Pass, addr: AccelTarget, timing: CaptureTiming): Step {
 	const feed = feedOf(pass.speed);
 	return {
 		codes: [
@@ -1518,9 +1573,9 @@ function toolStep(change: Extract<ToolChange, { kind: "change" }>, from: Point, 
  *  - `verify` — the CANDIDATE. Verify's whole question is "what is left with
  *    this shaper live", so it is the one run that must not be measured clean.
  *
- * `restoreFor` puts the operator's own shaper back on every exit path
- * (failure, cancel, abandonment) and needs no change: it already restores from
- * `pre.priorShaping`, read before any of this went out.
+ * What happens to the shaper AFTER the captures is `shaperAfter`'s answer,
+ * and it is not the same for the three: a verify's prior shaper goes back, a
+ * ring and a sweep leave shaping off (#258).
  */
 function shaperStep(plan: Plan, at: Point, settleMs: number): Step {
 	const spec = measuredThrough(plan);
@@ -1570,7 +1625,7 @@ function shaperStep(plan: Plan, at: Point, settleMs: number): Step {
  * reason: the operator can edit Settings between arming a run and its second
  * leg, and what a capture was recorded under is a fact about the move that was
  * sent, not about what the box says now. `accel` comes from the reading that
- * `planProcedure` refused or accepted — one `move.travelAcceleration`, the
+ * `planProcedure` refused or accepted — one travel acceleration reading, the
  * same number the capture window was computed from.
  *
  * A SWEEP returns null, and that is a real answer rather than a gap. A sweep
@@ -1652,36 +1707,64 @@ function toolChangeFor(prior: RunPrior): ToolChange {
 // --- restore ----------------------------------------------------------------
 
 /**
- * The commands that put the shaper back to what the object model reported
- * before the run.
- *
- * Three cases, in order of fidelity. A shaper this build knows by name is
- * restored by name, so the board's own F/S round-trip exactly. Anything else —
- * `custom`, or a name from a firmware newer than this UI — is restored from
- * the impulse train the board itself reported, which reproduces it whatever it
- * was called. Only a shaper that reports no usable train falls back to
- * switching shaping off, because there is nothing to put back and leaving the
- * lab's own shaper in place would be worse than a clean disable.
+ * The restore, the deadline it must be sent with, and what it does about the
+ * shaper — one value. The deadline is here because the thing that makes the
+ * restore slow is the same thing that makes it long: a restore that gives a
+ * tool back is a dock cycle; one that only puts a shaper back is a single
+ * `M593`, and a three-minute deadline on that would hang a broken link for
+ * three minutes at the end of every run. `shaper` is here because the word the
+ * run reports and the codes it sends are one decision (`shaperAfter`).
  */
-/**
- * The restore, and the deadline it must be sent with — one value, because the
- * thing that makes the restore slow is the same thing that makes it long. A
- * restore that gives a tool back is a dock cycle; one that only puts a shaper
- * back is a single `M593`, and a three-minute deadline on that would hang a
- * broken link for three minutes at the end of every run.
- */
-type Restore = { readonly codes: readonly GcodeCommand[]; readonly sendBudgetMs: number | undefined };
+type Restore = {
+	readonly codes: readonly GcodeCommand[];
+	readonly sendBudgetMs: number | undefined;
+	readonly shaper: ShaperAfterRun;
+};
 
-function restoreFor(prior: RunPrior, change: ToolChange, back: Point, feed: number): Restore {
-	const shaper = shaperRestore(prior.shaping);
-	if (change.kind === "none") return { codes: shaper, sendBudgetMs: undefined };
-	return { sendBudgetMs: TOOL_CHANGE_SEND_MS, codes: [
-		// The TOOL first, and the shaper after it — the mirror of the order the
-		// steps go out in, and the same firmware fact: putting a tool back runs
-		// its `tpost<N>.g`, which is where this app writes `M593` lines. Restore
-		// the shaper first and the tool change overwrites it, leaving the
-		// machine on the head's own installed shaper under a screen that says
-		// the operator's was put back.
+/**
+ * What a plan does about the shaper once its captures are in: the codes, and
+ * the word for them.
+ *
+ * The mirror of `measuredThrough`, and total for the same reason — a plan kind
+ * added without an answer to "what does this leave the shaper as" does not
+ * compile.
+ *
+ *  - `ring`, `sweep` — NOTHING is sent, so shaping stays off. Owner ruling
+ *    (Gabe, 2026-12-09, #258): the workflow's next act is applying a contender
+ *    and verifying it, so putting the old shaper back is not wanted; the
+ *    Applied row reads "none" for as long as the board reports shaping off
+ *    (shaping/shapingOff.ts). The codes and the word are one arm, so a restore
+ *    that reports "left off" cannot also carry an `M593`.
+ *  - `verify` — the PRIOR shaper goes back. A verify installs an unproven
+ *    candidate, and leaving that on the machine is the #53 follow-on.
+ */
+function shaperAfter(plan: Plan, prior: RunPrior): { readonly codes: readonly GcodeCommand[]; readonly shaper: ShaperAfterRun } {
+	switch (plan.kind) {
+		case "ring":
+		case "sweep":
+			return { codes: [], shaper: "left-off" };
+		case "verify":
+			return { codes: shaperRestore(prior.shaping), shaper: "put-back" };
+		default: {
+			const unhandled: never = plan;
+			throw new Error(`plan kind does not say what it leaves the shaper as: ${String((unhandled as { kind: unknown }).kind)}`);
+		}
+	}
+}
+
+function restoreFor(plan: Plan, prior: RunPrior, change: ToolChange, back: Point, feed: number): Restore {
+	const after = shaperAfter(plan, prior);
+	const shaper = after.codes;
+	if (change.kind === "none") return { codes: shaper, sendBudgetMs: undefined, shaper: after.shaper };
+	return { sendBudgetMs: TOOL_CHANGE_SEND_MS, shaper: after.shaper, codes: [
+		// The TOOL first, and the shaper (a verify's) after it — the mirror of
+		// the order the steps go out in, and the same firmware fact: putting a
+		// tool back runs its `tpost<N>.g`, which is where this app writes
+		// `M593` lines. Restore the shaper first and the tool change overwrites
+		// it, leaving the machine on the head's own installed shaper under a
+		// screen that says the operator's was put back. For a ring or a sweep
+		// that same `tpost` line is the one thing that can turn shaping back on
+		// here, and the screen's Applied row reads the board, so it follows by itself.
 		change.restore < 0 ? cmd.deselectTool() : cmd.selectTool(change.restore),
 		// And back to where the carriage was FOUND. Motion in a restore is only
 		// here because the restore's own tool change is motion: giving the tool
@@ -1697,7 +1780,18 @@ function restoreFor(prior: RunPrior, change: ToolChange, back: Point, feed: numb
 	] };
 }
 
-/** The shaper half, unchanged: three cases in order of fidelity. */
+/**
+ * The commands that put the shaper back to what the object model reported
+ * before the run — a VERIFY's restore, and nothing else's (`shaperAfter`).
+ *
+ * Three cases, in order of fidelity. A shaper this build knows by name is
+ * restored by name, so the board's own F/S round-trip exactly. Anything else —
+ * `custom`, or a name from a firmware newer than this UI — is restored from
+ * the impulse train the board itself reported, which reproduces it whatever it
+ * was called. Only a shaper that reports no usable train falls back to
+ * switching shaping off, because there is nothing to put back and leaving the
+ * candidate under test in place would be worse than a clean disable.
+ */
 function shaperRestore(prior: Shaping): readonly GcodeCommand[] {
 	if (prior.type === "none") return [cmd.shapingOff()];
 	if (isNamedShaper(prior.type) && Number.isFinite(prior.frequency) && prior.frequency > 0 && Number.isFinite(prior.damping)) {
@@ -1736,7 +1830,7 @@ function customFrom(prior: Shaping): GcodeCommand | null {
 
 // --- running ----------------------------------------------------------------
 
-type Clock = { readonly sleep: (ms: number) => Promise<void>; readonly now: () => number; readonly signal?: AbortSignal };
+type Clock = { readonly sleep: (ms: number) => Promise<void>; readonly now: () => number; readonly cancelled: () => boolean };
 
 const realSleep = (ms: number): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
@@ -1761,16 +1855,35 @@ const at = (p: { readonly x: number; readonly y: number }): string => `X${p.x.to
  *
  * `budgetMs`, when the step has one, is that step's per-call deadline and goes
  * to every code in it. Undefined leaves each send exactly as it was.
+ *
+ * @invariant a-halted-run-sends-nothing-more
+ * @rung 6  choke-point — this is the only caller of `sendCode` a run has
+ *          (`readSampleRate` below is a report, sent before a run exists), it
+ *          takes `halted` as a REQUIRED argument, and it asks before EVERY
+ *          code. So a stop that arrives between two codes of one step, or
+ *          between two codes of the restore, is honoured at the next code
+ *          rather than at the next step. The one send it cannot recall is the
+ *          code already on the wire
+ * @why ABORT exists to stop motion, and both a step and a restore are several
+ *      codes with moves among them. Checking only between steps would let the
+ *      rest of a step out behind the abort
+ * @debt held by this file having one sender, which is inspection plus the
+ *       `sendCode(` fence (test/shaping-motion-fence.test.ts) keeping every
+ *       OTHER shaping file out. Promote by handing `run` a connector wrapper
+ *       that refuses once halted, so a second send site inside this file
+ *       would be stopped too
  */
 type SendFailure = { readonly failed: unknown; readonly code: string };
 
 async function sendAll(
 	conn: RunConnector,
 	codes: readonly GcodeCommand[],
+	halted: () => boolean,
 	budgetMs?: number,
 ): Promise<SendFailure | null> {
 	const opts = budgetMs === undefined ? undefined : { timeoutMs: budgetMs };
 	for (const code of codes) {
+		if (halted()) return null;
 		try {
 			await conn.sendCode(code, opts);
 		} catch (err) {
@@ -1814,7 +1927,7 @@ type CaptureWatch = {
 	 * knowable.
 	 */
 	readonly runsBefore: number;
-	readonly accel: AccelAddr;
+	readonly accel: AccelTarget;
 	/** How long this capture has to appear AND finish — carried on the watch
 	 *  rather than passed alongside it, so `awaitCapture` cannot be called with
 	 *  a budget belonging to a different capture, or with none. */
@@ -1841,10 +1954,11 @@ type CaptureOutcome =
 	| { readonly ok: false; readonly cancelled: false; readonly reason: string };
 
 /** The sentence for a board that is not reporting
- *  `boards[].accelerometer.runs`. Stated once, here, because it is the same
+ *  an accelerometer run counter (`boards[].accelerometer.runs` on RRF 3.6,
+ *  `sensors.accelerometers[].runs` on 3.7). Stated once, here, because it is the same
  *  fact whichever step first notices it. */
-function noCounter(accel: AccelAddr): string {
-	return `the board is not reporting an accelerometer run counter for P${String(accel)}, `
+function noCounter(accel: AccelTarget): string {
+	return `the board is not reporting an accelerometer run counter for P${accelLabel(accel)}, `
 		+ "so a finished capture cannot be told from a file that is still being written";
 }
 
@@ -1856,7 +1970,7 @@ function noCounter(accel: AccelAddr): string {
  * declared type says `number`, but the live d99fn patch route never meets
  * `conformModelKey`, so the declaration is a claim the store does not enforce.
  */
-function runsOf(om: ObjectModel, accel: AccelAddr): number | null {
+function runsOf(om: ObjectModel, accel: AccelTarget): number | null {
 	const raw: unknown = accelerometerOf(om, accel)?.runs;
 	return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
 }
@@ -1872,7 +1986,7 @@ function runsOf(om: ObjectModel, accel: AccelAddr): number | null {
  * decides nothing at all now, new or not. Dropping it also removes one request
  * per capture from a server that has very few to give.
  */
-function beginWatch(om: ObjectModel, accel: AccelAddr, expect: CaptureExpectation | undefined): WatchResult {
+function beginWatch(om: ObjectModel, accel: AccelTarget, expect: CaptureExpectation | undefined): WatchResult {
 	if (expect === undefined) return { kind: "none" };
 	const runsBefore = runsOf(om, accel);
 	if (runsBefore === null) return { kind: "no-counter" };
@@ -1998,7 +2112,7 @@ async function awaitCapture(conn: RunConnector, om: () => ObjectModel, watch: Ca
 	let previousSize: number | null = null;
 	let waiting: Waiting = "absent";
 	for (;;) {
-		if (clock.signal?.aborted === true) return { ok: false, cancelled: true };
+		if (clock.cancelled()) return { ok: false, cancelled: true };
 
 		const size = await captureSize(conn, watch.file);
 		const runsNow = runsOf(om(), watch.accel);

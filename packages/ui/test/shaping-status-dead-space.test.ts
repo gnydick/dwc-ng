@@ -22,9 +22,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { appStyles } from "./helpers/styles.ts";
 
 const cards = () => readFileSync(new URL("../src/cards/ShapingCards.tsx", import.meta.url), "utf8");
-const css = () => readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
+const css = () => appStyles();
 
 /** The exact source text of `ShapingStatusBody`, from its own `export
  *  function` line up to the next one — so a positional assertion below

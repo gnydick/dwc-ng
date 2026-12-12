@@ -14,14 +14,15 @@
  * anywhere under `src/shaping/`, which the motion-fence test pins.
  */
 
-import type { AccelAddr } from "../control/commands.ts";
 import type { Envelope, ShapingConfig } from "../config/types.ts";
+import { type FirmwareLine, firmwareLineOf } from "../om/firmware.ts";
+import { MachineStatus, isIdle } from "../om/machineStatus.ts";
 import type { ObjectModel, Shaping } from "../om/types.ts";
 // The one definition lives in its own module so the EAGER Settings card can
 // reach it without dragging this file onto the critical path (#126). Re-
 // exported here because `read` below is its main caller and the run loop
 // reads it as part of this module's surface.
-import { accelerometerOf } from "./accelPresence.ts";
+import { type AccelResolution, type AccelTarget, type AccelUnresolved, accelLabel, accelerometerOf } from "./accelPresence.ts";
 import { mm, mmPerS2, type Mm, type MmPerS2 } from "./engine/units.ts";
 
 /**
@@ -36,6 +37,14 @@ export type Refusal =
 	| { readonly kind: "not-idle"; readonly status: string }
 	| { readonly kind: "not-homed"; readonly axes: string }
 	| { readonly kind: "no-accelerometer"; readonly addr: string }
+	/** The main board has not reported a firmware version this build can read,
+	 *  so there is no telling which M955/M956 form it accepts (#242).
+	 *  `reported` is what it did say, "" when it said nothing. */
+	| { readonly kind: "firmware-unknown"; readonly reported: string }
+	/** RRF 3.7 only: the tool's setting names a device other than 0, and that
+	 *  firmware has one accelerometer per board (#242). `stored` is the
+	 *  setting; `board` is the board it names, addressed as `<board>.0`. */
+	| { readonly kind: "one-per-board"; readonly stored: string; readonly board: number }
 	| { readonly kind: "no-envelope" }
 	/** The carriage is PARKED outside the box. `point` is where the head IS —
 	 *  read from the object model, not planned — and the remedy is to move the
@@ -56,7 +65,9 @@ export type Refusal =
 	 *  built from one would sit out its whole capture budget and then fail.
 	 *  Refusing before anything moves is the cheaper answer. */
 	| { readonly kind: "not-measurable" }
-	/** `move.travelAcceleration` is absent from the object model, so how long
+	/** The travel acceleration is absent from where this firmware line reports
+	 *  it (`travelAcceleration` below: `move.travelAcceleration` on 3.6,
+	 *  `move.motionSystems[0].travelAcceleration` on 3.7), so how long
 	 *  the excitation move takes cannot be computed — and how long the capture
 	 *  must record is a function of exactly that. Refused rather than assumed:
 	 *  an invented acceleration makes the recording confidently the wrong
@@ -114,22 +125,24 @@ export class Preconditions {
 	readonly #readAt: number;
 
 	readonly position: Point;
-	readonly accel: AccelAddr;
+	readonly accel: AccelTarget;
 	/**
-	 * `move.travelAcceleration` as the board reported it, or null when it did
-	 * not. Null rather than a fallback: a shaping run reasons about how much of
-	 * its move is spent at constant velocity, and an invented acceleration
-	 * would make that arithmetic confident and wrong.
+	 * The travel acceleration as the board reported it, or null when it did
+	 * not: `move.travelAcceleration` on 3.6,
+	 * `move.motionSystems[0].travelAcceleration` on 3.7 (`travelAcceleration`
+	 * below is the one reader). Null rather than a fallback: a shaping run
+	 * reasons about how much of its move is spent at constant velocity, and an
+	 * invented acceleration would make that arithmetic confident and wrong.
 	 *
-	 * The lean `Move` interface declares it nullable for exactly this reason
-	 * (om/types.ts, citing reference/objectmodel/src/move/index.ts:55), so this
-	 * is a straight read — but it is still PARSED, because the live d99fn patch
+	 * The lean `Move` interface declares both nullable for exactly this reason
+	 * (om/types.ts, citing reference/objectmodel/src/move/index.ts:55) — but
+	 * the value is still PARSED, because the live d99fn patch
 	 * route does not pass through `conformModelKey` and the declared type is
 	 * therefore a claim the store does not enforce. Same second parse, and the
 	 * same reason, as om/speeds.ts.
 	 */
 	readonly travelAccel: MmPerS2 | null;
-	/** `move.shaping` at read time — what `restore` must put back. */
+	/** `move.shaping` at read time — what a verify's `restore` must put back. */
 	readonly priorShaping: Shaping;
 	/**
 	 * `state.currentTool` at read time: the head ON THE CARRIAGE, `-1` for
@@ -152,7 +165,7 @@ export class Preconditions {
 	private constructor(
 		readAt: number,
 		position: Point,
-		accel: AccelAddr,
+		accel: AccelTarget,
 		travelAccel: MmPerS2 | null,
 		priorShaping: Shaping,
 		envelope: Envelope,
@@ -178,10 +191,20 @@ export class Preconditions {
 	/**
 	 * The sole producer. Order of refusals is the order an operator can act on
 	 * them: stop the machine, home it, wire the sensor, draw the box.
+	 *
+	 * `sensor` is an address already in hand (a run re-reading mid-flight) or
+	 * the resolution of a tool's setting (the screen's gate, which may not
+	 * have one). Taking the unresolved case HERE, rather than leaving each
+	 * caller to turn it into a refusal first, keeps the order above true for
+	 * it too: a machine that is busy says so before it says anything about a
+	 * sensor.
 	 */
-	static read(om: ObjectModel, cfg: ShapingConfig, accel: AccelAddr, now: number): ReadResult {
+	static read(om: ObjectModel, cfg: ShapingConfig, sensor: AccelTarget | AccelResolution, now: number): ReadResult {
+		// Idle is om/machineStatus.ts's reading, not a comparison made here:
+		// held and a status this build does not know both refuse. The refusal
+		// carries the board's own word.
 		const status = om.state.status;
-		if (status !== "idle") return { ok: false, refusal: { kind: "not-idle", status } };
+		if (!isIdle(MachineStatus.read(status))) return { ok: false, refusal: { kind: "not-idle", status } };
 
 		// FIRST among the machine facts, because it is the one the whole of #51
 		// hangs on and it costs nothing: a run that cannot say which head is on
@@ -200,8 +223,18 @@ export class Preconditions {
 			return { ok: false, refusal: { kind: "not-homed", axes } };
 		}
 
+		// An address, or a resolution that has one. The sensor's presence is read
+		// from THIS model just below, for both: a resolution's own `present` is
+		// about the model it was made from, which a run may have held for minutes.
+		let accel: AccelTarget;
+		if ("ok" in sensor) {
+			if (!sensor.ok) return { ok: false, refusal: unresolvedRefusal(sensor.why) };
+			accel = sensor.accel;
+		} else {
+			accel = sensor;
+		}
 		if (accelerometerOf(om, accel) === null) {
-			return { ok: false, refusal: { kind: "no-accelerometer", addr: String(accel) } };
+			return { ok: false, refusal: { kind: "no-accelerometer", addr: accelLabel(accel) } };
 		}
 
 		const envelope = cfg.envelope;
@@ -229,6 +262,33 @@ export class Preconditions {
 				now, { x, y }, accel, travelAcceleration(om), om.move.shaping, envelope, mountedTool, toolNumbersOf(om),
 			),
 		};
+	}
+}
+
+/**
+ * The refusal for a tool whose accelerometer setting did not resolve.
+ *
+ * `unmapped` is `no-accelerometer` with an EMPTY address: not a machine verdict
+ * but a missing setting, which the copy table (shaping/copy.ts) answers in its
+ * own words. A setting that is there but names no sensor carries the stored
+ * text, because that is what the operator typed and can go and correct.
+ */
+function unresolvedRefusal(why: AccelUnresolved): Refusal {
+	switch (why.kind) {
+		case "unmapped":
+			return { kind: "no-accelerometer", addr: "" };
+		case "malformed":
+			return { kind: "no-accelerometer", addr: why.stored };
+		case "no-sensor":
+			return { kind: "no-accelerometer", addr: why.addr };
+		case "firmware-unknown":
+			return { kind: "firmware-unknown", reported: why.reported };
+		case "one-per-board":
+			return { kind: "one-per-board", stored: why.stored, board: why.board };
+		default: {
+			const unhandled: never = why;
+			throw new Error(`unhandled accelerometer resolution: ${JSON.stringify(unhandled)}`);
+		}
 	}
 }
 
@@ -271,14 +331,81 @@ export function planarPosition(om: ObjectModel, letter: "X" | "Y"): Mm | null {
  *
  * Exported because the Capture card states how long each pass will record
  * before anything is armed, and that arithmetic needs the same acceleration the
- * run will be planned against. One reading of `move.travelAcceleration`, so the
+ * run will be planned against. One reading of the travel acceleration, so the
  * figure on the screen and the figure in the M956 cannot come from two
  * different ideas of what the board reported.
+ *
+ * TWO FIRMWARE LINES (#250). 3.6 keeps the value at `move.travelAcceleration`.
+ * 3.7 marks that field obsolete and reports the value per motion system, at
+ * `move.motionSystems[].travelAcceleration`
+ * (reference/3.7/objectmodel/src/move/index.ts:55 and :67-70). Gabe,
+ * 2026-12-09: "everything deprecated and replaced in 3.7 should get the new
+ * version" — so on 3.7 the obsolete field is not read at all, and a 3.7 board
+ * that reports no motion system is the same `no-acceleration` refusal as a 3.6
+ * board that reports no acceleration.
+ *
+ * @invariant travel-acceleration-follows-the-firmware-line
+ * @rung 6  choke-point — this function is the one reader of both homes, the
+ *          line comes from `firmwareLineOf`, and the switch names each line
+ *          with no default arm that reads anything: an unknown line returns
+ *          null, and on "3.7" the obsolete home is never consulted, so there
+ *          is no path on which it stands in for a missing new one. A second
+ *          reader fails test/travel-acceleration.test.ts, which scans every
+ *          module under src/ for a read of either field name
+ * @why 3.7 serves the obsolete field only with rr_model's `o` flag, and
+ *      whether DSF keeps it current after an M204 is not measured
+ *      (docs/mock-parity.md). A reader that took whichever home was present
+ *      would plan the capture window from a stale number and record a file
+ *      that is confidently the wrong length
+ * @debt promotion to 7: both field names are declared on `Move`, so a direct
+ *       read still compiles and only the source scan stops it. Taking them off
+ *       `Move`, as `Heat` does for the bed and chamber lists
+ *       (om/bedChamberHeaters.ts), would make that read a compile error
  */
 export function travelAcceleration(om: ObjectModel): MmPerS2 | null {
-	const raw: unknown = om.move.travelAcceleration;
+	const line: FirmwareLine | null = firmwareLineOf(om);
+	// Open read: the live-patch route reaches the store without the shape gate.
+	const move = om.move as unknown as Record<string, unknown>;
+	let raw: unknown;
+	switch (line) {
+		case null:
+			return null;
+		case "3.6":
+			raw = move.travelAcceleration;
+			break;
+		case "3.7": {
+			const systems: unknown = move.motionSystems;
+			const system: unknown = Array.isArray(systems) ? systems[SHAPING_MOTION_SYSTEM] : undefined;
+			raw = typeof system === "object" && system !== null
+				? (system as Record<string, unknown>).travelAcceleration
+				: undefined;
+			break;
+		}
+		default: {
+			const unhandled: never = line;
+			throw new Error(`unhandled firmware line: ${String(unhandled)}`);
+		}
+	}
 	return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? mmPerS2(raw) : null;
 }
+
+/**
+ * Which entry of `move.motionSystems[]` a shaping run's acceleration is read
+ * from: the first.
+ *
+ * DWC 3.7's own input-shaping moves read element 0
+ * (reference/3.7/dwc/src/plugins/InputShaping/useMotorMoves.ts:32). That is the
+ * only place the reference reads this field. It falls back to the obsolete
+ * `move.travelAcceleration`; this reader does not, by Gabe's ruling above.
+ * DWC's status panels follow
+ * `inputs[http].motionSystem` instead (reference/3.7/dwc/src/stores/machine.ts
+ * :1250-1254), and M204 sets "the current motion system"
+ * (reference/3.7/duet-gcode.md, M204 notes) — so on a machine with two motion
+ * systems whose HTTP channel has selected the second (M596 P1), element 0 is
+ * not the one the run's moves are planned with. dwc-ng does not read `inputs`
+ * today; whether it follows the channel is an open question on #250.
+ */
+const SHAPING_MOTION_SYSTEM = 0;
 
 /**
  * Which head is on the carriage, or null when the machine did not say.

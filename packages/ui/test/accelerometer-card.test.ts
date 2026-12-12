@@ -37,6 +37,7 @@ import { CARD_DEFS, cardTitleOf } from "../src/compose/defs.ts";
 import { BUILTIN_SCREENS, SETTINGS_COMPOSITION } from "../src/compose/screens.ts";
 import { mergeComposition, parseComposition } from "../src/compose/composition.ts";
 import { reportText } from "../src/shaping/accelReport.ts";
+import { appStyles } from "./helpers/styles.ts";
 
 const src = (rel: string): string =>
 	readFileSync(fileURLToPath(new URL(`../src/${rel}`, import.meta.url)), "utf8");
@@ -143,9 +144,13 @@ test("the new body reports the shared verdicts rather than sentences of its own"
 	assert.match(accel, /accelStatusText\(judgeAccel\(/);
 	// The board's own words for what it selected, not an echo of the fields.
 	assert.match(accel, /reportText\(accelReport\(/);
-	// And it never re-tests an address itself: parseAccelAddr is the sole
-	// minting site and isAccelAddr is the gate's own predicate.
+	// And it never re-tests an address itself: resolveAccel is the sole producer
+	// of one and isAccelAddr is the gate's own predicate. The card reaches the
+	// resolver through the accel service, never directly — one resolution on
+	// the screen, whichever firmware answered.
 	assert.doesNotMatch(accel, /isAccelAddr/);
+	assert.doesNotMatch(accel, /resolveAccel\(/);
+	assert.match(accel, /accel\.accelResolution\(/);
 });
 
 test("the new body reaches the accel service, not the Lab's", () => {
@@ -192,7 +197,7 @@ test("a Settings override saved before this card existed still gains it", () => 
  * width stop.
  */
 test("the per-tool status slots are reserved, not conditional", () => {
-	const css = src("app.css").replace(/\/\*[\s\S]*?\*\//g, "");
+	const css = appStyles().replace(/\/\*[\s\S]*?\*\//g, "");
 	const found = [...css.matchAll(/(^|[,}])\s*\.accel-status\s*\{([^}]*)\}/g)];
 	assert.ok(found.length > 0, "no rule for .accel-status");
 	const body = found[found.length - 1]![2]!;

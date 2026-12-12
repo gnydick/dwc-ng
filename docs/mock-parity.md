@@ -40,7 +40,7 @@ an empty reply, so it looks exactly like success and changes nothing
 this section leads the file.
 
 **Executed** (`src/gcode.ts`): `G0 G1 G10 G28 G90 G91 M0 M2 M24 M25 M32 M82 M83 M104
-M106 M107 M109 M112 M114 M115 M118 M120 M121 M140 M190 M220 M221 M291 M292 M486
+M106 M107 M109 M112 M114 M115 M118 M120 M121 M140 M190 M204 M220 M221 M291 M292 M486
 M550 M562 M568 M593 M701 M702 M703 M955 M956 M999`, plus `T<n>` — which the
 `case` scan below cannot see, because tool selection is matched by a regexp
 above the switch rather than by a case label. That is a hole in the
@@ -93,6 +93,58 @@ network sensors spindles state tools volumes`, plus `seqs`, which the mock
 taken with the keys DWC queries: verbose `boards fans global heat inputs job move
 network sensors spindles state tools`, and a live `d99fn` projection carrying
 `boards fans heat inputs job move sensors seqs spindles state tools`.
+
+**Two firmware lines** (`--firmware 3.6.3` | `3.7.1`, `src/firmware.ts`). The
+stored model is DSF-shaped at both. In 3.7.1 mode its shape follows the real
+DSF 3.7.1 capture (`captures/om-snapshot-3.7.1-2026-12-08.json`), and what
+`rr_model` shows of it follows the RRF 3.7.1 firmware: obsolete fields need
+`o`, six `boards[0]` fields need `v`, `boards[0].maxHeaters` is gone, and
+kinematics names are the 3.7 ones. Feed hold: `M25.1` makes the status `held`
+and stops the job advancing, `M24` releases it back to the status beneath
+(a job paused before the hold is still paused), `M25` is refused during it
+and `M0` cancels a held job; in 3.6.3 mode `M25.1` answers "Command is not
+supported" and changes nothing. Stop and abort (GIT_254, the Shaping screen's
+ABORT): in 3.7.1 mode `M25.1 S1` aborts the job with no macro run (status
+`idle`, heaters off, axes still homed) and ends any feed hold; in 3.6.3 mode it
+is refused like the bare code. The `abort` meta-command ends the print file at
+both lines, and is matched only as the lower-case first word of a line.
+**Unmeasured on a board, for both codes:** whether `abort` sent from a console
+or HTTP stops a move that is already queued or executing (the documentation
+says only that it terminates nested macros and the print file, and the
+meta-command page is not vendored under `reference/`); what `abort` does to
+heaters (the mock turns them off, as it does for every job that ends); the
+reply either code gives; `job.lastFileAborted` and `job.lastFileCancelled`
+afterwards (the mock reports them as for `M0`); whether `abort` releases a feed
+hold that has no job beneath it (the mock leaves it); whether an upper-case
+`ABORT` is accepted (the mock ignores it); and whether `M25.1 S1` reaches the
+board ahead of a code already running on the same input in standalone mode as
+the documentation says it does. **Not modelled for either code:** queued moves
+(a console G0/G1 is applied whole when it arrives, so there is never one to
+discard), running macros (the mock runs none), and `abort`'s optional message.
+**Not modelled in 3.7.1 mode:** jogging during a hold, and the M581 feed-hold trigger;
+a heater fault during a hold (the mock pauses the job beneath the hold; what RRF 3.7.1 does is unverified);
+`move.motionSystems` in the live (`f`) projection; the other
+fields 3.7 flags obsolete (`move.printingAcceleration`, `move.rotation`,
+`move.travelAcceleration`, `move.virtualEPos`, `move.workplaceNumber`,
+`state.nextTool`, `state.previousTool`, `state.restorePoints`), which are still
+shown without `o`; `network.interfaces[].type` becoming verbose-only; and the
+smaller `inputs[]` in live responses. **Unverified:** no standalone 3.7.1
+`rr_model` capture exists yet — the rr view is built from the changelog and the
+RRF source, not from a board's own replies. The mock's `/machine` WebSocket
+sends every subscriber the whole stored model. Measured 2026-12-08 on the real
+DSF 3.7.1 printer: the first frame of a `/machine` subscription carries
+`boards[0].uniqueId`, `firmwareFileName`, `firmwareDate`,
+`move.travelAcceleration` and `heat.bedHeaters` with or without
+`?verbose=true&obsolete=true`, so the mock's whole-model first frame matches.
+Whether later patches keep an obsolete field such as `travelAcceleration`
+current after `M204` is not measured (GIT_246). The UI no longer depends on
+it: on 3.7 it reads `move.motionSystems[0].travelAcceleration` and never the
+obsolete field (GIT_250). `M204 P/T/S` is executed at both lines: it writes
+`move.printingAcceleration` / `move.travelAcceleration`, and in 3.7.1 mode
+`move.motionSystems[0]` reports the same two numbers, so the mock's obsolete
+field always tracks the new one. **Not modelled:** the reply to a bare `M204`
+(the mock answers nothing), any limit on the value, and a second motion system
+— `M596` is not executed, so `M204` always sets element 0.
 
 **Not served, and not currently read by the UI:** `httpEndpoints`,
 `userSessions`, `scanner`. SBC-only keys (`sbc`, `plugins`) are dropped from
@@ -175,6 +227,7 @@ unreachable. **Do not remove one to make the default machine tidier.**
 | `--unidentified` | No `boards[].uniqueId`, no interface MAC: the UI's unidentified path — the identity card's "Not identified" branch, and `nullCanvasKeys`, the in-memory canvas that writes nowhere (verified live 2026-08-28: zero `dwc-ng.m.*` keys in the browser) |
 | `--frozen-screen` | A pre-#86 `screens.layouts` override naming a SUBSET of a screen's coded cards, with no tombstones — the state every operator who ever pressed Save was in |
 | `--config-version 1` / `2` | A pre-v3 config file on the card, so the migration path a real SD can still carry is reachable live, not only in the parser's own tests |
+| `--firmware 3.7.1` | An RRF 3.7.1 board: the 3.7 object model, the 3.7 `rr_model` flag behaviour and the 3.7 M955/M956 form, all at once. Default is 3.6.3 |
 | `--snapshot ""` | The bare synthetic Duet 3 Mini 5+ instead of the toolchanger capture: one tool, fewer axes |
 | `--state <file>` | State that survives a restart, so a migration has something an older build actually wrote |
 | `--busy-every`, `--max-sessions`, `--session-timeout` | A server as scarce as the real one |

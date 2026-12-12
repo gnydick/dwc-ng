@@ -1,6 +1,7 @@
 import type { Machine } from "./machine.ts";
 import { readParams } from "./gcodeParams.ts";
 import { executeM593, executeM955, executeM956, onMove } from "./accelerometer.ts";
+import { bedHeaterNumbers } from "./firmware.ts";
 import { moveToMachine, moveToUser } from "./axisPosition.ts";
 
 /**
@@ -24,6 +25,20 @@ export function executeGCode(machine: Machine, source: string): string {
 function executeLine(machine: Machine, line: string): string {
 	const code = stripComment(line).trim();
 	if (code === "") return "";
+
+	// The `abort` meta-command (GIT_254). A line that BEGINS with a recognised
+	// keyword is a meta-command rather than a G/M/T code
+	// (reference/duet-gcode.md, "Conditional execution, loops, and other
+	// command words"), so it is matched here, before the line is read as a
+	// code — and as written, lower-case, which is how the keywords are listed.
+	// "This causes all nested macros and the current print file (if any) to be
+	// terminated" (docs.duet3d.com, Gcode_meta_commands). The mock runs no
+	// macros, so the print file is the whole of it. The same at both firmware
+	// lines. `abort` is the only keyword modelled; its optional message is not.
+	if (code.split(/\s+/)[0] === "abort") {
+		machine.abortJob();
+		return "";
+	}
 
 	const word = code.split(/\s+/)[0]!.toUpperCase();
 	// One parameter grammar for every code (gcodeParams.ts). These are the
@@ -184,7 +199,7 @@ function executeLine(machine: Machine, line: string): string {
 		case "M190": {
 			const s = param("S");
 			if (s !== null) {
-				const bed = om.heat.heaters[om.heat.bedHeaters[0]];
+				const bed = om.heat.heaters[bedHeaterNumbers(om, machine.firmware)[0] ?? -1];
 				bed.active = s;
 				bed.state = s > 0 ? "active" : "off";
 			}
@@ -221,6 +236,22 @@ function executeLine(machine: Machine, line: string): string {
 		case "M220": {
 			const s = param("S");
 			if (s !== null) om.move.speedFactor = s / 100;
+			return "";
+		}
+		// Printing (P) and travel (T) acceleration; S is the deprecated form
+		// that sets both (reference/duet-gcode.md, M204). The 3.6 homes are the
+		// stored fact at both firmware lines: in 3.7.1 mode
+		// `move.motionSystems[0]` reads them through bindMotionSystems
+		// (firmware.ts), so the two cannot disagree and nothing is written
+		// twice here. Neither field travels in the live projection, so the bump
+		// is what tells a seqs-driven client to refetch move.
+		case "M204": {
+			const both = param("S");
+			const printing = param("P") ?? both;
+			const travel = param("T") ?? both;
+			if (printing !== null) om.move.printingAcceleration = printing;
+			if (travel !== null) om.move.travelAcceleration = travel;
+			if (printing !== null || travel !== null) machine.bump("move");
 			return "";
 		}
 		case "M221": {
@@ -274,15 +305,27 @@ function executeLine(machine: Machine, line: string): string {
 			const path = name.startsWith("0:") || name.startsWith("/") ? name : `0:/gcodes/${name}`;
 			return machine.startJob(path) ? `File ${path} selected for printing` : `Error: GCode file "${name}" not found`;
 		}
+		// During a feed hold M24 releases the hold and does nothing else; M25
+		// is refused (reference/3.7/duet-gcode.md, M24 and M25; the refusal's
+		// text is RRF 3.7.1 src/GCodes/GCodes2.cpp, case 25). A hold exists
+		// only on a 3.7.1 machine (Machine.feedHold), so at 3.6.3 both are the
+		// plain resume and pause they always were.
 		case "M24":
+			if (machine.releaseFeedHold()) return "";
 			machine.resumeJob();
 			return "";
 		case "M25":
+			if (machine.feedHeld) return "Error: M25: Cannot pause while a feed hold is active";
 			machine.pauseJob();
 			return "";
+		case "M25.1":
+			return machine.feedHold(param("S") === 1);
 		case "M0":
 		case "M2":
-			if (om.state.status === "paused" || om.state.status === "processing") machine.finishJob(true);
+			// RRF 3.7.1 GCodes2.cpp case 0: a hold with no print is not cancelled;
+			// the board refuses and the hold stays until M24.
+			if (machine.feedHeld && om.job.file === null) return `Error: ${code}: Pause the print before attempting to cancel it`;
+			if (om.state.status === "paused" || om.state.status === "processing" || om.state.status === "held") machine.finishJob(true);
 			return "";
 		// Clear a latched heater fault. RRF refuses to heat until this runs, so
 		// a mock that ignores it would make the UI's reset look like it worked.

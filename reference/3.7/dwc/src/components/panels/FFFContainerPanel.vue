@@ -1,0 +1,27 @@
+<template>
+	<v-row :density="mobile ? 'compact' : 'default'">
+		<v-col cols="12" sm="6" md="4" lg="4" xl="4">
+			<StatusPanel />
+		</v-col>
+
+		<v-col cols="12" sm="6" md="5" lg="5" xl="4">
+			<ToolsPanel />
+		</v-col>
+
+		<v-col v-if="mdAndUp" class="d-flex" cols="12" sm="6" md="3" lg="3" xl="4">
+			<TemperatureChart />
+		</v-col>
+	</v-row>
+</template>
+
+<script setup lang="ts">
+import { useDisplay } from "vuetify";
+
+import TemperatureChart from "@/components/charts/TemperatureChart.vue";
+import ToolsPanel from "./ToolsPanel/ToolsPanel.vue";
+
+// Page-level container that fills the main content area - the container width tracks the
+// viewport, so useDisplay is the matching observable. Component-internal adaptation that's
+// genuinely container-aware (FileList's auto view mode) uses a ResizeObserver instead
+const { mobile, mdAndUp } = useDisplay();
+</script>

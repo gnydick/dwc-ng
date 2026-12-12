@@ -15,6 +15,7 @@ import {
 import { ComposedScreen } from "../compose/ComposedScreen.tsx";
 import { resolveScreen, screenList } from "../compose/screens.ts";
 import { MessageBoxPrompt } from "../messagebox/MessageBoxPrompt.tsx";
+import { MachineStatus, preflightTone } from "../om/machineStatus.ts";
 
 // Dev-only card test harness. lazy() keeps it in its own chunk that a
 // production build never fetches (the route and nav entry below are DEV-gated).
@@ -34,6 +35,12 @@ export default function Shell() {
 	const screens = createMemo(() => screenList(app.config.config));
 	const currentScreenId = createMemo(() => resolveScreen(app.config.config, route())?.id ?? screens()[0]!.id);
 	const labActive = (): boolean => route() === LAB_ROUTE;
+
+	// The status chip's word and colour, from the one reading of state.status
+	// (om/machineStatus.ts): an unknown status keeps its name and gets no
+	// known status's colour.
+	const machineStatus = createMemo(() => MachineStatus.read(app.om.om.state.status));
+	const statusTone = createMemo(() => preflightTone(machineStatus()));
 
 	const visibleAxes = createMemo(() => app.om.om.move.axes.filter(a => a.visible));
 	const unhomedCount = createMemo(() => visibleAxes().filter(a => !a.homed).length);
@@ -118,12 +125,12 @@ export default function Shell() {
 					<Switch>
 						<Match when={app.om.connection.status === "connected"}>
 							<span class="chip" classList={{
-								"chip-ok": app.om.om.state.status === "idle",
-								"chip-busy": app.om.om.state.status === "processing" || app.om.om.state.status === "busy",
-								"chip-warn": app.om.om.state.status === "paused",
-								"chip-fault": app.om.om.state.status === "halted",
+								"chip-ok": statusTone() === "ok",
+								"chip-busy": statusTone() === "busy",
+								"chip-warn": statusTone() === "warn",
+								"chip-fault": statusTone() === "fault",
 							}}>
-								<span class="dot" />{app.om.om.state.status}
+								<span class="dot" />{machineStatus().text}
 							</span>
 						</Match>
 						<Match when={app.om.connection.status === "connecting" || app.om.connection.status === "reconnecting"}>

@@ -1,0 +1,1684 @@
+{
+	"dialog": {
+		"filament": {
+			"titleChange": "Filament ändern",
+			"titleLoad": "Filament laden",
+			"prompt": "Bitte wählen Sie ein Filament:",
+			"noFilaments": "Keine Filamente verfügbar",
+			"changePrompt": {
+				"message": "Drücken Sie OK, wenn das Filament gewechselt wurde",
+				"title": "Filamentwechsel"
+			}
+		},
+		"resetHeaterFault": {
+			"title": "Heizerfehler zurücksetzen",
+			"prompt": "Ein Fehler ist bei der Steuerung von Heizer {0} aufgetreten. Es wird dringend empfohlen, Ihre Maschine auszuschalten und die Verkabelung zu prüfen, bevor Sie fortfahren. Wenn Sie absolut sicher sind, dass es sich dabei um kein physikalisches Problem handelt, können Sie den Fehler AUF EIGENE GEFAHR zurücksetzen. Dies ist NICHT EMPFOHLEN und kann zu weiteren Problemen führen. Wie möchten Sie fortfahren?",
+			"resetFault": "Fehler zurücksetzen"
+		},
+		"changeMoveStep": {
+			"title": "Bewegungsschritt ändern",
+			"prompt": "Bitte geben Sie einen neuen Wert für den angeklickten Bewegungsbutton ein:"
+		},
+		"editExtrusionAmount": {
+			"title": "Extrusionsmenge bearbeiten",
+			"prompt": "Bitte geben Sie eine neue Menge für den angeklickten Button ein:"
+		},
+		"editExtrusionFeedrate": {
+			"title": "Extrusionsgeschwindigkeit bearbeiten",
+			"prompt": "Bitte geben Sie eine neue Vorschubrate für den angeklickten Button ein:"
+		},
+		"meshEdit": {
+			"title": "Gitterparameter ändern",
+			"radius": "Messradius",
+			"spacing": "Abstand",
+			"startCoordinate": "Startkoordinate in {0}-Richtung",
+			"endCoordinate": "Endkoordinate in {0}-Richtung",
+			"spacingDirection": "Abstand in {0}-Richtung"
+		},
+		"runMacro": {
+			"title": "Makro {0} ausführen?",
+			"prompt": "Möchten Sie {0} ausführen?"
+		},
+		"forceMove": {
+			"title": "Vorhandene Datei überschreiben?",
+			"prompt": "Im Zielordner \"{1}\" existiert bereits ein Eintrag namens \"{0}\". Überschreiben?"
+		},
+		"dropUpload": {
+			"title": "Speicherort",
+			"prompt": "Diese G-Code-Datei ist klein genug für ein Makro oder eine Systemdatei. Wohin soll sie?",
+			"promptMultiple": "Diese G-Code-Dateien sind klein genug für Makros oder Systemdateien. Wohin sollen sie?",
+			"job": "G-Code-Auftrag",
+			"macro": "Makro",
+			"system": "Systemdatei"
+		},
+		"editorDrop": {
+			"title": "Abgelegte Datei einfügen",
+			"prompt": "Den Editorinhalt durch \"{0}\" ersetzen oder die Datei an der Cursorposition einfügen?",
+			"overwrite": "Überschreiben",
+			"insert": "An Cursorposition einfügen"
+		},
+		"startJob": {
+			"title": "{0} starten",
+			"prompt": "Möchten Sie {0} starten?"
+		},
+		"update": {
+			"title": "Firmware-Update installieren?",
+			"prompt": "Die hochgeladenen Dateien enthalten Firmware-Aktualisierungen. Soll die Installation jetzt gestartet werden?",
+			"promptInstall": "Soll {0} jetzt installiert werden?",
+			"mainBoard": "Mainboard-Firmware",
+			"expansionBoard": "Firmware Erweiterungsboard #{0}",
+			"wifiServer": "WLAN-Server-Firmware",
+			"display": "PanelDue-Firmware",
+			"sbcWarning": "Sie betreiben Ihre Maschine im SBC-Modus. Bitte aktualisieren Sie die Firmware mittels DWC nur, sofern dies von den Firmwareentwicklern empfohlen wurde."
+		},
+		"configUpdated": {
+			"title": "Neue Konfiguration übernehmen?",
+			"prompt": "Möchten Sie das Mainboard neu starten oder die Konfigurationsdatei erneut ausführen? Sofern sich IO-Zuweisungen oder Motorzuordnungen geändert haben wird ein Neustart empfohlen.",
+			"reset": "Mainboard neustarten",
+			"runConfig": "Konfigurationsdatei ausführen"
+		},
+		"incompatibleVersions": {
+			"title": "Inkompatible Softwareversionen",
+			"prompt": "Die installierten Softwareversionen stimmen nicht überein. Bitte betreiben Sie den Aufbau nur mit gleichen Softwareversionen, um potentielle Inkompatibilitäten oder unerwartete Fehler zu vermeiden.",
+			"upgradeNotice": "Bitte sehen Sie sich die {docs} an, um zu erfahren, wie Sie Ihre Duet-Softwarekomponenten aktualisieren.",
+			"docsLink": "Dokumentation"
+		},
+		"fileEdit": {
+			"save": "Speichern (Strg+S)",
+			"revert": "Verwerfen",
+			"revertTooLarge": "Verwerfen ist für Dateien über 32 MiB deaktiviert",
+			"searchGcode": "Code suchen (F4)",
+			"searchExpression": "Ausdruck suchen (F4)",
+			"loadDisconnected": "Verbinden Sie sich mit einer Maschine, um diese Datei zu öffnen.",
+			"loadFailed": "Konnte {0} nicht laden: {1}",
+			"saveFailed": "Konnte {0} nicht speichern",
+			"unsaved": {
+				"title": "Änderungen speichern?",
+				"prompt": "\"{0}\" hat nicht gespeicherte Änderungen. Sollen sie gespeichert werden?",
+				"save": "Speichern",
+				"dontSave": "Nicht speichern"
+			},
+			"gcodeReference": "G-Code-Referenz",
+			"indentComments": "Kommentare einrücken",
+			"run": "Speichern und ausführen"
+		},
+		"newFile": {
+			"title": "Neue Datei",
+			"prompt": "Bitte einen Namen für die neue Datei eingeben:"
+		},
+		"newDirectory": {
+			"title": "Neues Verzeichnis",
+			"prompt": "Bitte einen Namen für das neue Verzeichnis eingeben:"
+		},
+		"newFilament": {
+			"title": "Neues Filament",
+			"prompt": "Bitte einen Namen für das neue Filament eingeben:"
+		},
+		"duplicateFilament": {
+			"title": "Filament duplizieren",
+			"prompt": "Bitte einen Namen für die Filamentkopie eingeben:"
+		},
+		"renameFilament": {
+			"title": "Filament noch geladen",
+			"prompt": "{0} ist derzeit geladen. Nach dem Umbenennen wird beim Entladen ein fehlendes Entlade-Makro gemeldet. Fortfahren?"
+		},
+		"deleteFilament": {
+			"stillLoaded": "Mindestens eines davon ist derzeit geladen, beim Entladen wird daher ein fehlendes Entlade-Makro gemeldet."
+		},
+		"rename": {
+			"title": "{0} umbenennen",
+			"prompt": "Bitte den neuen Namen eingeben:"
+		},
+		"delete": {
+			"title": "Löschen bestätigen",
+			"promptSingle": "Soll {0} wirklich gelöscht werden?",
+			"promptMultiple": "Sollen {0} Einträge wirklich gelöscht werden?"
+		},
+		"downloadZip": {
+			"title": "Als ZIP herunterladen",
+			"prompt": "Diese Auswahl enthält {0} Dateien ({1}). Sie werden in den Speicher des Browsers geladen, bevor das Archiv erstellt wird. Fortfahren?"
+		},
+		"inputRequired": "Bitte Wert eingeben",
+		"numberRequired": "Bitte gültige Zahl eingeben",
+		"minValue": "Wert muss mindestens {0} sein",
+		"maxValue": "Wert darf höchstens {0} sein",
+		"minLength": "Mindestens {0} Zeichen erforderlich",
+		"maxLength": "Höchstens {0} Zeichen erlaubt",
+		"connect": {
+			"title": "Zu Maschine verbinden",
+			"prompt": "Bitte geben Sie den Hostnamen und das Passwort der Maschine ein, zu der Sie verbinden möchten:",
+			"passwordPrompt": "Bitte geben Sie das Passwort der Maschine ein, zu der Sie verbinden möchten:",
+			"hostPlaceholder": "Hostname",
+			"hostRequired": "Hostname ist erforderlich",
+			"passwordPlaceholderOptional": "Passwort (optional)",
+			"passwordPlaceholder": "Passwort",
+			"passwordRequired": "Passwort ist erforderlich",
+			"connect": "Verbinden",
+			"rememberPassword": "Passwort merken"
+		},
+		"connectionProgress": {
+			"connecting": "Verbinde...",
+			"disconnecting": "Trenne...",
+			"updating": "Bitte warten Sie während Updates installiert werden...",
+			"reconnecting": "Verbindung verloren, versuche erneut zu verbinden...",
+			"standBy": "Bitte warten...",
+			"boardUpdateMessage": "Das folgende Board wird aktualisiert:|Die folgenden Boards werden aktualisiert:",
+			"board": "Board #{0}",
+			"mainboard": "Mainboard",
+			"expansionBoard": "Erweiterungsboard",
+			"resetButton": {
+				"caption": "Maschine zurücksetzen",
+				"title": "M999 an die Maschine senden um sie zurückzusetzen"
+			}
+		},
+		"fileTransfer": {
+			"uploadingTitle": "Lade Datei {0} von {1} hoch, {2}% abgeschlossen",
+			"uploadDoneTitle": "Uploads abgeschlossen!",
+			"uploadFailedTitle": "Uploads fehlgeschlagen!",
+			"uploadCancelledTitle": "Uploads abgebrochen!",
+			"downloadingTitle": "Lade Datei {0} von {1} herunter, {2}% abgeschlossen",
+			"downloadDoneTitle": "Downloads abgeschlossen",
+			"downloadFailedTitle": "Downloads fehlgeschlagen!",
+			"downloadCancelledTitle": "Downloads abgebrochen!",
+			"filename": "Dateiname",
+			"size": "Größe",
+			"progress": "Fortschritt",
+			"currentSpeed": "Aktuelle Geschwindigkeit: {0}",
+			"cancelUploads": "Uploads abbrechen",
+			"cancelDownloads": "Downloads abbrechen"
+		},
+		"pluginInstallation": {
+			"installation": "Plugininstallation",
+			"prompt": "Das folgende Plugin wird installiert:",
+			"by": "von {0}",
+			"license": "Lizenz: {0}",
+			"homepage": "Webseite:",
+			"contents": "Dieses Paket stellt Softwarekomponenten bereit für",
+			"dsf": "Duet Software Framework",
+			"dwc": "Duet Web Control",
+			"rrf": "RepRapFirmware",
+			"prerequisites": "Voraussetzungen",
+			"version": "Version {0}",
+			"noPluginSupport": "Externe Plugins sind nicht erlaubt",
+			"rootSupport": "Unterstützung für Super-User-Plugins",
+			"invalidManifest": "Ungültiges Pluginmanifest",
+			"permissions": "Erforderliche Berechtigungen",
+			"dwcWarning": "Dieses Plugin stellt Komponenten für die Weboberfläche bereit. Es können im Browser keine Berechtigungsprüfungen durchgeführt werden, daher könnte es Ihr System manipulieren und Sicherheitsrisiken erzeugen, die in physischem Schaden resultieren könnten.",
+			"rootWarning": "Dieses Plugin erfordert Super-User-Berechtigungen, was bedeutet, dass es den angeschlossenen SBC rekonfigurieren und potentielle Schadsoftware installieren darf. Dies könnte zu physischem Schaden Ihres Aufbaus führen.",
+			"sbcPermissions": "Das Plugin auf dem SBC möchte",
+			"noSpecialPermissions": "Dieses Plugin erfordert keine speziellen Berechtigungen.",
+			"ready": "Installation bereit",
+			"readyMessage": "Das Plugin ist jetzt bereit für die Installation. Bitte stellen Sie sicher, dass Sie dem Autor des Plugins vertrauen, bevor Sie diesen finalen Schritt bestätigen.",
+			"readyDisclaimer": "Bevor Sie fortfahren können, müssen Sie akzeptieren, dass Duet3D Ltd nicht für eventuelle Schäden, die aus der Installation dieses Drittanbieterplugins resultieren könnten, verantwortlich gemacht werden kann.",
+			"checkboxDisclaimer": "Ich akzeptiere das Risiko, Installation fortsetzen",
+			"checkboxStart": "Plugin sofort nach der Installation starten",
+			"progress": "Installationsfortschritt",
+			"progressText": "Bitte warten Sie während das Plugin installiert wird...",
+			"installationSuccess": "Installation abgeschlossen!",
+			"installationFailed": "Installation fehlgeschlagen!",
+			"cancel": "Abbrechen",
+			"back": "Zurück",
+			"next": "Weiter",
+			"finish": "Abschließen",
+			"reloadPrompt": {
+				"title": "DWC neu laden?",
+				"prompt": "Sie haben gerade ein aktives DWC-Plugin aktualisiert. Um die neue Version nutzen zu können muss die Weboberfläche neu geladen werden. Möchten Sie dies jetzt tun?"
+			}
+		},
+		"componentSettings": {
+			"title": "Bedienfeldeinstellungen",
+			"titleFor": "Einstellungen für {0}",
+			"edit": "Bedienfeldeinstellungen bearbeiten",
+			"reset": "Zurücksetzen"
+		},
+		"fileInfo": {
+			"customInfo": "Zusätzliche Informationen",
+			"numLayers": "Schichten",
+			"noInfo": "Keine Dateiinformationen verfügbar"
+		}
+	},
+	"event": {
+		"connectError": "Konnte keine Verbindung zu {0} herstellen",
+		"connected": "Verbindung zu {0} hergestellt",
+		"connectionLost": "Konnte Verbindung zu {0} nicht aufrecht erhalten",
+		"updateStarted": "Update gestartet, die Verbindung kann unterbrochen werden",
+		"updateFinished": "Update abgeschlossen",
+		"emergencyStop": "NOT-AUS, versuche Verbindung wiederherzustellen...",
+		"reconnecting": "Verbindung unterbrochen, versuche erneut zu verbinden...",
+		"reconnected": "Verbindung hergestellt",
+		"disconnectError": "Konnte Verbindung zu {0} nicht trennen",
+		"disconnected": "Verbindung zu {0} getrennt",
+		"dwcPluginLoadError": "Konnte DWC-Plugin {0} nicht laden: {1}",
+		"startupError": "Fehler in Startdatei {0} Zeile {1}: {2}",
+		"settingsConflict": "Eine andere UI-Sitzung hat Einstellungen verändert, die Sie ebenfalls bearbeitet haben; Ihre Änderungen wurden beibehalten",
+		"chunkLoadError": "Ein Teil der Weboberfläche konnte nicht geladen werden, bitte laden Sie die Seite neu"
+	},
+	"generic": {
+		"ok": "OK",
+		"cancel": "Abbrechen",
+		"yes": "Ja",
+		"no": "Nein",
+		"close": "Schließen",
+		"reset": "Zurücksetzen",
+		"noValue": "n/v",
+		"loading": "lade",
+		"error": "Fehler",
+		"info": "Info",
+		"warning": "Warnung",
+		"success": "Erfolg",
+		"heaterStates": {
+			"off": "aus",
+			"standby": "standby",
+			"active": "aktiv",
+			"fault": "fehler",
+			"tuning": "kalibriere",
+			"offline": "offline"
+		},
+		"status": {
+			"disconnected": "Getrennt",
+			"starting": "Starte",
+			"updating": "Aktualisiere",
+			"off": "Aus",
+			"halted": "Angehalten",
+			"pausing": "Pausiere",
+			"paused": "Pausiert",
+			"resuming": "Wiederaufnahme",
+			"cancelling": "Abbrechen",
+			"printing": "Drucke",
+			"processing": "Verarbeite",
+			"simulating": "Simuliere",
+			"busy": "Beschäftigt",
+			"changingTool": "Wechsle Werkzeug",
+			"idle": "Leerlauf",
+			"unknown": "Unbekannt"
+		},
+		"rpm": "RPM",
+		"sdCard": "SD-Karte {0}",
+		"mounted": "eingebunden",
+		"notMounted": "nicht eingebunden",
+		"extracting": "Extrahiere",
+		"uploading": "Lade hoch",
+		"active": "Aktiv",
+		"standby": "Standby"
+	},
+	"notification": {
+		"fileTransfer": {
+			"download": {
+				"title": "Lade {0} {'@'} {1} herunter, {2}% abgeschlossen",
+				"message": "Bitte warten Sie während die Datei heruntergeladen wird...",
+				"success": "Download von {0} erfolgreich nach {1}",
+				"error": "Konnte {0} nicht herunterladen"
+			},
+			"upload": {
+				"title": "Lade {0} {'@'} {1} hoch, {2}% abgeschlossen",
+				"message": "Bitte warten Sie, während die Datei hochgeladen wird...",
+				"success": "Datei {0} erfolgreich nach {1} hochgeladen",
+				"error": "Konnte {0} nicht hochladen"
+			},
+			"systemPackageInstall": {
+				"title": "Datei {0} wird installiert",
+				"message": "Bitte warten Sie, während die Datei installiert wird..."
+			},
+			"index": {
+				"title": "Ermittle Dateien in {0}...",
+				"message": "Bitte warten Sie, während die Dateiliste erstellt wird..."
+			},
+			"compress": {
+				"title": "Erstelle ZIP von {0}, {2}% abgeschlossen",
+				"message": "Bitte warten Sie, während das Archiv erstellt wird...",
+				"errorTitle": "Konnte ZIP-Archiv nicht erstellen"
+			},
+			"cleanup": {
+				"title": "Entferne {0}, {2}% abgeschlossen",
+				"message": "Bitte warten Sie, während Dateien der vorherigen Version entfernt werden..."
+			}
+		},
+		"compress": {
+			"title": "Komprimiere Dateien...",
+			"message": "Bitte warten Sie, während Ihre Dateien komprimiert werden...",
+			"errorTitle": "Konnte Dateien nicht komprimieren"
+		},
+		"decompress": {
+			"title": "Entpacke Dateien...",
+			"message": "Bitte warten Sie, während Ihre Dateien entpackt werden...",
+			"errorTitle": "Konnte Dateien nicht entpacken",
+			"wrongBundleTitle": "Inkompatibles DWC-Paket",
+			"standaloneUpdateInSbcModeError": "Sie versuchen ein DWC-Paket für den Standalone-Modus hochzuladen, obwohl die Maschine im SBC-Modus läuft. Dies wird nicht unterstützt. Bitte benutzen Sie apt update/upgrade, um Ihr System zu aktualisieren.",
+			"sbcUpdateInStandaloneError": "Sie versuchen ein DWC-Paket für den SBC-Modus hochzuladen, obwohl die Maschine im Standalone-Modus läuft. Dies wird nicht unterstützt. Bitte verwenden Sie stattdessen das Paket DuetWebControl-SD.zip."
+		},
+		"delete": {
+			"errorTitle": "Konnte {0} nicht löschen",
+			"errorMessageDirectory": "Bitte stellen Sie sicher, dass das ausgewählte Verzeichnis leer ist",
+			"success": "{0} wurde erfolgreich gelöscht",
+			"successMultiple": "{0} Elemente sind erfolgreich gelöscht worden"
+		},
+		"message": "Nachricht",
+		"view": "Anzeigen",
+		"mount": {
+			"successTitle": "SD-Karte eingebunden",
+			"errorTitle": "Konnte SD-Karte nicht einbinden"
+		},
+		"newFile": {
+			"errorTitle": "Konnte Datei nicht erstellen"
+		},
+		"newDirectory": {
+			"errorTitle": "Konnte Verzeichnis nicht erstellen",
+			"successTitle": "Verzeichnis erstellt",
+			"successMessage": "Verzeichnis {0} wurde erfolgreich erstellt"
+		},
+		"newFilament": {
+			"errorTitle": "Konnte Filament nicht anlegen",
+			"errorTitleMacros": "Konnte Filamentmakros nicht anlegen",
+			"successTitle": "Filament erstellt",
+			"successMessage": "Filament {0} wurde erfolgreich angelegt"
+		},
+		"plugins": {
+			"started": "Plugin gestartet",
+			"startError": "Konnte Plugin nicht starten",
+			"stopped": "Plugin gestoppt",
+			"stopError": "Konnte Plugin nicht stoppen",
+			"uninstalled": "Plugin deinstalliert",
+			"uninstallError": "Konnte Plugin nicht deinstallieren"
+		},
+		"rename": {
+			"success": "{0} wurde erfolgreich nach {1} umbenannt",
+			"error": "Konnte {0} nicht nach {1} umbenennen"
+		},
+		"outputTruncated": "Ausgabe gekürzt, siehe Konsole",
+		"install": {},
+		"pluginLoad": {
+			"message": "Bitte warten Sie, während Plugins geladen werden...",
+			"title": "Plugins werden geladen..."
+		},
+		"systemPackageInstall": {
+			"error": "{0} konnte nicht installiert werden",
+			"success": "Installation von {0} erfolgreich"
+		},
+		"freeSpaceWarning": {
+			"message": "Es ist kaum noch freier Speicherplatz auf dem ersten Laufwerk vorhanden. Löschen Sie einige Dateien, um Probleme während Dateiuploads zu vermeiden.",
+			"title": "Laufwerk fast voll"
+		},
+		"upload": {
+			"ambiguousTitle": "Hochladen nicht möglich",
+			"ambiguous": "Die abgelegten Dateien wurden nicht als G-Code oder Update-Paket erkannt. Öffnen Sie den Datei-Explorer, um sie manuell hochzuladen.",
+			"notConnectedTitle": "Nicht verbunden",
+			"notConnected": "Stellen Sie eine Verbindung zu einer Maschine her, bevor Sie Dateien hochladen.",
+			"startSingleFile": "Es kann nur eine einzelne G-Code-Datei hochgeladen und gestartet werden.",
+			"updatePostponedTitle": "Firmware-Update verschoben",
+			"updatePostponed": "Die Firmware-Dateien wurden hochgeladen. Sie können aus dem Firmware-Verzeichnis installiert werden, sobald die Maschine im Leerlauf ist.",
+			"updateBusyTitle": "Firmware-Update nicht möglich",
+			"updateBusy": "Firmware kann nur installiert werden, während die Maschine im Leerlauf ist."
+		}
+	},
+	"error": {
+		"editorLoadFailed": "Konnte den Code-Editor nicht laden: {0}",
+		"enterValidNumber": "Bitte geben Sie eine gültige Zahl ein",
+		"filamentsLoadFailed": "Konnte Filamente nicht laden",
+		"filelistRequestFailed": "Konnte Dateiliste nicht abfragen",
+		"invalidHeightmap": "Ungültige Höhenkarte",
+		"turnOffEverythingFailed": "Konnte nicht alles abschalten"
+	},
+	"layout": {
+		"backToHub": "Zur Startseite",
+		"listDevices": "Zurück zur Geräteliste",
+		"statusPanel": "Status",
+		"showStatusPanel": "Statusbereich anzeigen",
+		"hideStatusPanel": "Statusbereich ausblenden",
+		"goToJobStatus": "Zum Auftragsstatus",
+		"customLayoutMissing": "Das benutzerdefinierte Layout konnte nicht geladen werden; die Standardoberfläche wird verwendet.",
+		"uploadOverlay": {
+			"prompt": "Dateien zum Hochladen ablegen"
+		}
+	},
+	"page": {
+		"notFound": {
+			"title": "Seite nicht gefunden",
+			"message": "Keine Route passt zu {0}.",
+			"pluginHint": "Wenn hier eine Plugin-Seite erwartet wird: zur Maschine verbinden und sicherstellen, dass das Plugin gestartet ist.",
+			"goHome": "Zur Startseite"
+		}
+	},
+	"chart": {
+		"layer": {
+			"caption": "Schichten",
+			"layerTime": "Schichtdauer",
+			"layer": "Schicht {0}",
+			"layerDuration": "Dauer: {0}",
+			"layerHeight": "Schichtdicke: {0}",
+			"filamentUsage": "Filamentverbrauch: {0}",
+			"fractionPrinted": "Dateifortschritt: {0}",
+			"temperatures": "Temperaturen: {0}",
+			"settings": {
+				"hideFirstLayer": "Erste Schicht ausblenden",
+				"hideFirstLayerHint": "Schicht 1 aus dem Diagramm ausschließen - ihre Dauer ist oft ein Ausreißer, der den Rest verflacht",
+				"showAllLayers": "Alle Schichten anzeigen",
+				"showAllLayersHint": "Alle Schichten anzeigen statt nur der neuesten",
+				"lastLayerCount": "Anzahl neuester Schichten",
+				"lastLayerCountHint": "Wie viele der neuesten Schichten angezeigt werden, wenn nicht alle Schichten dargestellt werden"
+			}
+		},
+		"temperature": {
+			"caption": "Temperaturen",
+			"noData": "Keine Daten zum Anzeigen",
+			"heater": "Heizer {0}",
+			"sensor": "Sensor {0}",
+			"download": "CSV herunterladen",
+			"settings": {
+				"showWebcam": "Webcam anzeigen",
+				"showWebcamHint": "Die eingerichtete Webcam als zweiten Reiter dieses Panels anzeigen",
+				"heaters": "Heizer",
+				"extraSensors": "Zusätzliche Sensoren"
+			},
+			"custom": {
+				"label": "Eigene Daten",
+				"add": "Eigene Daten hinzufügen",
+				"addTitle": "Eigene Daten hinzufügen",
+				"editTitle": "Eigene Daten bearbeiten",
+				"name": "Name",
+				"value": "Wert",
+				"valueHint": "Ausdruck, der gegen das Objektmodell ausgewertet wird, z.B. heat.heaters[0].avgPwm * 100",
+				"unit": "Einheit",
+				"unitPlaceholder": "z.B. mm3/s",
+				"visible": "Sichtbar",
+				"axis": "Achse",
+				"axisLeft": "Links",
+				"axisRight": "Rechts",
+				"rightAxisMin": "Rechte Achse Min",
+				"rightAxisMax": "Rechte Achse Max",
+				"invalidExpression": "Ungültiger Ausdruck"
+			}
+		}
+	},
+	"button": {
+		"connect": {
+			"connect": "Verbinden",
+			"connecting": "Verbinde...",
+			"disconnect": "Trennen",
+			"disconnecting": "Trenne..."
+		},
+		"emergencyStop": {
+			"caption": "NOT-AUS",
+			"title": "Erzwingt einen sofortigen Softwarereset (M112+M999)"
+		},
+		"refresh": {
+			"caption": "Aktualisieren"
+		},
+		"dismissAll": {
+			"title": "Alle ausblenden"
+		},
+		"upload": {
+			"caption": "Hochladen",
+			"start": {
+				"caption": "Hochladen & Starten"
+			}
+		},
+		"newFile": {
+			"caption": "Neue Datei"
+		},
+		"newDirectory": {
+			"caption": "Neues Verzeichnis"
+		},
+		"newFilament": {
+			"caption": "Neues Filament"
+		},
+		"delete": {
+			"caption": "Löschen"
+		},
+		"rename": {
+			"caption": "Umbenennen"
+		},
+		"home": {
+			"caption": "Referenziere {0}",
+			"captionAll": "Alle referenzieren",
+			"title": "Referenziere die {0}-Achse (G28 {0})",
+			"titleAll": "Alle Achsen referenzieren (G28)"
+		},
+		"add": {
+			"caption": "Hinzufügen"
+		}
+	},
+	"input": {
+		"code": {
+			"placeholder": "Code senden...",
+			"send": "Senden"
+		},
+		"addTemperature": "Temperatur hinzufügen",
+		"addTemperatureHint": "Temperatur eingeben und mit der Plus-Schaltfläche zur Liste hinzufügen",
+		"addRPM": "Drehzahl hinzufügen",
+		"addRPMHint": "Spindeldrehzahl eingeben und mit der Plus-Schaltfläche zur Liste hinzufügen"
+	},
+	"list": {
+		"eventLog": {
+			"title": "Ereignisprotokoll",
+			"menu": "Weitere Optionen",
+			"noEvents": "Keine Ereignisse anzuzeigen",
+			"copy": "Kopieren",
+			"copyAll": "Alle kopieren",
+			"copyLog": "Protokoll kopieren",
+			"messageCopied": "Nachricht kopiert!",
+			"clear": "Leeren",
+			"downloadText": "Als Text herunterladen",
+			"downloadCSV": "Als CSV herunterladen",
+			"sortNewestFirst": "Neueste zuerst",
+			"sortOldestFirst": "Älteste zuerst"
+		},
+		"jobs": {
+			"height": "Objekthöhe",
+			"layerHeight": "Schichtdicke",
+			"filament": "Filamentverbrauch",
+			"printTime": "Druckdauer",
+			"simulatedTime": "Simulierte Dauer",
+			"generatedBy": "Erstellt durch",
+			"noJobs": "Keine Aufträge",
+			"root": "Aufträge",
+			"start": "Datei starten",
+			"print": "Drucken",
+			"simulate": "Simulieren",
+			"volume": "Laufwerk"
+		},
+		"macro": {
+			"caption": "Makros",
+			"noMacros": "Keine Makros",
+			"directoryNotFound": "Verzeichnis nicht gefunden",
+			"loadFailed": "Verzeichnis konnte nicht geladen werden",
+			"run": "Makro ausführen",
+			"openInExplorer": "Im Explorer öffnen",
+			"root": "Stammverzeichnis",
+			"settings": {
+				"showDirectories": "Verzeichnisse anzeigen",
+				"showDirectoriesHint": "Das Navigieren in Makro-Unterverzeichnisse erlauben",
+				"startDirectory": "Startverzeichnis",
+				"startDirectoryHint": "Verzeichnis, das anstelle des Standard-Makroverzeichnisses aufgelistet wird; für den Standard leer lassen",
+				"includeFilter": "Einschlussfilter",
+				"includeFilterHint": "Kommagetrennte Namensmuster (Platzhalter * und ?); nur passende Dateien werden angezeigt",
+				"excludeFilter": "Ausschlussfilter",
+				"excludeFilterHint": "Kommagetrennte Namensmuster (Platzhalter * und ?); passende Dateien werden ausgeblendet"
+			}
+		},
+		"filament": {
+			"noFilaments": "Keine Filamente",
+			"duplicate": "Duplizieren"
+		},
+		"system": {
+			"noFiles": "Keine Dateien",
+			"configToolNote": "mit config tool bearbeiten",
+			"configToolError": "Konfigurationstool konnte nicht geöffnet werden"
+		},
+		"baseFileList": {
+			"goUp": "Nach oben",
+			"noFiles": "Keine Dateien",
+			"fileName": "Name",
+			"size": "Größe",
+			"lastModified": "Zuletzt geändert"
+		},
+		"fileList": {
+			"open": "Öffnen",
+			"edit": "Bearbeiten",
+			"fileInfo": "Dateiinfo",
+			"runMacro": "Makro ausführen",
+			"installFirmware": "Firmware installieren",
+			"copyPath": "Pfad kopieren",
+			"pathCopied": "Pfad kopiert!",
+			"download": "Herunterladen",
+			"downloadZIP": "Als ZIP herunterladen",
+			"loading": "Dateien werden geladen...",
+			"directoryNotFound": "Verzeichnis nicht gefunden",
+			"loadFailed": "Verzeichnis konnte nicht geladen werden",
+			"viewMode": "Ansicht",
+			"viewModeAuto": "Automatisch (Kacheln auf kleinen Bildschirmen)",
+			"viewModeList": "Liste",
+			"viewModeTiles": "Kacheln",
+			"sortBy": "Sortieren nach",
+			"sortDirection": "Sortierreihenfolge",
+			"sortAscending": "Aufsteigend",
+			"sortDescending": "Absteigend",
+			"layout": "Layout",
+			"moveError": "Konnte {0} nicht nach {1} verschieben",
+			"movedOne": "{0} wurde nach {1} verschoben",
+			"movedMany": "{0} Einträge nach {1} verschoben",
+			"moreActions": "Weitere Aktionen"
+		},
+		"explorer": {
+			"newTab": "Neuen Tab öffnen",
+			"closeTab": "Tab schließen",
+			"volume": "Laufwerk"
+		}
+	},
+	"jobProgress": {
+		"simulating": "Simuliere {0}, {1} abgeschlossen",
+		"simulated": "Simulation von {0}, 100 % abgeschlossen",
+		"processing": "Verarbeite {0}, {1} abgeschlossen",
+		"processed": "Verarbeitung von {0}, 100 % abgeschlossen",
+		"printing": "Drucke {0}, {1} abgeschlossen",
+		"printed": "Druck von {0}, 100 % abgeschlossen",
+		"noJob": "Kein Auftrag wird ausgeführt.",
+		"layer": "Schicht {0} von {1}",
+		"filament": "Filamentverbrauch: {0}",
+		"filamentRemaining": "{0} verbleibend"
+	},
+	"jobViewPanel": {
+		"gcodeStream": "G-Code Stream",
+		"noFileLoaded": "Keine Datei geladen",
+		"preview": "Miniaturansicht",
+		"toggleTabs": "Reiter ein- oder ausblenden",
+		"previewSettings": {
+			"showProgressOverlay": "Druckfortschritt einblenden",
+			"showProgressOverlayHint": "Die Vorschau mit fortschreitendem Druck zunehmend überlagern"
+		}
+	},
+	"panel": {
+		"atx": {
+			"caption": "ATX-Zufuhr",
+			"on": "An",
+			"off": "Aus"
+		},
+		"babystepping": {
+			"caption": "Babystepping",
+			"current": "Aktueller {axis}-Versatz: {value}",
+			"settings": {
+				"babystepAmount": "Babystep-Schrittweite",
+				"babystepAmountHint": "Schrittweite je Klick auf die Babystep-Tasten (in mm)",
+				"babystepAxes": "Babystepping-Achsen",
+				"babystepAxesHint": "Festlegen, welche Achsen in diesem Bedienfeld für Babystepping verfügbar sind"
+			}
+		},
+		"cncDashboard": {
+			"caption": "CNC-Dashboard",
+			"notPorted": "Das CNC-Dashboard ist in diesem Build noch nicht verfügbar."
+		},
+		"extrusionFactors": {
+			"caption": "Extrusionsfaktoren",
+			"changeVisibility": "Sichtbarkeit ändern",
+			"extruder": "Extruder {0}",
+			"noExtruders": "Keine Extruder",
+			"noExtruderSelected": "Kein Extruder verfügbar",
+			"displayedExtruders": "Angezeigte Extruder",
+			"settings": {
+				"stepWidth": "Schrittweite",
+				"stepWidthHint": "Wert, der pro Klick auf die Knöpfe + und - angewendet wird",
+				"showResetLink": "Links zum Zurücksetzen anzeigen",
+				"showResetLinkHint": "Einen Link anzeigen, der den Extrusionsfaktor auf 100 % zurücksetzt",
+				"showCurrentToolOnly": "Nur aktuelles Werkzeug",
+				"showCurrentToolOnlyHint": "Nur die Extruder des aktuell ausgewählten Werkzeugs anzeigen"
+			}
+		},
+		"jobControl": {
+			"caption": "Auftragssteuerung",
+			"cancelJob": "Auftrag abbrechen",
+			"cancelPrint": "Druck abbrechen",
+			"cancelSimulation": "Simulation abbrechen",
+			"pauseJob": "Auftrag pausieren",
+			"pausePrint": "Druck pausieren",
+			"pauseSimulation": "Simulation pausieren",
+			"resumeJob": "Auftrag wiederaufnehmen",
+			"resumePrint": "Druck wiederaufnehmen",
+			"resumeSimulation": "Simulation wiederaufnehmen",
+			"repeatJob": "Nochmal starten",
+			"repeatPrint": "Nochmal drucken",
+			"repeatSimulation": "Nochmal simulieren",
+			"printNow": "Jetzt drucken",
+			"startJob": "Auftrag starten"
+		},
+		"jobInfo": {
+			"caption": "Jobinformationen",
+			"height": "Höhe:",
+			"layerHeight": "Schichtdicke:",
+			"filament": "Filamentverbrauch:",
+			"generatedBy": "Erzeugt durch:",
+			"settings": {
+				"displayedLines": "Angezeigte Informationen",
+				"displayedLinesHint": "Festlegen, welche Informationszeilen angezeigt werden"
+			}
+		},
+		"jobTimes": {
+			"caption": "Geschätzt / Gemessen",
+			"captionPrinting": "Restzeit / Verstrichen",
+			"filament": "Filamentverbrauch",
+			"file": "Dateifortschritt",
+			"slicer": "Slicer",
+			"simulation": "Simulation",
+			"toPause": "Nächste Pause",
+			"warmUpDuration": "Aufwärmzeit",
+			"currentLayerTime": "Aktuelle Schichtdauer",
+			"lastLayerTime": "Letzte Schichtdauer",
+			"jobDuration": "Auftragsdauer",
+			"settings": {
+				"displayedEstimationsHint": "Festlegen, welche Schätzungen angezeigt werden",
+				"displayedDataHint": "Festlegen, welche gesammelten Werte angezeigt werden"
+			}
+		},
+		"webcam": {
+			"caption": "Webcamüberwachung",
+			"alt": "(Webcam-Bild)",
+			"disabled": "Webcam ist deaktiviert. Aktivieren Sie sie unter Einstellungen > Webcam, um hier einen Stream anzuzeigen."
+		},
+		"spindle": {
+			"title": "Spindeln",
+			"spindle": "Spindel",
+			"active": "Aktiv",
+			"direction": "Richtung",
+			"currentRPM": "Aktuelle RPM",
+			"setRPM": "RPM setzen",
+			"on": "An",
+			"off": "Aus",
+			"forward": "Vorwärts",
+			"reverse": "Rückwärts",
+			"noSpindles": "Keine Spindeln verfügbar"
+		},
+		"speedFactor": {
+			"caption": "Geschwindigkeitsfaktor",
+			"settings": {
+				"upperLimit": "Anfängliche Obergrenze",
+				"upperLimitHint": "Anfängliches Maximum des Schiebereglers; er skaliert automatisch hoch, wenn der Geschwindigkeitsfaktor diesen Wert übersteigt",
+				"stepWidth": "Schrittweite",
+				"stepWidthHint": "Wert, der pro Klick auf die Knöpfe + und - angewendet wird"
+			}
+		},
+		"tools": {
+			"caption": "Werkzeuge",
+			"controlHeaters": "Heizer steuern",
+			"turnEverythingOff": "Alles abschalten",
+			"off": "Aus",
+			"setActiveTemperatures": "Aktive Temperaturen setzen",
+			"setStandbyTemperatures": "Standby-Temperaturen setzen",
+			"setToolTemperatures": "Werkzeugtemperaturen setzen",
+			"setBedTemperatures": "Betttemperaturen setzen",
+			"setChamberTemperatures": "Kammertemperaturen setzen",
+			"tool": "Werkzeug {0}",
+			"loadFilament": "Filament laden",
+			"changeFilament": "Filament wechseln",
+			"unloadFilament": "Filament entladen",
+			"reassignFilament": "Filament neu zuweisen",
+			"editFilamentFiles": "Filamentdateien bearbeiten",
+			"heater": "Heizer {0}",
+			"heaterPower": "Leistung: {0}",
+			"current": "Aktuell",
+			"active": "Aktiv",
+			"standby": "Standby",
+			"bed": "Bett {0}",
+			"chamber": "Kammer {0}",
+			"allBeds": "Alle Betten",
+			"beds": "Betten",
+			"allChambers": "Alle Kammern",
+			"chambers": "Kammern",
+			"extra": {
+				"caption": "Extra",
+				"sensor": "Sensor",
+				"sensorIndex": "Sensor {0}",
+				"value": "Wert",
+				"showInChart": "Im Temperaturdiagramm anzeigen",
+				"noItems": "Keine zusätzlichen Sensoren",
+				"showInChartHint": "Diesen Sensor im Temperaturdiagramm anzeigen",
+				"displayedSensors": "Angezeigte Sensoren",
+				"displayedSensorsHint": "Welche zusätzlichen Sensoren angezeigt werden"
+			},
+			"showExtraOnTools": "Zusätzliche Sensoren bei den Werkzeugen anzeigen",
+			"showExtraOnToolsHint": "Die zusätzlichen Sensoren in die Werkzeugliste einbetten und den separaten Reiter Extra ausblenden",
+			"showTurnEverythingOff": "Ausschaltknopf anzeigen",
+			"showTurnEverythingOffHint": "Einen Ausschaltknopf in der Panel-Überschrift anzeigen, der alle noch nicht abgeschalteten Heizer ausschaltet",
+			"noTools": "Keine Werkzeuge",
+			"displayedTools": "Angezeigte Werkzeuge",
+			"toolChangeMacros": "Makros beim Werkzeugwechsel",
+			"toolChangeMacrosHint": "Welche der Makros tfree.g / tpre.g / tpost.g bei einem Werkzeugwechsel über T[n] ausgeführt werden. Wird als P-Parameter im T-Befehl codiert.",
+			"displayedBeds": "Angezeigte Betten",
+			"displayedChambers": "Angezeigte Kammern",
+			"showToolNumber": "Werkzeugnummer anzeigen",
+			"showToolNumberHint": "Die T-Nummer unter jedem Werkzeugnamen anzeigen",
+			"showActiveTemperatures": "Aktive Temperaturen anzeigen",
+			"showActiveTemperaturesHint": "Zeigt die Spalte für die Aktivtemperatur an",
+			"showStandbyTemperatures": "Standby-Temperaturen anzeigen",
+			"showStandbyTemperaturesHint": "Zeigt die Spalte für die Standby-Temperatur an",
+			"showFilamentControls": "Filamentsteuerung anzeigen",
+			"showFilamentControlsHint": "Zeigt die Steuerung zum Laden, Wechseln und Entladen von Filament pro Werkzeug an",
+			"filaments": "Filamente",
+			"promptDuringFilamentChange": "Nach dem Entladen beim Filamentwechsel eine Bestätigung anzeigen",
+			"promptDuringFilamentChangeHint": "Nach dem Entladen des alten Filaments auf eine Bestätigung warten, bevor das neue geladen wird"
+		},
+		"status": {
+			"caption": "Status",
+			"mode": "Modus: {0}",
+			"toolPosition": "Werkzeugposition",
+			"machinePosition": "Maschinenposition",
+			"extruders": "Extruderantriebe",
+			"extruderDrive": "Antrieb {0}",
+			"speeds": "Geschwindigkeiten",
+			"requestedSpeed": "Angeforderte Geschwindigkeit",
+			"topSpeed": "Maximale Geschwindigkeit",
+			"requestedTopSpeed": "Angeforderte / max. Geschwindigkeit",
+			"sensors": "Sensoren",
+			"mcuTemp": "MCU",
+			"vIn": "Vin",
+			"v12": "V12",
+			"minMax": "Minimum: {0}, Maximum {1}",
+			"fanRPM": "Lüfter-RPM",
+			"probe": "Z-Sonde|Z-Sonden",
+			"noStatus": "Kein Status",
+			"extrusionRate": "Extrusionsrate",
+			"volumetricFlow": "Volumenstrom",
+			"virtualEPos": "Virtuelle Extruderposition",
+			"motionSystem": "Bewegungssystem: {0}",
+			"motionSystemShort": "BS: {0}",
+			"settings": {
+				"axes": "Achsen",
+				"extruders": "Extruder",
+				"virtualEPos": "Virtuelle Extruderposition anzeigen",
+				"virtualEPosHint": "Zeigt die kombinierte virtuelle Extruderposition anstelle der einzelnen Extruderpositionen an",
+				"probe": "Z-Sonde {0}",
+				"probes": "Z-Sonden",
+				"positionDisplay": "Positionsanzeige",
+				"positionDisplayHint": "Legt fest, ob die Positionszeile Werkzeug- oder Maschinenkoordinaten anzeigt",
+				"showUnits": "Einheiten anzeigen",
+				"showAxisUnitsHint": "Fügt die aktive Längeneinheit (mm oder in) an jede Achsposition an",
+				"showExtruderUnitsHint": "Fügt die Einheit (mm oder mm³) an die Extruderpositionen und an die virtuelle Extruderposition an",
+				"positionTool": "Werkzeugposition",
+				"positionMachine": "Maschinenposition",
+				"positionToggle": "Per Klick umschalten",
+				"speedsHint": "Legt fest, welche Geschwindigkeitswerte angezeigt werden",
+				"sensorsHint": "Legt fest, welche Sensorwerte angezeigt werden",
+				"positionBoth": "Werkzeug- und Maschinenposition",
+				"extruderDisplay": "Extruderanzeige",
+				"extruderDisplayHint": "Legt fest, wie Extruderwerte angezeigt werden - Filamentposition, extrudiertes Volumen oder beides",
+				"userPosition": "Filamentposition",
+				"extruderVolume": "Extrudiertes Volumen",
+				"extruderToggle": "Per Klick umschalten",
+				"extruderBoth": "Filamentposition und Volumen",
+				"machineModes": "Umschaltbare Maschinenmodi",
+				"machineModesHint": "Legt fest, zu welchen Maschinenmodi über das Modus-Menü gewechselt werden kann"
+			},
+			"extrudedVolume": "Extrudiertes Volumen",
+			"filamentMonitor": {
+				"title": "Extrusionsverhältnis (E{0})",
+				"allowed": "Erlaubt",
+				"current": "Aktuell"
+			}
+		},
+		"extrude": {
+			"caption": "Extrusionssteuerung",
+			"mix": "Mischen",
+			"mixRatio": "Mischverhältnis:",
+			"amount": "Extrusionsmenge in {0}:",
+			"feedrate": "Vorschubrate in {0}:",
+			"retract": "Zurückziehen",
+			"extrude": "Extrudieren",
+			"showMixingControls": "Mischsteuerung anzeigen",
+			"showMixingControlsHint": "Mischverhältnisse pro Antrieb für Werkzeuge mit mehreren Extrudern anzeigen"
+		},
+		"fan": {
+			"caption": "Lüftersteuerung",
+			"selection": "Lüfterauswahl:",
+			"toolFan": "Werkzeuglüfter",
+			"fan": "Lüfter {0}",
+			"displayedFans": "Angezeigte Lüfter",
+			"settings": {
+				"stepWidth": "Schrittweite",
+				"stepWidthHint": "Wert, der pro Klick auf die Knöpfe + und - angewendet wird"
+			}
+		},
+		"fans": {
+			"caption": "Lüfter",
+			"changeVisibility": "Sichtbarkeit ändern",
+			"toolFan": "Werkzeuglüfter",
+			"fan": "Lüfter {0}",
+			"noFans": "Keine Lüfter",
+			"displayedFans": "Angezeigte Lüfter",
+			"settings": {
+				"stepWidth": "Schrittweite",
+				"stepWidthHint": "Wert, der pro Klick auf die Knöpfe + und - angewendet wird"
+			}
+		},
+		"movement": {
+			"caption": "Maschinenbewegung",
+			"displayedAxes": "Angezeigte Achsen",
+			"settings": {
+				"showHomeAllButton": "Knopf zum Referenzieren aller Achsen anzeigen",
+				"showHomeAllButtonHint": "Den Knopf einblenden, der alle Achsen gleichzeitig referenziert",
+				"showAxisHomeButtons": "Referenzierknöpfe je Achse anzeigen",
+				"showAxisHomeButtonsHint": "Den einzelnen Referenzierknopf für jede Achse einblenden",
+				"compensationItems": "Einträge im Kompensationsmenü",
+				"compensationItemsHint": "Festlegen, welche Einträge im Kompensationsmenü angezeigt werden",
+				"moveFeedrate": "Jog-Vorschub",
+				"moveFeedrateHint": "Vorschub, der mit den manuellen Bewegungstasten gesendet wird (G1 F[Wert])"
+			},
+			"compensation": "Kompensation & Kalibrierung",
+			"compensationShort": "Kompensation",
+			"runBed": "Echte Bettnivellierung (G32)",
+			"runDelta": "Deltakalibrierung (G32)",
+			"compensationInUse": "Benutzte Kompensation: {0}",
+			"compensationType": {
+				"none": "Keine",
+				"mesh": "Gitterkompensation"
+			},
+			"disableBedCompensation": "Bettkompensation deaktivieren (M561)",
+			"disableMeshCompensation": "Gitterkompensation deaktivieren (G29 S2)",
+			"editMesh": "Bereich der Gitterkompensation definieren (M557)",
+			"runMesh": "Gitterkompensation durchführen (G29)",
+			"loadMesh": "Gespeicherte Höhenkarte laden (G29 S1)",
+			"axesNotHomed": "Die folgende Achse ist nicht referenziert:|Die folgenden Achsen sind nicht referenziert:",
+			"noAxes": "Keine Achsen",
+			"set": "Setze {0}",
+			"workzero": "Gehe zum Nullpunkt",
+			"setWorkXYZ": "Setze Arbeits-XYZ",
+			"wcs": "Werkstückkoordinatensystem"
+		}
+	},
+	"settings": {
+		"tabs": {
+			"general": "Allgemein",
+			"infrastructure": "Infrastruktur",
+			"display": "Anzeige",
+			"presets": "Voreinstellungen",
+			"webcam": "Webcam",
+			"communication": "Kommunikation",
+			"editor": "Editor",
+			"plugins": "Plugins",
+			"about": "Info"
+		},
+		"presets": {
+			"caption": "Temperatur- und Spindelvoreinstellungen",
+			"toolTemperatures": "Werkzeugtemperaturen",
+			"bedTemperatures": "Betttemperaturen",
+			"chamberTemperatures": "Kammertemperaturen",
+			"spindleRPM": "Spindeldrehzahl"
+		},
+		"appearance": {
+			"caption": "Darstellung",
+			"darkTheme": "Dunkles Design",
+			"language": "Sprache",
+			"darkThemeHint": "Die gesamte Oberfläche auf ein dunkles Farbschema umschalten. Folgt beim ersten Start der Systemeinstellung.",
+			"languageHint": "Sprache der Oberfläche. Wirkt sofort und wird wie alle anderen Einstellungen gespeichert."
+		},
+		"units": {
+			"caption": "Einheiten",
+			"binaryPrefix": "Binäre Einheitenpräfixe",
+			"binaryPrefixHint": "KiB/MiB/GiB anstelle von KB/MB/GB verwenden",
+			"displayUnits": "Anzeigeeinheiten",
+			"displayUnitsHint": "Längeneinheit für Achspositionen, Z-Höhe und Vorschubanzeigen. Imperial wird nur bei der Anzeige umgerechnet; die Firmware erhält weiterhin mm.",
+			"displayUnitsOptions": {
+				"metric": "Metrisch (mm)",
+				"imperial": "Imperial (in)"
+			},
+			"decimalPlaces": "Nachkommastellen",
+			"decimalPlacesHint": "Anzahl der Nachkommastellen für Achspositionen und sonstige Zahlenanzeigen. Z-Höhe erzwingt ein modusabhängiges Minimum (2 bei FFF, 3 bei CNC)."
+		},
+		"notifications": {
+			"caption": "Benachrichtigungen",
+			"errorsPersistent": "Fehlermeldungen bleiben bis zur Bestätigung sichtbar",
+			"errorsPersistentHint": "Fehlerbenachrichtigungen bleiben sichtbar, bis sie manuell geschlossen werden, statt automatisch zu verschwinden",
+			"timeout": "Standardzeit für Benachrichtigungen (Millisekunden)",
+			"timeoutHint": "Wie lange Informations- und Erfolgsmeldungen angezeigt werden, bevor sie ausgeblendet werden"
+		},
+		"behaviour": {
+			"caption": "Verhalten",
+			"switchToJobOnPrintStart": "Beim Druckstart zur Auftragsseite wechseln",
+			"switchToJobOnPrintStartHint": "Bei Druckbeginn automatisch die Auftragsseite mit allen Steuerungen öffnen",
+			"checkVersions": "Plugin- und Firmwareversionen prüfen",
+			"checkVersionsHint": "Hinweis anzeigen, wenn DWC-, RRF- oder Plugin-Versionen nicht zusammenpassen",
+			"autoScrollMode": "Ansichtsseiten automatisch einscrollen",
+			"autoScrollModeHint": "Beim Öffnen der Höhenkarte, des G-Code-Viewers oder des Datei-Editors die Seite nach unten scrollen, sodass das Panel den Bildschirm füllt und die Statuszeile darüber ausgeblendet wird. Gilt auf mittelgroßen und größeren Anzeigen.",
+			"autoScrollModeOptions": {
+				"off": "Aus",
+				"toBottom": "Immer ganz nach unten scrollen",
+				"viewerPages": "Nur auf Ansichtsseiten"
+			},
+			"scrollPanelIntoView": "Panels in den Sichtbereich scrollen",
+			"scrollPanelIntoViewHint": "Beim Scrollen über einem bildschirmfüllenden Panel zuerst die Seite nach unten scrollen, sodass das gesamte Panel sichtbar ist, bevor sein Inhalt gescrollt wird",
+			"numericInputs": "Zahleneingaben",
+			"numericInputsHint": "In den Lüfter-, Geschwindigkeitsfaktor- und Extrusionsfaktor-Panels Zahlenfelder statt der Schieberegler anzeigen",
+			"lockableSliders": "Sperrbare Schieberegler",
+			"lockableSlidersHint": "Neben jedem Schieberegler eine Sperrschaltfläche anzeigen, die ihn schreibgeschützt schaltet, um versehentliches Verschieben zu verhindern",
+			"lockableSlidersOptions": {
+				"always": "Immer",
+				"mobile": "Nur auf Mobilgeräten",
+				"disabled": "Deaktiviert"
+			}
+		},
+		"communicationCard": {
+			"caption": "Kommunikation"
+		},
+		"infrastructure": {
+			"installUpdate": "Update installieren",
+			"product": "Produkt",
+			"shortName": "Kurzname",
+			"can": "CAN-Adresse",
+			"firmwareVersion": "Firmware-Version",
+			"builtOn": "Gebaut am",
+			"buildDateTime": "Gebaut am {0}",
+			"changeCanAddress": "CAN-Adresse ändern",
+			"changeCanAddressPrompt": "CAN-Adresse von {0} ändern (aktuell {1})",
+			"newCanAddress": "Neue CAN-Adresse",
+			"newCanAddressHint": "Eindeutige CAN-Bus-Adresse für dieses Board (1-126)",
+			"canAddressRestartHint": "Die neue Adresse wird gespeichert, sobald der Befehl ausgeführt wird; das Board muss neu gestartet werden, damit sie wirksam wird.",
+			"canAddressChanged": "CAN-Adressänderung angefordert (B{0} -> A{1})",
+			"canAddressError": "CAN-Adresse konnte nicht geändert werden",
+			"diagnostics": "Diagnose",
+			"diagnosticsHint": "Sendet M122 und öffnet die Konsole mit der Antwort",
+			"diagnosticsError": "Diagnose konnte nicht ausgeführt werden",
+			"freeRam": "Freier RAM"
+		},
+		"machine": {
+			"caption": "Maschine",
+			"updateInterval": "Aktualisierungsintervall des Objektmodells",
+			"updateIntervalHint": "Zeit zwischen vollständigen Objektmodellaktualisierungen",
+			"crcUploads": "Uploads mit CRC-Prüfsumme verifizieren",
+			"crcUploadsHint": "Eine CRC32-Prüfsumme an Datei-Uploads anhängen, damit das Board Übertragungsfehler erkennen kann",
+			"installCaption": "Firmware- oder Webinterface-Update",
+			"installHint": "Lädt ein Firmware-Bundle (.zip), eine einzelne .bin-/.uf2-Datei oder ein DWC-Webbundle hoch. Firmware-Dateien werden nach Abschluss des Uploads automatisch via M997 eingespielt.",
+			"install": "Installieren",
+			"resetCaption": "Werkseinstellungen",
+			"resetHint": "Löscht alle lokal gespeicherten DWC-Einstellungen und den Cache, stellt die auf dem Board hinterlegten Werkseinstellungen (falls vorhanden) wieder her und lädt DWC anschließend neu.",
+			"reset": "Zurücksetzen",
+			"resetTitle": "DWC-Einstellungen zurücksetzen?",
+			"resetPrompt": "Damit werden die gespeicherten DWC-Einstellungen und der Cache in diesem Browser und auf dem verbundenen Board gelöscht. Anschließend werden Werkseinstellungen (falls verfügbar) übernommen und DWC neu geladen.",
+			"resetComponents": "Bedienfeldeinstellungen zurücksetzen",
+			"resetComponentsHint": "Verwirft alle gespeicherten Anzeigeeinstellungen der einzelnen Bedienfelder (sichtbare Achsen, Werkzeuggruppierung, Diagramm-Tabs) und lädt DWC neu.",
+			"resetComponentsTitle": "Bedienfeldeinstellungen zurücksetzen?",
+			"resetComponentsPrompt": "Damit werden die gespeicherten Anzeigeeinstellungen aller Dashboard-Bedienfelder in diesem Browser und auf dem verbundenen Board verworfen. DWC wird anschließend neu geladen. Die übrigen Einstellungen bleiben erhalten."
+		},
+		"display": {
+			"builtInLayout": "Standardoberfläche",
+			"layout": "Aktives Layout",
+			"layoutCaption": "Layout",
+			"layoutHint": "Auswählen, welches Layout für die Oberfläche verwendet werden soll",
+			"switchToCustomLayout": "Zu {layout} wechseln",
+			"switchToCustomLayoutTitle": "Zu benutzerdefiniertem Layout wechseln?",
+			"switchToCustomLayoutPrompt": "Damit wird die gesamte DWC-Oberfläche durch das Layout {layout} ersetzt. Um zur eingebauten Standardoberfläche zurückzukehren, rufen Sie die URL <span class=\"text-no-wrap\">/BuiltInLayout</span> im Browser auf.",
+			"switchToDefaultLayout": "Zur Standardoberfläche wechseln",
+			"theme": "Farbschema",
+			"themeHint": "Ein von einem Plugin bereitgestelltes Farbschema auswählen, oder dem Dark-Mode-Schalter folgen",
+			"themeAuto": "Dem Dark-Mode-Schalter folgen",
+			"iconMenu": "Schmale Seitenleiste",
+			"iconMenuHint": "Bei eingeklappter Navigationsleiste nur Symbole anzeigen",
+			"disableAutoComplete": "G-Code-Autovervollständigung deaktivieren",
+			"disableAutoCompleteHint": "Während der Eingabe in Code- und Temperaturfeldern keine Vorschlagsliste anzeigen",
+			"toolsCaption": "Werkzeuge",
+			"groupTools": "Bett-, Kammer- und Extruderheizer gruppieren",
+			"groupToolsHint": "Identische Werkzeuge im Werkzeugbereich zu einer Zeile zusammenfassen",
+			"groupByExtruders": "Nach Extrudern gruppieren",
+			"groupByExtrudersHint": "Werkzeuge nur dann als identisch behandeln, wenn sie dieselben Extruder verwenden",
+			"groupByHeaters": "Nach Heizern gruppieren",
+			"groupByHeatersHint": "Werkzeuge nur dann als identisch behandeln, wenn sie dieselben Heizer verwenden",
+			"groupByOffsets": "Nach Werkzeugoffsets gruppieren",
+			"groupByOffsetsHint": "Werkzeuge nur dann als identisch behandeln, wenn sie dieselben X-/Y-/Z-Offsets haben",
+			"groupBySpindle": "Spindeln gruppieren",
+			"groupBySpindleHint": "Werkzeuge nur dann als identisch behandeln, wenn sie dieselbe Spindel verwenden",
+			"dashboardMode": "Dashboard-Modus",
+			"dashboardModeHint": "Legt fest, welches Dashboard-Layout verwendet wird. Standard folgt dem von der Firmware gemeldeten Maschinenmodus (FFF oder CNC); zur Erzwingung kann ein fester Modus gewählt werden.",
+			"dashboardModeOptions": {
+				"default": "Standard (dem Maschinenmodus folgen)",
+				"fff": "FFF (3D-Druck)",
+				"cnc": "CNC (Fräsen)"
+			},
+			"singleBedControl": "Gemeinsame Steuerung aller Heizbetten",
+			"singleBedControlHint": "Eine einzige Eingabe für alle Heizbetten anzeigen statt einer je Bett. Praktisch, wenn alle Betten immer dieselbe Temperatur haben sollen.",
+			"singleChamberControl": "Gemeinsame Steuerung aller Kammern",
+			"singleChamberControlHint": "Eine einzige Eingabe für alle Kammerheizer anzeigen statt einer je Kammer.",
+			"hideMenuItemsCaption": "Menüeinträge ausblenden",
+			"hideMenuItemsHint": "Einträge aus der Navigationsleiste / Hub-Seite entfernen. Ausgeblendete Einträge bleiben über die URL erreichbar; Dashboard, Auftragsstatus und Einstellungen werden immer angezeigt.",
+			"hideMenuItemsXsSmOnly": "nur xs/sm",
+			"hideMenuItemsXsSmOnlyHint": "Diese Seite wird nur auf kleinen Bildschirmen (Smartphone und Tablet) im Menü aufgeführt; auf größeren Bildschirmen ist sie auf anderem Weg erreichbar.",
+			"hideMenuItemSwitchHint": "Diesen Eintrag aus der Navigationsleiste und Hub-Seite ausblenden",
+			"enablePanelEditing": "Bedienfeldbearbeitung aktivieren",
+			"enablePanelEditingHint": "Zeigt das Bearbeitungssymbol in den Bedienfeldtiteln an, um die Bedienfelder zu konfigurieren",
+			"largeButtons": "Große Schaltflächen",
+			"largeButtonsHint": "Vergrößert Schaltflächen, Listen, Eingabefelder und Tabs in der gesamten Oberfläche auf kleinen Touchscreens für eine bessere Erreichbarkeit",
+			"largeButtonsSmOnly": "nur sm",
+			"largeButtonsSmOnlyHint": "Wirkt sich nur auf kleinen (sm) Touchscreens aus; größere Bildschirme verwenden immer die Standardgröße.",
+			"showEmergencyStop": "NOT-AUS-Schaltfläche anzeigen",
+			"showEmergencyStopHint": "Zeigt die NOT-AUS-Schaltfläche in der App-Leiste, im Vollbild-G-Code-Viewer und bei dauerhaften Meldungsfenstern an"
+		},
+		"webcam": {
+			"caption": "Webcam",
+			"enabled": "Webcam anzeigen",
+			"enabledHint": "Das Webcambild auf der Webcam-Seite und im Dashboard anzeigen",
+			"url": "Bild-URL",
+			"urlHint": "Quell-URL des Webcambilds - üblicherweise ein JPEG-Snapshot oder ein MJPEG-Stream",
+			"liveUrl": "Live-Stream-URL",
+			"liveUrlHint": "Wird beim Klick auf das Webcambild geöffnet",
+			"updateInterval": "Aktualisierungsintervall",
+			"updateIntervalHint": "Wie oft das Webcambild aktualisiert wird",
+			"embedded": "Als iframe einbetten",
+			"embeddedHint": "Verwenden, wenn die Quelle eine HTML-Seite und kein einzelnes Bild ist",
+			"flip": "Spiegeln",
+			"flipHint": "Webcambild horizontal, vertikal oder in beiden Richtungen spiegeln",
+			"rotation": "Drehung",
+			"rotationHint": "Webcambild um den angegebenen Winkel in Grad drehen",
+			"flipOptions": {
+				"none": "Keine",
+				"x": "Horizontal",
+				"y": "Vertikal",
+				"both": "Beide"
+			},
+			"useFix": "Cache-Buster unterdrücken",
+			"useFixHint": "Den Zeitstempel-Query-Parameter nicht anhängen, der das Bild-Caching umgeht. Aktivieren, wenn der Webcam-Server keine unerwarteten Query-Strings verarbeiten kann."
+		},
+		"communication": {
+			"caption": "Kommunikation",
+			"transferCaption": "Dateiübertragung",
+			"maxRetries": "Maximale HTTP-Wiederholungen",
+			"maxRetriesHint": "Wie oft eine fehlgeschlagene HTTP-Anfrage wiederholt wird, bevor abgebrochen wird",
+			"retryDelay": "Verzögerung zwischen Wiederholungen",
+			"retryDelayHint": "Wartezeit zwischen aufeinanderfolgenden HTTP-Wiederholungsversuchen",
+			"pingInterval": "Ping-Intervall",
+			"pingIntervalHint": "Wie oft im Leerlauf ein Ping an das Board gesendet wird",
+			"updateDelay": "Aktualisierungsverzögerung",
+			"updateDelayHint": "Zusätzliche Wartezeit nach jeder Objektmodellaktualisierung",
+			"retryThreshold": "Wiederholungsgröße",
+			"retryThresholdHint": "HTTP-Anfragen bis zu dieser Größe werden bei transienten Fehlern wiederholt",
+			"ignoreFileTimestamps": "Letztes Änderungsdatum beim Upload weglassen",
+			"ignoreFileTimestampsHint": "Beim Upload das Änderungsdatum der lokalen Datei nicht mitsenden - hilfreich, wenn Browser- und Boarduhr abweichen",
+			"unavailable": "Die Kommunikationseinstellungen sind nicht verfügbar, solange keine Verbindung besteht"
+		},
+		"editor": {
+			"appearanceCaption": "Darstellung",
+			"assistanceCaption": "Code-Unterstützung",
+			"useMonaco": "Monaco-Editor verwenden",
+			"useMonacoHint": "Deaktivieren, um stattdessen ein einfaches Textfeld zu verwenden (besser für Touch-Geräte)",
+			"fontSize": "Schriftgröße",
+			"fontSizeHint": "Im Editor verwendete Schriftgröße in Pixeln",
+			"tabSize": "Einrückungsbreite",
+			"tabSizeHint": "Anzahl der Leerzeichen pro Einrückungsebene",
+			"wordWrap": "Zeilenumbruch",
+			"wordWrapHint": "Umbruchverhalten für lange Zeilen im Editor",
+			"wordWrapOptions": {
+				"off": "Aus",
+				"on": "Am Sichtfensterrand umbrechen",
+				"bounded": "Am Sichtfenster oder Spaltenlimit umbrechen"
+			},
+			"minimap": "Minimap anzeigen",
+			"minimapHint": "Eine kleine Übersicht der Datei am rechten Editorrand anzeigen",
+			"lineNumbers": "Zeilennummern anzeigen",
+			"lineNumbersHint": "Zeilennummern am linken Editorrand anzeigen",
+			"renderWhitespace": "Leerzeichen anzeigen",
+			"renderWhitespaceHint": "Leerzeichen und Tabs als sichtbare Zeichen darstellen, damit gemischte Einrückungen auffallen",
+			"bracketPairColorization": "Zusammengehörige Klammern einfärben",
+			"bracketPairColorizationHint": "Zusammengehörige Klammern unterschiedlich einfärben, damit Verschachtelungen leichter zu erkennen sind",
+			"quickSuggestions": "Autovervollständigung",
+			"quickSuggestionsHint": "Zeigt Vorschläge während der Eingabe an. In Kommentaren und Zeichenketten unterdrückt.",
+			"suggestOnTriggerCharacters": "Vorschläge bei Auslösezeichen",
+			"suggestOnTriggerCharactersHint": "Vorschlagsliste nach Eingabe bestimmter Zeichen wie '.' oder ':' automatisch öffnen",
+			"parameterHints": "Parameterhinweise",
+			"parameterHintsHint": "Parameterinformationen zum aktuellen Funktionsaufruf anzeigen",
+			"hover": "Hinweise beim Überfahren",
+			"hoverHint": "Dokumentation und Typinformationen beim Überfahren eines Symbols anzeigen",
+			"inlineSuggest": "Vorschläge inline einblenden",
+			"inlineSuggestHint": "Zeigt Vorschläge inline als blassen Text; mit Tab übernehmen.",
+			"formatOnPaste": "Beim Einfügen formatieren",
+			"formatOnPasteHint": "Eingefügten Code automatisch neu formatieren",
+			"formatOnType": "Während der Eingabe formatieren",
+			"formatOnTypeHint": "Code während der Eingabe automatisch neu formatieren",
+			"largeFileOptimizations": "Große Dateien optimieren",
+			"largeFileOptimizationsHint": "Syntaxhervorhebung, Faltung und Klammerpaar-Hervorhebung über ~20 MB deaktivieren, um Speicher zu sparen; ausgeschaltet lassen, damit große G-Code-Dateien farbig bleiben",
+			"replaceTabsOnSave": "Tabs beim Speichern durch Leerzeichen ersetzen",
+			"replaceTabsOnSaveHint": "Beim Speichern jedes Tabulatorzeichen in der Datei durch Leerzeichen ersetzen. Wird bei sehr großen Dateien übersprungen.",
+			"replaceTabsSize": "Leerzeichen pro Tab",
+			"replaceTabsSizeHint": "Anzahl der Leerzeichen, durch die jeder Tab beim Speichern ersetzt wird",
+			"configResetPrompt": "Reset-Abfrage für config.g anzeigen",
+			"configResetPromptHint": "Wann nach dem Bearbeiten von config.g angeboten wird, das Mainboard neu zu starten oder die Konfigurationsdatei erneut auszuführen",
+			"configResetPromptOptions": {
+				"onTabClose": "Beim Schließen des Editors",
+				"onSave": "Beim Speichern",
+				"disabled": "Deaktiviert"
+			}
+		},
+		"about": {
+			"dwc": "Duet Web Control",
+			"reload": "Neu laden",
+			"version": "Version",
+			"hostname": "Verbundener Host",
+			"connector": "Verbindungsart",
+			"connectorPoll": "HTTP-Polling (Standalone RRF)",
+			"connectorRest": "REST ({distro}, {bits}-bit)",
+			"connectorRestFallback": "SBC",
+			"boards": "Boards",
+			"boardName": "Board",
+			"boardFirmware": "Firmware",
+			"noBoards": "Keine Boardinformationen verfügbar.",
+			"credits": "Weboberfläche entwickelt von {author} für {duet3d}.",
+			"license": "Lizenziert unter den Bedingungen der {gpl}.",
+			"powerCaption": "SBC-Stromversorgung",
+			"powerPluginRequired": "Diese Aktionen erfordern, dass das DuetPi-Management-Plugin läuft.",
+			"powerError": "Stromversorgungsbefehl konnte nicht gesendet werden",
+			"reboot": "Neustart",
+			"rebootHint": "Den SBC neu starten, auf dem das Duet Software Framework läuft.",
+			"rebootTitle": "SBC neu starten?",
+			"rebootPrompt": "Soll der SBC wirklich neu gestartet werden? Die Verbindung wird getrennt, bis der Neustart abgeschlossen ist.",
+			"shutdown": "Herunterfahren",
+			"shutdownHint": "Den SBC ordnungsgemäß herunterfahren, bevor die Stromversorgung getrennt wird.",
+			"shutdownTitle": "SBC herunterfahren?",
+			"shutdownPrompt": "Soll der SBC wirklich heruntergefahren werden? Die Verbindung wird getrennt und die Stromversorgung muss aus- und wieder eingeschaltet werden, um ihn erneut zu starten.",
+			"closeCaption": "DWC schließen",
+			"closeHint": "Das lokale Duet-Web-Control-Fenster schließen. Nur verfügbar, wenn DWC auf dem lokalen Display läuft.",
+			"close": "Schließen",
+			"closeError": "DWC konnte nicht geschlossen werden"
+		},
+		"plugins": {
+			"caption": "Plugins",
+			"noPlugins": "Derzeit sind keine Plugins installiert.",
+			"builtin": "integriert",
+			"started": "Gestartet",
+			"starting": "Wird gestartet",
+			"stopped": "Gestoppt",
+			"stopping": "Wird gestoppt",
+			"pending": "Ausstehend",
+			"partial": "Teilweise",
+			"installed": "Installiert",
+			"requires": "Benötigt {0}",
+			"uninstallWhileRunning": "Plugin vor dem Deinstallieren stoppen",
+			"uninstallBuiltin": "Integrierte Plugins können nicht deinstalliert werden",
+			"install": "Plugin installieren",
+			"start": "Starten",
+			"stop": "Stoppen",
+			"notStartable": "Dieses Plugin wird von der Firmware verwaltet und kann hier nicht gestartet werden",
+			"uninstall": "Deinstallieren",
+			"uninstallTitle": "Plugin deinstallieren?",
+			"uninstallPrompt": "Soll {0} wirklich deinstalliert werden?",
+			"uninstallDeleteData": "Auch die gespeicherten Daten dieses Plugins löschen",
+			"startError": "Konnte Plugin {0} nicht starten",
+			"stopError": "Konnte Plugin {0} nicht stoppen",
+			"installError": "Konnte {0} nicht installieren",
+			"uninstallError": "Konnte {0} nicht deinstallieren",
+			"refreshNote": "Laden Sie die Seite neu, um einige DWC-Plugins vollständig zu entladen",
+			"refreshNow": "Jetzt neu laden",
+			"headers": {
+				"name": "Name",
+				"author": "Autor",
+				"version": "Version",
+				"license": "Lizenz",
+				"status": "Status",
+				"actions": "Aktionen"
+			}
+		},
+		"storage": {
+			"caption": "Speicherung",
+			"settingsStorageLocal": "Einstellungen lokal in diesem Browser speichern",
+			"settingsStorageLocalHint": "Einstellungen im localStorage des Browsers ablegen, statt sie auf das Board hochzuladen. Nützlich, wenn dasselbe Board von mehreren Rechnern mit unterschiedlichen Vorlieben angesprochen wird.",
+			"settingsSaveDelay": "Speicherverzögerung Einstellungen",
+			"settingsSaveDelayHint": "Zeit, die nach einer Einstellungsänderung gewartet wird, bevor sie gespeichert wird. Höhere Werte verringern Schreibvorgänge, wenn mehrere Einstellungen kurz hintereinander geändert werden.",
+			"cacheStorageLocal": "Cache in diesem Browser speichern",
+			"cacheStorageLocalHint": "Den Verbindungs-Cache (letzter Hostname, Plugin-Zustand) im localStorage des Browsers ablegen statt auf dem Board.",
+			"cacheSaveDelay": "Speicherverzögerung Cache",
+			"cacheSaveDelayHint": "Zeit, die nach einer Cache-Änderung gewartet wird, bevor sie gespeichert wird.",
+			"reload": "Neu laden",
+			"reloadSettingsHint": "Einstellungen erneut vom Board laden",
+			"reloadSettingsSuccess": "Einstellungen vom Board neu geladen",
+			"reloadSettingsError": "Einstellungen konnten nicht vom Board neu geladen werden",
+			"reloadCacheHint": "Cache erneut vom Board laden",
+			"reloadCacheSuccess": "Cache vom Board neu geladen",
+			"reloadCacheError": "Cache konnte nicht vom Board neu geladen werden"
+		}
+	},
+	"menu": {
+		"control": {
+			"caption": "Steuerung",
+			"temperatures": "Temperaturdiagramm",
+			"console": "Konsole",
+			"dashboard": "Dashboard"
+		},
+		"job": {
+			"caption": "Auftrag",
+			"status": "Auftragsstatus",
+			"statusShort": "Status",
+			"webcam": "Webcam"
+		},
+		"files": {
+			"caption": "Dateien",
+			"jobs": "Aufträge",
+			"macros": "Makros",
+			"explorer": "Datei-Explorer",
+			"explorerShort": "Explorer"
+		},
+		"preferences": {
+			"caption": "Einstellungen",
+			"settings": "Allgemein",
+			"plugins": "Plugins"
+		},
+		"plugins": {
+			"caption": "Plugins"
+		}
+	},
+	"plugins": {
+		"objectModelBrowser": {
+			"menuCaption": "Objektmodell",
+			"search": "Objektmodell durchsuchen...",
+			"selectedNode": "Ausgewählter Knoten:",
+			"none": "Keiner",
+			"summary": "Zusammenfassung",
+			"remarks": "Anmerkungen",
+			"values": "Werte",
+			"value": "Wert",
+			"deprecated": "Veraltet"
+		},
+		"heightmap": {
+			"menuCaption": "Höhenkarte",
+			"listTitle": "Höhenkarten",
+			"none": "Keine",
+			"scale": "Skala:",
+			"orMore": "o. mehr",
+			"orLess": "o. weniger",
+			"axes": "Achsen:",
+			"notAvailable": "Höhenkarte nicht verfügbar",
+			"statistics": "Statistiken",
+			"numPoints": "Anzahl der Punkte: {0}",
+			"radius": "Messradius: {0}",
+			"area": "Messfläche: {0}",
+			"maxDeviations": "Maximale Abweichungen: {0} / {1}",
+			"meanError": "Gemittelter Fehler: {0}",
+			"rmsError": "RMS-Fehler: {0}",
+			"display": "Ansicht",
+			"colorScheme": "Farbschema:",
+			"terrain": "Terrain",
+			"heat": "Hitze",
+			"invertZ": "Z-Koordinaten invertieren",
+			"topView": "Draufsicht",
+			"range": "Bereich",
+			"fixed": "Fixiert",
+			"deviation": "Abweichung",
+			"resetView": "Ansicht zurücksetzen",
+			"scaleHint": "Klicken, um die fixierte Skala zu ändern",
+			"scaleDialogTitle": "Fixierte Skala",
+			"scaleDialogPrompt": "Fixierte Skala in mm eingeben (wird als +/- angewendet)"
+		},
+		"accelerometer": {
+			"sampleTooltip": "Messwert #{0}",
+			"frequencyTooltip": "{0} ± {1} Hz",
+			"xAxisFrequency": "Frequenz (in Hz)",
+			"xAxisSample": "Messwert",
+			"yAxisAmplitude": "Amplitude (in g)",
+			"yAxisAcceleration": "Beschleunigung (in g)",
+			"reductionFactor": "Reduktionsfaktor",
+			"shaperFrequency": "Shaper-Frequenz",
+			"custom": "Benutzerdefiniert",
+			"configured": "konfiguriert",
+			"apply": "anwenden",
+			"edit": "bearbeiten",
+			"inputShaping": "Input Shaping",
+			"recordButton": "Bewegungsprofil aufzeichnen",
+			"noMotionProfiles": "Keine Bewegungsprofile gefunden. Zeichnen Sie ein neues Bewegungsprofil auf oder",
+			"refreshLink": "aktualisieren Sie die Dateiliste",
+			"motionProfiles": "Bewegungsprofile",
+			"pickProfile": "Bitte ein Bewegungsprofil auswählen",
+			"overflowWarning": "Das ausgewählte Bewegungsprofil enthält Überläufe. Die Daten sind möglicherweise nicht zuverlässig.",
+			"inputShapers": "Input Shaper",
+			"customShaper": "Benutzerdefinierter Shaper",
+			"numImpulses": "Anzahl der Impulse",
+			"impulse": "Impuls",
+			"amplitude": "Amplitude",
+			"durationMs": "Dauer (in ms)",
+			"resultingCode": "Resultierender Konfigurationsbefehl:",
+			"centreFrequency": "Shaper-Mittenfrequenz",
+			"dampingFactor": "Dämpfungsfaktor",
+			"noProfiles": "Keine Profile gefunden",
+			"showOriginalValues": "Originalwerte anzeigen",
+			"estimateShaperEffect": "Shaper-Wirkung abschätzen",
+			"estimateNeedsUnshaped": "Nur für Profile verfügbar, die ohne Input Shaping aufgezeichnet wurden",
+			"showSamples": "Messwerte anzeigen",
+			"analyze": "Analysieren",
+			"individualFiles": "Einzelne Dateien anzeigen",
+			"wideBand": "Breitbandanalyse",
+			"title": "Bewegungsprofil aufzeichnen",
+			"intro": "Dieser Assistent erfasst Bewegungsprofile mit einem Beschleunigungssensor zur Abstimmung des Input Shapings.",
+			"profileNumber": "Bewegungsprofil #{0}",
+			"inputShaper": "Input Shaper: {0}",
+			"shaperFrequencyValue": "Shaper-Frequenz: {0}",
+			"dampingFactorValue": "Dämpfungsfaktor: {0}",
+			"amplitudesValue": "Amplituden: {0}",
+			"delaysValue": "Verzögerungen: {0}",
+			"noAccelerometer": "Kein Beschleunigungssensor gefunden!",
+			"help": "Hilfe",
+			"notHomed": "Maschine ist nicht referenziert",
+			"homeAll": "Alle referenzieren",
+			"readyToRecord": "Bereit zur Datenaufzeichnung",
+			"pressNext": "Auf Weiter klicken, um fortzufahren.",
+			"defineMoves": "Hier können verschiedene Bewegungen für die Datenerfassung definiert werden.",
+			"tool": "Werkzeug",
+			"accelerometer": "Beschleunigungssensor",
+			"axis": "Achse",
+			"startPosition": "Startposition",
+			"endPosition": "Endposition",
+			"addMove": "Bewegung hinzufügen",
+			"externalAccelerometersHint": "Diese Maschine scheint Erweiterungsboards mit integrierten Beschleunigungssensoren zu haben. Bei Verwendung eines Werkzeugwechslers empfiehlt es sich, jedem Sensor das passende Werkzeug zuzuweisen.",
+			"centreUnusedAxes": "Nicht verwendete Achsen vor jeder Bewegung zentrieren",
+			"xCentre": "Mittelposition X-Achse",
+			"yCentre": "Mittelposition Y-Achse",
+			"zCentre": "Mittelposition Z-Achse",
+			"captureWholeMove": "Daten über die gesamte Bewegungslänge erfassen",
+			"nextStarts": "Die Maschine startet die Aufzeichnung, sobald auf Weiter geklickt wird.",
+			"standBy": "Bitte warten, während Bewegungsprofile aufgezeichnet werden...",
+			"cancelled": "Datenerfassung abgebrochen!",
+			"completed": "Aufzeichnung von Bewegungsprofil #{0} abgeschlossen!",
+			"back": "Zurück",
+			"next": "Weiter",
+			"finish": "Fertig",
+			"motorAnalysis": "Abstimmung der Motor-Stromkurve",
+			"recordMotorButton": "Motorprofil aufzeichnen",
+			"noMotorProfiles": "Keine Motorprofile gefunden. Zeichnen Sie ein neues Motorprofil auf oder",
+			"motorProfiles": "Motorprofile",
+			"pickMotorProfile": "Bitte ein Motorprofil aus der Liste auswählen",
+			"harmonicsView": "Harmonische",
+			"spectrumView": "Spektrum",
+			"sweepView": "Geschwindigkeits-Sweep",
+			"numHarmonics": "Harmonische",
+			"harmonic": "Harmonische",
+			"frequency": "Frequenz",
+			"harmonicTooltip": "{0}x Vollschrittfrequenz ({1} Hz)",
+			"sweepTooltip": "Vollschrittfrequenz {0} Hz ({1} mm/s)",
+			"xAxisHarmonic": "Vielfaches der Vollschrittfrequenz",
+			"xAxisFullStepFrequency": "Vollschrittfrequenz (in Hz)",
+			"yAxisDisplacement": "Auslenkung (in um)",
+			"motorAnalysisInfo": "Nominale Vollschrittfrequenz {0} Hz, gemessen {1} Hz. Analysierte Messwerte {2} - {3} bei {4} Hz",
+			"motorSweepInfo": "Durchlauf #{0}, Motor {1}: Amplituden der Harmonischen über alle Sensorachsen bei {2} Geschwindigkeiten",
+			"numRecordings": "{0} Aufzeichnungen",
+			"fullStepsPerMm": "Vollschritte/mm",
+			"pickMotorRun": "Bitte einen Durchlauf des Motorprofils aus der Liste auswählen",
+			"chartView": "Diagramm",
+			"tableView": "Tabelle",
+			"tuneMotorButton": "Motor abstimmen",
+			"tuneTitle": "Korrektur der Motor-Stromkurve abstimmen",
+			"tuneIntro": "Dieser Assistent stimmt die aktuelle Stromkurvenkorrektur eines Motors ab, indem Bewegungen mit konstanter Geschwindigkeit aufgezeichnet und die Vibrationen bei Harmonischen des elektrischen Zyklus minimiert werden. Im Phase-Stepping-Modus wird die Korrektur auf den elektrischen Winkel angewendet (M970.3), andernfalls wird sie in die programmierbare Sinustabelle des Treibers geschrieben (M569.2).",
+			"speedLabel": "Geschwindigkeit (mm/s)",
+			"travelSpeed": "Verfahrgeschwindigkeit (mm/s)",
+			"travelSpeedHint": "Geschwindigkeit der Positionierbewegungen zwischen den Aufzeichnungen",
+			"tuneHarmonic2": "Harmonische 2 (Spulenungleichgewicht)",
+			"tuneHarmonic2Tooltip": "Erfordert den Phase-Stepping-Modus (M970)",
+			"tuneHarmonic4": "Harmonische 4 (Vollschritt-Welligkeit)",
+			"tuneHint": "Es werden etwa {0} Bewegungen aufgezeichnet, was ungefähr {1} Minuten dauert. Input Shaping ist während der Abstimmung deaktiviert und wird danach wiederhergestellt.",
+			"tuneStepDirHint": "Der Motor arbeitet im Step/Dir-Modus, daher wird die Korrektur in die Sinustabelle des Treibers geschrieben. Ein Spulenungleichgewicht (Harmonische 2) lässt sich nur im Phase-Stepping-Modus korrigieren.",
+			"magnitude": "Betrag (°)",
+			"phase": "Phase (°)",
+			"tuneStatus": "Messe Harmonische {0} bei Betrag {1}°, Phase {2}°...",
+			"originalMeasurement": "Unkorrigiert",
+			"lastMeasurement": "Letzte ({0}/{1})",
+			"bestMeasurement": "Beste",
+			"tuneImproved": "Harmonische {0}: Vibration von {1} auf {2} reduziert ({3}%)",
+			"tuneNoImprovement": "Harmonische {0}: Keine Korrektur hat die Vibration verringert, sie bleibt deaktiviert",
+			"tuneResultCodes": "Die folgenden Korrekturen sind jetzt aktiv. Für eine dauerhafte Übernahme in die config.g eintragen:",
+			"tuneResultCodesPhaseStepping": "Die folgenden Korrekturen sind jetzt aktiv. Für eine dauerhafte Übernahme in die config.g nach dem M970-Befehl eintragen, der Phase Stepping aktiviert:",
+			"tuneStart": "Starten",
+			"tuneKeep": "Übernehmen",
+			"tuneDiscard": "Verwerfen",
+			"motorSummaryInfo": "Durchlauf #{0}, Motor {1}: Amplituden der Harmonischen aus {2} Aufzeichnungen, verglichen bei gleichen absoluten Frequenzen; die Prozentwerte beziehen sich auf die Vollschritt-Vibration bei derselben Frequenz",
+			"findingFullStep": "Motor {0}: Vollschritt-Vibration von bis zu {1} um bei {2} Hz ({4}), verursacht durch Rastmoment und Schrittwelligkeit",
+			"findingPhase": "Motor {0}: Die Komponente mit einer Periode von zwei Vollschritten erreicht {1} um bei {2} Hz, {3}% der Vollschritt-Vibration ({4}), was auf ein Stromungleichgewicht zwischen den beiden Spulen hinweist",
+			"findingWaveform": "Motor {0}: Komponenten mit einer Periode von einem elektrischen Zyklus erreichen {1} um bei {2} Hz, {3}% der Vollschritt-Vibration ({4}), was auf eine verzerrte Stromkurve hinweist",
+			"level": {
+				"low": "gering",
+				"moderate": "moderat",
+				"high": "hoch"
+			},
+			"motorTitle": "Motorprofil aufzeichnen",
+			"motorIntro": "Dieser Assistent zeichnet Sensordaten während Bewegungen mit konstanter Geschwindigkeit auf, damit Vibrationen bei Vielfachen der Vollschrittfrequenz analysiert und die Linearität des Motors beurteilt werden kann.",
+			"defineMotorMoves": "Hier können die aufzuzeichnenden Bewegungen definiert werden. Jede Bewegung verläuft durch die Mitte der Achsen in der Richtung, die nur den gewählten Motor antreibt, und sollte lang genug sein, um eine konstante Geschwindigkeit zu erreichen.",
+			"defineSpeeds": "Hier können die aufzuzeichnenden Geschwindigkeiten definiert werden. Jede Bewegung wird einmal pro Geschwindigkeit aufgezeichnet; die resultierenden Vollschrittfrequenzen sollten deutlich unter der Hälfte der Abtastrate des Sensors bleiben.",
+			"motorNextStarts": "Die Maschine zeichnet ein neues Motorprofil auf, sobald auf Weiter geklickt wird.",
+			"nonLinearKinematicsHint": "Bei dieser Kinematik laufen die Motoren nur bei Z-Bewegungen mit konstanter Schrittrate, XY-Bewegungen eignen sich nicht für die Motoranalyse.",
+			"speed": "Geschwindigkeit",
+			"maxSpeed": "Max. Geschwindigkeit (mm/s)",
+			"motor": "Motor",
+			"direction": "Richtung",
+			"center": "Mitte",
+			"length": "Länge (mm)",
+			"speeds": "Geschwindigkeiten (mm/s)",
+			"speedsHint": "Jede Bewegung wird einmal pro Geschwindigkeit aufgezeichnet. Mit Enter einen Wert hinzufügen",
+			"fullStepFrequency": "Vollschrittfrequenz",
+			"noConstantSpeed": "Die Bewegung ist zu kurz, um die gewünschte Geschwindigkeit zu erreichen, bitte die Länge erhöhen oder die Geschwindigkeit reduzieren.",
+			"longRecording": "Mindestens eine Aufzeichnung dauert länger als {0} s. Lange Erfassungen können den Haupttask von CAN-angebundenen Sensorboards aushungern und diese zurücksetzen; kürzere Bewegungen oder höhere Geschwindigkeiten in Betracht ziehen.",
+			"motorCompleted": "Aufzeichnung von Motorprofil #{0} abgeschlossen!"
+		},
+		"gcodeViewer": {
+			"caption": "G-Code-Betrachter",
+			"maxTemp": "Max. Temperatur: {0}",
+			"view3D": "3D ansehen",
+			"fullscreen": "Vollbild",
+			"viewActions": {
+				"caption": "Ansicht",
+				"title": "Kamera zurücksetzen, Datei laden und Anzeigeoptionen"
+			},
+			"resetCamera": {
+				"caption": "Kamera zurücksetzen",
+				"title": "Kamera auf Ursprungsposition zurücksetzen"
+			},
+			"cancelLoad": "Laden abbrechen",
+			"downloadingFile": "Datei wird heruntergeladen",
+			"processingFile": "Datei wird verarbeitet",
+			"loadCurrentJob": {
+				"caption": "Live-Fortschritt verfolgen",
+				"title": "Aktuellen Druck- oder Simulationsauftrag laden und den Fortschritt live verfolgen"
+			},
+			"staticView": {
+				"caption": "Statische Ansicht",
+				"title": "Den Live-Fortschritt nicht mehr verfolgen und die gesamte Datei zum Durchsuchen anzeigen"
+			},
+			"unloadGCode": {
+				"caption": "G-Code entladen",
+				"title": "Aktuell geladenen G-Code aus der Ansicht entfernen"
+			},
+			"loadLocalGCode": {
+				"caption": "Lokalen G-Code laden",
+				"title": "Eine Datei vom lokalen Laufwerk in die Ansicht laden"
+			},
+			"showTravels": "Leerfahrten anzeigen",
+			"useHQRendering": "HQ-Rendering (rund)",
+			"useSpecular": "Spiegelndes Highlighting",
+			"feature": "Element",
+			"g1AsExtrusion": "G1 darstellen (CNC)",
+			"extruders": {
+				"caption": "Extruder",
+				"title": "Setzt die Farbe, die zur Darstellung eines Extruders genutzt wird",
+				"add": "Hinzufügen",
+				"removeLast": "Letztes entfernen"
+			},
+			"tool": "Werkzeug {0}",
+			"resetColor": "Werkzeugfarbe zurücksetzen | Werkzeugfarben zurücksetzen",
+			"renderMode": {
+				"caption": "Darstellungsmodus | Darstellungsmodi",
+				"title": "Mit dem Darstellungsmodus können die Farben der Extruder oder Vorschubgeschwindigkeiten geändert werden"
+			},
+			"color": "Farbe",
+			"feedrate": "Vorschubrate",
+			"minFeedrate": "Minimale Vorschubrate (mm/s)",
+			"maxFeedrate": "Maximale Vorschubrate (mm/s)",
+			"minFeedrateColor": "Farbe für kleinste Vorschubrate",
+			"maxFeedrateColor": "Farbe für größte Vorschubrate",
+			"topClipping": "Oberes Clipping",
+			"bottomClipping": "Unteres Clipping",
+			"progressColor": "Farbe für Fortschritt",
+			"trailColor": "Farbe der Spur",
+			"trailDuration": "Spurdauer (s)",
+			"settings": "Einstellungen",
+			"background": "Hintergrundfarbe",
+			"bedRenderMode": "Bettdarstellungsmodus",
+			"bed": "Bett",
+			"volume": "Volumen",
+			"showAxes": "Achsen anzeigen",
+			"showRuler": "Lineal anzeigen",
+			"showRulerHint": "Millimeterbeschriftungen entlang der vorderen und linken Bettkante anzeigen",
+			"rulerInterval": "Linealabstand (mm)",
+			"rulerIntervalHint": "Abstand zwischen Linealstrichen und Hauptlinien des Bettgitters, wird automatisch gewählt, falls nicht gesetzt",
+			"rulerIntervalAuto": "Automatisch",
+			"showObjectLabels": "Objektnamen anzeigen",
+			"cameraInertia": "Kameraträgheit",
+			"showObjectSelection": {
+				"caption": "Objektauswahl anzeigen",
+				"title": "Aktiviert, falls Objekte im aktuellen Druck erkannt worden sind"
+			},
+			"renderFailed": "Vorige Darstellung fehlgeschlagen. Ändere Darstellungsqualität auf SBC",
+			"showFSOverlay": "Overlay bei Vollbild anzeigen",
+			"viewGCode": "G-Code anzeigen",
+			"showWorkplace": "Werkstückkoordinatensystem anzeigen",
+			"zBelt": "Z-Riemen",
+			"zBeltAngle": "Winkel des Z-Riemens",
+			"perimeterOnly": "Nur Ränder",
+			"cancelObj": "Objekt abbrechen",
+			"resumeObj": "Objekt fortsetzen",
+			"persistTravels": "Leerfahrten beibehalten",
+			"showTool": "Werkzeug anzeigen",
+			"useHQRenderingHint": "Verwendet den echten Werkzeugdurchmesser und die beim Einlesen gemessene Schichthöhe anstelle fester Vorgaben. Erfordert ein erneutes Laden der Datei",
+			"g1AsExtrusionHint": "Behandelt G1 ohne Extrusionsparameter als Schnitt, für CNC- und Laserjobs. Erfordert ein erneutes Laden der Datei",
+			"showWorkplaceHint": "Zeigt einen Ursprungsmarker für jedes Werkstückkoordinatensystem, das die Datei mit G10 L2 oder G10 L20 setzt",
+			"zBeltHint": "Interpretiert die Datei für einen Banddrucker mit geneigtem Portal. Erfordert ein erneutes Laden der Datei",
+			"zBeltAngleHint": "Winkel zwischen Portal und Band. Erfordert ein erneutes Laden der Datei",
+			"nozzleDiameter": "Düsendurchmesser",
+			"nozzleDiameterAuto": "Automatisch",
+			"nozzleDiameterHint": "Extrusionsbreite für die hohe Renderqualität. Leer oder 0 verwendet den Wert aus der Datei und ersatzweise den Durchmesser aus dem Werkzeugnamen. Erfordert ein erneutes Laden der Datei",
+			"geometry": {
+				"caption": "Geometrie",
+				"title": "Geometrie der Extrusionen. Linien sind am schnellsten, Zylinder am detailliertesten",
+				"line": "Linien",
+				"normal": "Quader",
+				"high": "Zylinder",
+				"recovered": "Die letzte Darstellung wurde nicht beendet, daher wurde die Geometrie auf Linien reduziert"
+			},
+			"opacity": "Deckkraft",
+			"colors": "Farben",
+			"quality": "Qualität",
+			"inspection": "Inspektion",
+			"play": "Abspielen",
+			"stop": "Anhalten",
+			"fastForward": "Vorspulen",
+			"gridColor": "Gitterfarbe",
+			"borderColor": "Rahmenfarbe",
+			"resetSettings": {
+				"caption": "Einstellungen zurücksetzen",
+				"title": "Setzt alle Einstellungen des G-Code-Viewers auf die Standardwerte zurück",
+				"prompt": "Möchten Sie wirklich alle Einstellungen des G-Code-Viewers zurücksetzen?"
+			},
+			"unprinted": {
+				"caption": "Ungedruckter Bereich",
+				"title": "Legt fest, wie der noch nicht gedruckte Teil der Datei dargestellt wird",
+				"hidden": "Ausgeblendet",
+				"original": "Originalfarben",
+				"progress": "Fortschrittsfarbe"
+			}
+		}
+	},
+	"pluginPermissions": {
+		"commandExecution": "Generische DSF-Befehle ausführen (z.B. G/M/T-Codes)",
+		"codeInterceptionRead": "G/M/T-Codes abfangen",
+		"codeInterceptionReadWrite": "G/M/T-codes abfangen und manipulieren",
+		"managePlugins": "Drittanbieterplugins installieren, laden, entladen und deinstallieren",
+		"manageUserSessions": "Benutzersitzungen verwalten",
+		"objectModelRead": "Objektmodell lesen",
+		"objectModelReadWrite": "Objektmodell lesen und schreiben",
+		"registerHttpEndpoints": "HTTP-Endpunkte erzeugen",
+		"readFilaments": "Dateien aus dem Filamentverzeichnis lesen",
+		"writeFilaments": "Dateien im Filamentverzeichnis schreiben",
+		"readFirmware": "Dateien aus dem Firmwareverzeichnis lesen",
+		"writeFirmware": "Dateien im Firmwareverzeichnis schreiben",
+		"readGCodes": "Dateien aus dem G-Code-Verzeichnis lesen",
+		"writeGCodes": "Dateien im G-Code-Verzeichnis schreiben",
+		"readMacros": "Dateien aus dem Makroverzeichnis lesen",
+		"writeMacros": "Dateien im Makroverzeichnis schreiben",
+		"readMenu": "Dateien aus dem Menüverzeichnis lesen",
+		"writeMenu": "Dateien im Menüverzeichnis schreiben",
+		"readSystem": "Dateien aus dem Systemverzeichnis lesen",
+		"writeSystem": "Dateien im Systemverzeichnis schreiben",
+		"readWeb": "Dateien aus dem Webverzeichnis lesen",
+		"writeWeb": "Dateien im Webverzeichnis schreiben",
+		"fileSystemAccess": "Auf Dateien außerhalb der virtuellen SD-Karte zugreifen",
+		"launchProcesses": "Neue Prozesse starten",
+		"networkAccess": "Über das Netzwerk kommunizieren",
+		"webcamAccess": "Auf Webcams zugreifen",
+		"gpioAccess": "Auf GPIO-Geräte zugreifen",
+		"superUser": "Als root-Benutzer laufen (potentiell gefährlich)"
+	}
+}

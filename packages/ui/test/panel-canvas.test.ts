@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { appStyles } from "./helpers/styles.ts";
 import {
 	GRID_COLS, clampRect, rectsOverlap, collidesWithAny, hasCollisions, inBounds,
 	tryMove, tryResize, defaultCanvas, parseStoredCanvas, serializeCanvas, mergeCanvas,
@@ -854,7 +855,7 @@ test("GIT_170: the card gutter is its own token, written in u, and the preflight
 	const read = (f: string) => readFileSync(fileURLToPath(new URL(`../src/${f}`, import.meta.url)), "utf8");
 	const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
 	const indexCss = stripComments(read("index.css"));
-	const appCss = stripComments(read("app.css"));
+	const appCss = stripComments(appStyles());
 
 	// The token exists and is written in `u`, like every other spacing token.
 	// A literal `4px` would render identically at scale 1 and then FAIL to

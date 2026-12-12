@@ -1,9 +1,10 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createSignal } from "solid-js";
 import { commitPhase, clickSendsSetpoint, staysArmed, thermalMark, type CommitPhase } from "../control/setpointCommit.ts";
 import { useApp } from "../shell/context.ts";
 import type { GcodeCommand } from "@dwc-ng/connector";
 import { cmd } from "../control/commands.ts";
 import { GcodeButton } from "../control/GcodeButton.tsx";
+import { bedChamberHeatersOf, bedChamberNotice, bedControlRows, bedName } from "../om/bedChamberHeaters.ts";
 import type { Heater } from "../om/types.ts";
 import { HeaterState, isModalState } from "./HeaterState.tsx";
 import { describeToolP, parseToolP } from "../control/toolP.ts";
@@ -47,7 +48,11 @@ export function ToolsHeatersBody(props: {
 	const toolPValue = (): number | undefined => parseToolP(toolP());
 
 	const heaterAt = (index: number): Heater | null => app.om.om.heat.heaters[index] ?? null;
-	const bedHeaterIndex = createMemo(() => app.om.om.heat.bedHeaters.find(i => i >= 0) ?? -1);
+	// Which heaters are the bed's is the firmware line's to say (3.6 and 3.7
+	// keep it in different places) — om/bedChamberHeaters.ts is the one reader.
+	const bedChamber = createMemo(() => bedChamberHeatersOf(app.om.om));
+	const bedRows = createMemo(() => bedControlRows(bedChamber()));
+	const bedNotice = createMemo(() => bedChamberNotice(bedChamber()));
 
 	/** docked/away from the user-mapped gpIn sensor; null = unknowable. */
 	const dockState = (toolNumber: number): "docked" | "away" | null => {
@@ -188,13 +193,29 @@ export function ToolsHeatersBody(props: {
 									</Show>
 								)}
 							</For>
-							<Show when={heaterAt(bedHeaterIndex())}>
-								{h => (
+							{/* Index, not For: bedRows() is rebuilt whenever its sources are
+							    re-read, and For keys by reference — it would tear down a row
+							    (and the setpoint being typed into it) that has not changed. */}
+							<Index each={bedRows()}>
+								{row => (
+									<Show when={heaterAt(row().heater)}>
+										{h => (
+											<tr>
+												<td class="col-heater">
+													<ToolName name={bedName(row().slot)} des={`heater${row().heater}`} dock={null} tool={null} />
+												</td>
+												<HeaterCells heater={h()} index={row().heater} kind="bed" num={row().slot} controls={controls()} />
+											</tr>
+										)}
+									</Show>
+								)}
+							</Index>
+							{/* Only on a firmware line this build does not know: the bed row is
+							    absent, and this says why instead of guessing which heater it is. */}
+							<Show when={bedNotice()}>
+								{text => (
 									<tr>
-										<td class="col-heater">
-											<ToolName name="Bed" des={`heater${bedHeaterIndex()}`} dock={null} tool={null} />
-										</td>
-										<HeaterCells heater={h()} index={bedHeaterIndex()} kind="bed" num={0} controls={controls()} />
+										<td colspan={controls() ? 5 : 2} class="heat-set">{text()}</td>
 									</tr>
 								)}
 							</Show>
@@ -233,20 +254,31 @@ export function ToolsHeatersBody(props: {
 							</Show>
 						)}
 					</For>
-					<Show when={heaterAt(bedHeaterIndex())}>
-						{h => (
+					<Index each={bedRows()}>
+						{row => (
+							<Show when={heaterAt(row().heater)}>
+								{h => (
+									<div class="heat-h-cell">
+										<ToolName name={bedName(row().slot)} des={`heater${row().heater}`} dock={null} tool={null} />
+										<HeaterCurrent heater={h()} />
+										{/* Active only — no separator trailing off to a standby the bed
+										    does not have. */}
+										<span class="heat-h-meta">
+											<b>{h().active}</b>°
+											<HeaterState heater={h()} index={row().heater} />
+										</span>
+										<Show when={controls()}>
+											<HeaterActions kind="bed" num={row().slot} active={h().active} standby={null} state={h().state} reading={h().current} />
+										</Show>
+									</div>
+								)}
+							</Show>
+						)}
+					</Index>
+					<Show when={bedNotice()}>
+						{text => (
 							<div class="heat-h-cell">
-								<ToolName name="Bed" des={`heater${bedHeaterIndex()}`} dock={null} tool={null} />
-								<HeaterCurrent heater={h()} />
-								{/* Active only — no separator trailing off to a standby the bed
-								    does not have. */}
-								<span class="heat-h-meta">
-									<b>{h().active}</b>°
-									<HeaterState heater={h()} index={bedHeaterIndex()} />
-								</span>
-								<Show when={controls()}>
-									<HeaterActions kind="bed" num={0} active={h().active} standby={null} state={h().state} reading={h().current} />
-								</Show>
+								<span class="heat-set">{text()}</span>
 							</div>
 						)}
 					</Show>
@@ -267,7 +299,7 @@ function HeaterCells(props: { heater: Heater; index: number; kind: "tool" | "bed
 	const [standby, setStandby] = createSignal(props.heater.standby);
 	const isBed = (): boolean => props.kind === "bed";
 	/** Who these single-letter keys belong to — the row identity the face drops. */
-	const who = (): string => (isBed() ? "Bed" : `Tool ${props.num}`);
+	const who = (): string => (isBed() ? bedName(props.num) : `Tool ${props.num}`);
 
 	// Re-seed when the MACHINE's setpoint moves, so another client or a macro
 	// clears "pending" rather than leaving a button claiming work to do.
@@ -423,7 +455,7 @@ function HeaterActions(props: {
 	reading: number;
 }) {
 	const isBed = (): boolean => props.kind === "bed";
-	const who = (): string => (isBed() ? "Bed" : `Tool ${props.num}`);
+	const who = (): string => (isBed() ? bedName(props.num) : `Tool ${props.num}`);
 	return (
 		<div class="heat-modes">
 			<GcodeButton

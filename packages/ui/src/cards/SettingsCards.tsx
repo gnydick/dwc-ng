@@ -15,12 +15,11 @@ import type { CardCtx } from "../compose/ctx.ts";
 import { useApp } from "../shell/context.ts";
 import { MAX_LABEL_LEN, DEFAULT_THERMAL_COLORS, type Envelope, type ThermalColors } from "../config/types.ts";
 import { commitMotionField, MOTION_FIELDS, type MotionField } from "../shaping/motionFields.ts";
-import { parseAccelAddr } from "../control/commands.ts";
-import { accelerometerOf } from "../shaping/accelPresence.ts";
 import {
 	accelStatusText, draftEnvelope, draftOf, envelopeStatusText, judgeAccel, judgeDraft, sameDraft,
 	type EnvelopeAxis, type EnvelopeDraft, type EnvelopeVerdict,
 } from "../shaping/settingsDraft.ts";
+import { bedChamberHeatersOf, bedChamberNotice } from "../om/bedChamberHeaters.ts";
 import { heaterSeries } from "../om/heaterSeries.ts";
 import { groundOf, theme } from "../shell/theme.ts";
 import { nearestCollision, isHexColor } from "../util/colorDistance.ts";
@@ -72,11 +71,11 @@ export function AxisRolesBody() {
  */
 export function HeaterColorsBody() {
 	const app = useApp();
+	const bedChamber = createMemo(() => bedChamberHeatersOf(app.om.om));
 	const series = createMemo(() =>
 		heaterSeries({
 			heaters: app.om.om.heat.heaters,
-			bedHeaters: app.om.om.heat.bedHeaters,
-			chamberHeaters: app.om.om.heat.chamberHeaters,
+			bedChamber: bedChamber(),
 			tools: app.om.om.tools,
 		}, app.config.config.heaterColors, groundOf(theme())),
 	);
@@ -96,6 +95,11 @@ export function HeaterColorsBody() {
 			    the live <input type="color"> and the OS colour dialog closes
 			    the instant you pick anything. Index keys by position and
 			    updates in place, so the input element survives. */}
+			{/* Only on a firmware line this build does not know: no row is then
+			    labelled Bed or Chamber, and the card says why. */}
+			<Show when={bedChamberNotice(bedChamber())}>
+				{text => <p class="hint">{text()}</p>}
+			</Show>
 			<Show when={series().length} fallback={<p class="job-empty">Waiting…</p>}>
 				<Index each={series()}>
 					{(s, i) => {
@@ -583,17 +587,16 @@ export function AccelerometersBody(props: { ctx: CardCtx }) {
 	const storedAddr = (tool: number): string | undefined => app.config.config.shaping.accelByTool[tool];
 	const accelField = (tool: number): string => accelEdit()[tool] ?? storedAddr(tool) ?? "";
 	/** Does the machine report an accelerometer at this tool's address? The
-	 *  SAME lookup the preconditions read makes, so a row here and a disabled
-	 *  Capture button cannot disagree about whether the sensor is there. */
+	 *  SAME resolution the accel service sends M955 through and the Lab's gate
+	 *  reads, so a row here and a disabled Capture button cannot disagree about
+	 *  whether the sensor is there — on RRF 3.6 or 3.7. */
 	const accelPresent = (tool: number): boolean => {
-		const raw = storedAddr(tool);
-		if (raw === undefined) return false;
-		const addr = parseAccelAddr(raw);
-		return addr !== null && accelerometerOf(app.om.om, addr) !== null;
+		const r = accel.accelResolution(tool);
+		return r.ok && r.present;
 	};
 	const accelStatus = (tool: number): string =>
 		accelStatusText(judgeAccel(
-			accelField(tool), accelCommitted()[tool] ?? null, storedAddr(tool), accelPresent(tool),
+			accelField(tool), accelCommitted()[tool] ?? null, storedAddr(tool), accel.accelResolution(tool),
 		));
 	const forget = (map: Record<number, string>, tool: number): Record<number, string> => {
 		const next = { ...map };

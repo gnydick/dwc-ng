@@ -194,11 +194,16 @@ export const BED_COMPOSITION: Composition = {
  * fourth line so the physics sentence is not cut above the card's stop).
  * Range 82 rows (29% of the 279 average) — #94 already tracks this drift and
  * nothing here rebalances it.
+ *
+ * #286 (Gabe, 2026-12-10: "yes grow the card"): shaping-status 116 -> 121, so
+ * candidates and apply each sit 5 rows lower (116 -> 121, 191 -> 196). Col 0
+ * is now 121+75+50 = 246, still under col 2's 323, so the console does not
+ * move. Range 77 rows (27% of the 281 average).
  */
 export const SHAPING_COMPOSITION: Composition = {
-	"shaping-status": { col: 0, row: 0, colSpan: 156, rowSpan: 116 },
-	"shaping-candidates": { col: 0, row: 116, colSpan: 156, rowSpan: 75 },
-	"shaping-apply": { col: 0, row: 191, colSpan: 156, rowSpan: 50 },
+	"shaping-status": { col: 0, row: 0, colSpan: 156, rowSpan: 121 },
+	"shaping-candidates": { col: 0, row: 121, colSpan: 156, rowSpan: 75 },
+	"shaping-apply": { col: 0, row: 196, colSpan: 156, rowSpan: 50 },
 	"shaping-capture": { col: 156, row: 0, colSpan: 156, rowSpan: 140 },
 	"shaping-custom": { col: 156, row: 140, colSpan: 156, rowSpan: 71 },
 	"shaping-verify": { col: 156, row: 211, colSpan: 156, rowSpan: 62 },

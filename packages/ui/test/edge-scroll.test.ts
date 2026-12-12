@@ -88,7 +88,8 @@ test("line and page deltas become pixels", () => {
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-const appCss = readFileSync(fileURLToPath(new URL("../src/app.css", import.meta.url)), "utf8");
+import { appStyles } from "./helpers/styles.ts";
+const appCss = appStyles();
 const indexCss = readFileSync(fileURLToPath(new URL("../src/index.css", import.meta.url)), "utf8");
 
 test("the hover ghost is sized by the same --edge-w the handler sets", () => {

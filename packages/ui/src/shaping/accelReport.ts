@@ -7,9 +7,19 @@
  * and read the trailer, or to ask M955 and parse this. Both are after the
  * fact; there is no way to know the rate before a run without asking.
  *
- * Verified against a real Duet 3 toolboard, 2026-08-24:
+ * That is RRF 3.6. From 3.7 the object model does carry it
+ * (`sensors.accelerometers[].samplingRate` / `.resolution`), but M955 P still
+ * reports on both lines, so asking stays the one way this app learns the rate
+ * and there is one parser rather than one per firmware.
+ *
+ * Verified against a real Duet 3 toolboard, 2026-08-24 (RRF 3.6.3):
  *
  *   Accelerometer 20:0 type LIS3DH with orientation 41 samples at 1344Hz with 10-bit resolution
+ *
+ * and on RRF 3.7.1, 2026-12-08, where the wording around the two figures differs
+ * and the figures are read the same way:
+ *
+ *   Accelerometer 0 on board 20 type LIS3DH with orientation 41 samples at 1344Hz with 10-bit resolution
  *
  * @invariant a-reported-rate-is-parsed-or-absent
  * @rung 7  illegal state unrepresentable — the result is a discriminated union,

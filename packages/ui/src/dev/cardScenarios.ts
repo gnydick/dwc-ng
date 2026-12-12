@@ -10,7 +10,7 @@
  * tools, bed with no standby) so the cards render against a realistic shape.
  */
 
-import type { ObjectModel, Axis, Heater, Tool, Fan, Board } from "../om/types.ts";
+import type { ObjectModel, Axis, Heat, Heater, Tool, Fan, Board } from "../om/types.ts";
 import { emptyModel } from "../om/types.ts";
 import { RESULTS_PATH, RESULTS_VERSION } from "../shaping/results.ts";
 import { toolMacroPath } from "../shaping/toolMacro.ts";
@@ -129,6 +129,10 @@ function base(): ObjectModel {
 		travelAcceleration: 8000,
 	};
 	model.heat = {
+		// The lab machine reports 3.6.3 (boards above), so its bed is in the flat
+		// arrays. The Heat type deliberately does not declare them (only
+		// om/bedChamberHeaters.ts reads them), hence the assertion below: this
+		// is a fixture WRITING a board model, not a reader.
 		bedHeaters: [0], chamberHeaters: [],
 		heaters: [
 			heater(22.5, 0, 0, "off"), // bed (no standby on this machine)
@@ -137,7 +141,7 @@ function base(): ObjectModel {
 			heater(22.1, 0, 0, "off"), // nozzle 3
 			heater(21.7, 0, 0, "off"), // nozzle 4
 		],
-	};
+	} as Heat;
 	model.tools = [
 		tool(0, 1, 0, 0, "off"), tool(1, 2, 0, 0, "off"),
 		tool(2, 3, 0, 0, "off"), tool(3, 4, 0, 0, "off"),
@@ -377,7 +381,6 @@ function emptyResultsFile(tool: number): string {
 		sweep: null,
 		candidates: [],
 		verified: [],
-		applied: null,
 	});
 }
 
@@ -406,8 +409,8 @@ function ring1ResultsFile(tool: number): string {
 		verified: RING1_VERIFIED,
 		// Measured and verified, NOT yet written to tpost0.g — the state in
 		// which the Apply card has a recommendation to offer rather than a fact
-		// to report, and `move.shaping` above is still "none".
-		applied: null,
+		// to report, and `move.shaping` above is still "none". The file says
+		// nothing about what is applied: the machine is the source (#286).
 	});
 }
 
@@ -567,6 +570,9 @@ function toolMacroFile(tool: number, shaped: boolean): string {
 		? [
 			'; M593 P"zvdd" F17.5 S0.2   ; predicted best, measured a new 38 Hz ring',
 			'; M593 P"zvd" F52 S0.1',
+			// The comment SAVE writes beside the line: the status card's table
+			// reads this tool's measured X and Y from it (#286).
+			"; dwc-ng shaping: X 18.1Hz z0.049, Y 51.6Hz z0.075, measured 2026-08-22",
 			'M593 P"ei2" F52 S0.1',
 		]
 		: [];

@@ -1,13 +1,14 @@
 import { parseArgs } from "node:util";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { createMockServer } from "./server.ts";
+import { createMockServer, type MockServer } from "./server.ts";
 import { scenarios } from "./scenarios/index.ts";
 import { loadCaptureFile } from "./capture.ts";
 import type { ConfigSeedVersion } from "./files.ts";
 import { stripArgSeparators } from "./argv.ts";
 import { listenAndRegister } from "./pidfile.ts";
 import { UAT_MOCK_PORT, UAT_VITE_PORT, portTag } from "./ports.ts";
+import { DEFAULT_FIRMWARE, FIRMWARE_VERSIONS, parseFirmwareVersion, unknownFirmware, type FirmwareVersion } from "./firmware.ts";
 
 /**
  * The bundled capture, resolved against THIS FILE rather than the cwd.
@@ -20,7 +21,22 @@ import { UAT_MOCK_PORT, UAT_VITE_PORT, portTag } from "./ports.ts";
  * expects.
  */
 const DEFAULT_SNAPSHOT = "captures/om-snapshot-2026-07-12.json";
-const BUNDLED_SNAPSHOT = fileURLToPath(new URL(`../${DEFAULT_SNAPSHOT}`, import.meta.url));
+/**
+ * The same machine captured after its upgrade to 3.7.1 (real DSF 3.7.1 model,
+ * 2026-12-08). `--firmware 3.7.1` serves this one by default; the 3.6.3
+ * capture stays the default of the 3.6.3 mode and is still accepted in 3.7.1
+ * mode, where it is converted (firmware.ts shapeModel).
+ */
+const SNAPSHOT_371 = "captures/om-snapshot-3.7.1-2026-12-08.json";
+
+/** The bundled capture for a firmware line, as an absolute path. */
+function bundledSnapshot(firmware: FirmwareVersion): string {
+	switch (firmware) {
+		case "3.6.3": return fileURLToPath(new URL(`../${DEFAULT_SNAPSHOT}`, import.meta.url));
+		case "3.7.1": return fileURLToPath(new URL(`../${SNAPSHOT_371}`, import.meta.url));
+		default: return unknownFirmware(firmware);
+	}
+}
 
 const { values } = parseArgs({
 	// A bare `--` is a package-manager artefact, not an argument: `pnpm mock --
@@ -34,6 +50,9 @@ const { values } = parseArgs({
 		// A bare synthetic board is rarely what you want to look at; pass
 		// --snapshot "" for one.
 		snapshot: { type: "string", default: DEFAULT_SNAPSHOT },
+		// The firmware line the board is. One flag, because the model shape,
+		// the rr_model view and the M955/M956 dialect have to change together.
+		firmware: { type: "string", default: DEFAULT_FIRMWARE },
 		// 8970 is the RESERVED UAT mock port (see ports.ts): the stack Gabe
 		// bookmarks. An agent's own scratch mock belongs on its ticket port
 		// (8000 + ticket) — `pnpm mock:start` derives that for you.
@@ -83,6 +102,12 @@ Options:
       --snapshot <file>   Serve a captured object model (JSON from DSF
                           GET /machine/model or stitched rr_model responses).
                           Non-standalone keys are dropped; seqs synthesized.
+                          Default: the bundled capture of the --firmware line.
+      --firmware <line>   Firmware line the board is: ${FIRMWARE_VERSIONS.join(" or ")} (default:
+                          ${DEFAULT_FIRMWARE}). Sets the object model shape, what rr_model
+                          reports and the M955/M956 form together. A 3.6.3
+                          capture is converted in 3.7.1 mode; a 3.7.1 capture
+                          is refused in 3.6.3 mode.
   -p, --port <port>       Port to listen on (default: ${UAT_MOCK_PORT}, the RESERVED UAT
                           mock port — paired with vite ${UAT_VITE_PORT}. An agent's own
                           scratch mock belongs on its ticket port, 8000 +
@@ -149,10 +174,21 @@ if (!(CONFIG_VERSIONS as readonly string[]).includes(values["config-version"])) 
 }
 const configVersion = Number(values["config-version"]) as ConfigSeedVersion;
 
-const snapshotPath = values.snapshot === DEFAULT_SNAPSHOT ? BUNDLED_SNAPSHOT : values.snapshot;
+let firmware: FirmwareVersion;
+try {
+	firmware = parseFirmwareVersion(values.firmware);
+} catch (err) {
+	console.error(`--firmware: ${(err as Error).message}`);
+	process.exit(1);
+}
+
+const snapshotPath = values.snapshot === DEFAULT_SNAPSHOT ? bundledSnapshot(firmware) : values.snapshot;
 const model = values.snapshot !== "" ? loadCaptureFile(snapshotPath) : undefined;
 
-const mock = createMockServer({
+let mock: MockServer;
+try {
+	mock = createMockServer({
+	firmware,
 	scenario,
 	model,
 	password: values.password,
@@ -167,7 +203,12 @@ const mock = createMockServer({
 	statePath: values.state !== "" ? values.state : undefined,
 	frozenScreen: values["frozen-screen"],
 	unidentified: values.unidentified,
-});
+	});
+} catch (err) {
+	// A capture of the other firmware line is refused before anything binds.
+	console.error((err as Error).message);
+	process.exit(1);
+}
 
 // Bind, THEN register. `listenAndRegister` is the only route by which a PID
 // file comes to exist (pidfile.ts, Invariant A): a start that dies before this
@@ -179,6 +220,7 @@ const { port, pid, file: pidFile, segment } = await listenAndRegister(mock, pars
 console.log(`mock-duet listening on http://127.0.0.1:${port} [${portTag(port)}]  pid ${pid}`);
 console.log(`pidfile: ${pidFile}  (worktree ${segment}; stop with \`pnpm mock:stop --pid ${pid}\`)`);
 console.log(`scenario: ${scenario.name} — ${scenario.description}`);
+console.log(`firmware: RRF ${firmware}`);
 if (model !== undefined) {
 	const axes = (model.move?.axes ?? []).map((a: any) => a?.letter).join("");
 	console.log(`snapshot: ${snapshotPath} (${model.tools?.length ?? 0} tools, axes ${axes || "n/a"})`);

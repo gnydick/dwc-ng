@@ -60,7 +60,7 @@ export const AXIS_TOLERANCE = 1;
  *       That rule now has its own row, written on `uat` once #142 and #144
  *       had landed and the ceiling Gabe ruled (27) was in the tree: see
  *       `ui/fixed-height-clipped-row-declares-its-floor`, declared at
- *       `.shp-caveat` in app.css at rung 4, source-text analysis over the
+ *       `.shp-caveat` in cards/ShapingCards.css at rung 4, source-text analysis over the
  *       sheet. It was deferred on GIT_136 rather than skipped because the
  *       ratchet stood at 24 against a ceiling of 25 and a third +1 was not
  *       that branch's number to rule on. Its promotion is one shared

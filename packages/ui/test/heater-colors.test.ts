@@ -2,6 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { heaterSeries, BED_COLOR, CHAMBER_COLOR, TOOL_COLORS, BED_COLOR_LIGHT, CHAMBER_COLOR_LIGHT, TOOL_COLORS_LIGHT } from "../src/om/heaterSeries.ts";
 import { deltaE, contrastRatio, MIN_SEPARATION } from "../src/util/colorDistance.ts";
+import { bedChamberHeatersOf } from "../src/om/bedChamberHeaters.ts";
+
+/** A 3.6.3 board's bed and chamber arrays, read the one way the app reads them
+ *  (om/bedChamberHeaters.ts); the 3.7 shape is bed-chamber-heaters.test.ts's. */
+const on36 = (bedHeaters: number[], chamberHeaters: number[]) =>
+	bedChamberHeatersOf({ boards: [{ firmwareVersion: "3.6.3" }], heat: { bedHeaters, chamberHeaters, heaters: [] } } as never);
 
 /** --mask-700 in theme-vellum.css: the card the chart is drawn on. */
 const VELLUM_CARD = "#f2f5f9";
@@ -91,8 +97,7 @@ test("heaterSeries paints from the light palette when asked for the light ground
 	const heater = () => ({ active: 0, standby: 0, current: 20, max: 300, state: "off" as const });
 	const model = {
 		heaters: [heater(), heater(), heater()],
-		bedHeaters: [0],
-		chamberHeaters: [2],
+		bedChamber: on36([0], [2]),
 		tools: [{ number: 0, name: "T0", heaters: [1], filamentExtruder: -1, active: [], standby: [], state: "off" as const }],
 	};
 	assert.deepEqual(heaterSeries(model, {}, "light").map(s => s.stroke), [BED_COLOR_LIGHT, TOOL_COLORS_LIGHT[0], CHAMBER_COLOR_LIGHT]);

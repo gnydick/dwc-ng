@@ -15,6 +15,7 @@
  * indistinguishable on screen. Tools are now indexed densely by their position
  * among non-bed, non-chamber heaters, so where the bed sits cannot shift them.)
  */
+import type { BedChamberHeaters } from "./bedChamberHeaters.ts";
 import type { Heater, Tool } from "./types.ts";
 
 /** Gold — reserved for the bed, deliberately absent from TOOL_COLORS. */
@@ -59,8 +60,10 @@ export const TOOL_COLORS = ["#edae88", "#b4c283", "#6bccb7", "#61c8ef", "#bbb4f3
 
 export interface HeaterSeriesModel {
 	heaters: (Heater | null)[];
-	bedHeaters: number[];
-	chamberHeaters: number[];
+	/** Which heaters are the bed's and the chamber's. Only
+	 *  om/bedChamberHeaters.ts can make one, so a caller cannot pass a list it
+	 *  read off `heat` itself (GIT_240). */
+	bedChamber: BedChamberHeaters;
 	tools: (Tool | null)[];
 }
 
@@ -97,11 +100,11 @@ export function heaterSeries(
 	const [bedColor, chamberColor, toolColors] = ground === "light"
 		? [BED_COLOR_LIGHT, CHAMBER_COLOR_LIGHT, TOOL_COLORS_LIGHT]
 		: [BED_COLOR, CHAMBER_COLOR, TOOL_COLORS];
-	// RRF pads these arrays with -1 for "no heater"; a bare Set would then treat
-	// index -1 as meaningful, which is harmless, but filtering keeps the intent
-	// obvious and guards against a stray -1 ever being compared against a real index.
-	const beds = new Set(model.bedHeaters.filter(i => i >= 0));
-	const chambers = new Set(model.chamberHeaters.filter(i => i >= 0));
+	// Every heater of every slot: on 3.7 one bed can run several, and each is a
+	// bed line. An unknown firmware line names no heater as bed or chamber, so
+	// none is drawn as one — each keeps its tool name or "Heater n".
+	const beds = new Set(model.bedChamber.known ? model.bedChamber.beds.map(m => m.heater) : []);
+	const chambers = new Set(model.bedChamber.known ? model.bedChamber.chambers.map(m => m.heater) : []);
 
 	const nameByHeater = new Map<number, string>();
 	for (const tool of model.tools) {

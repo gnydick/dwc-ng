@@ -1,0 +1,52 @@
+{
+  "name": "@duet3d/connectors",
+  "version": "3.7.2",
+  "description": "TypeScript implementation of the Duet3D HTTP connectors",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./dist/errors": {
+      "types": "./dist/errors.d.ts",
+      "import": "./dist/errors.js",
+      "require": "./dist/errors.js",
+      "default": "./dist/errors.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "npm run build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Duet3D/Connectors.git"
+  },
+  "author": "Christian Hammacher",
+  "license": "LGPL-2.1",
+  "bugs": {
+    "url": "https://github.com/Duet3D/Connectors/issues"
+  },
+  "homepage": "https://github.com/Duet3D/Connectors#readme",
+  "dependencies": {
+    "@foxglove/crc": "^1.0.1"
+  },
+  "peerDependencies": {
+    "@duet3d/objectmodel": "~3.7.3",
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "@duet3d/objectmodel": "~3.7.3",
+    "@types/node": "^25.9.0",
+    "jszip": "^3.10.1",
+    "typescript": "^6.0.3"
+  },
+  "files": [
+    "/dist"
+  ]
+}
