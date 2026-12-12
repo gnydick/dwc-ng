@@ -40,6 +40,8 @@ each tag except `.git`.
 | File | Upstream | Retrieved | Role |
 |---|---|---|---|
 | `3.7/duet-gcode.md` | [docs.duet3d.com Gcodes](https://docs.duet3d.com/User_manual/Reference/Gcodes) | 2026-12-08 | G/M/T-code dictionary of the current docs, covering RRF 3.7 (M955, M956, M953, M25.1 and the rest). Version-specific text sits in "RRF 3.7 and later" / "RRF 3.6 and earlier" tab blocks. Converted from the page HTML with pandoc, so trust the facts over the formatting. Same lookup-only rule as `duet-gcode.md`. |
+| `3.7/gcode-meta-commands.md` | [docs.duet3d.com GCode meta commands](https://docs.duet3d.com/User_manual/Reference/Gcode_meta_commands) | 2026-12-11 | Meta commands (`abort`, `echo`, `if`, `while`, `var`, `set`, `global`) and expression syntax, from the current docs; notes 3.6 vs 3.7 differences inline. Converted from the page HTML with pandoc, `[¶](#…)` heading cruft removed. Lookup only. |
+| `rrf-changelog/Changelog-RRF-3.x.md` | [Duet3D/RepRapFirmware wiki](https://github.com/Duet3D/RepRapFirmware/wiki/Changelog-RRF-3.x), wiki commit `385a63a` | 2026-12-11 | RRF release notes for every 3.x release, newest first, through 3.7.1; covers both pinned lines. The repo's `WHATS_NEW*.md` files are stubs at tags 3.6.3 and 3.7.1 that point to this wiki. Verbatim copy. |
 
 Additionally, a documentation snapshot (not source code):
 
@@ -85,3 +87,6 @@ These files must never be compiled, bundled, or linted:
   `^## <CODE>:`; see the `duet-gcode` skill). Reference for understanding a
   code — the **form we emit** is still `packages/ui/src/control/commands.ts`,
   verified against `dwc/` and the real macros, not copied from here.
+- Meta-command behaviour (`abort`, `if`, `var`) → `3.7/gcode-meta-commands.md`.
+- What changed in a firmware release, or when a behaviour changed →
+  `rrf-changelog/Changelog-RRF-3.x.md` (grep `^# RepRapFirmware <version>`).
